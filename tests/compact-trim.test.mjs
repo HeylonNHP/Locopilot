@@ -613,7 +613,6 @@ describe('the pipeline order', () => {
   // scenarios assert the phases that ran from the `compaction_size` diagnostic
   // (`windowTrim`, `extraDistill`, `retried`). A reordering that changes what is
   // spent, dropped or re-summarised fails one of them.
-
   // Whether the extra spend draws on the SAME budget, whether it skips the rows
   // the first pass attempted, and whether the verdict is re-taken afterwards are
   // checked behaviourally in compact-orchestrate.test.mjs: the `budget too
@@ -621,10 +620,6 @@ describe('the pipeline order', () => {
   // `skips what the window pass attempted, after a trim` (a skip set in the wrong
   // index space re-attempts a failed row), and every scenario's progress line
   // that reports whether the result is now within budget.
-
-
-
-
 });
 
 describe('the trim budget and the recent-files stub', () => {

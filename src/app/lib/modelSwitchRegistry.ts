@@ -135,7 +135,7 @@ export function acknowledgeModelSwitch(sessionId: number, peeked: ModelSwitchReq
   if (!peekedAt) return false;
   for (const field of SWITCH_FIELDS) {
     if (entry.stamps[field] !== peekedAt[field]) continue;
-     
+
     delete entry.request[field];
     delete entry.stamps[field];
   }

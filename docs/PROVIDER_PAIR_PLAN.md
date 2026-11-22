@@ -9,7 +9,7 @@ A selection is a **(model, provider) pair**, and the pair must be coherent.
 A model is never handed to a provider that does not serve it.
 
 This is the second half of the work started by the global-compaction-provider
-branch. That branch closed the *global* hole — a global compaction model could
+branch. That branch closed the _global_ hole — a global compaction model could
 name a model but not the provider that serves it, so `beam` (an Ollama Cloud
 model) was sent to NVIDIA and 404'd 221 times in 14 minutes. It also collapsed
 the four divergent compaction resolvers onto one rule
@@ -23,12 +23,12 @@ A conversation's compaction selection is today TWO independent nullable
 columns: `sessions.compaction_model` and `sessions.compaction_provider_id`.
 That encoding admits FOUR states:
 
-| `compaction_model` | `compaction_provider_id` | meaning |
-|---|---|---|
-| `NULL` | `NULL` | inherit the global default |
-| `''` | `NULL` | same as the conversation's own main model |
-| `'x'` | `'p'` | explicit: model `x` on provider `p` |
-| `'x'` | `NULL` | **model without provider — the bug class** |
+| `compaction_model` | `compaction_provider_id` | meaning                                    |
+| ------------------ | ------------------------ | ------------------------------------------ |
+| `NULL`             | `NULL`                   | inherit the global default                 |
+| `''`               | `NULL`                   | same as the conversation's own main model  |
+| `'x'`              | `'p'`                    | explicit: model `x` on provider `p`        |
+| `'x'`              | `NULL`                   | **model without provider — the bug class** |
 
 The fourth row is the production failure. It is reachable because nothing
 couples the two columns:
@@ -44,7 +44,7 @@ couples the two columns:
   `compactionModel ?? null` — a turn that carries a compaction model but no
   provider writes a row with a model and no provider.
 
-Phase 1 made the *rule* handle the half-pair safely (a session-pinned model
+Phase 1 made the _rule_ handle the half-pair safely (a session-pinned model
 with no provider runs on the global provider only when the global provider
 serves that very same model). That is a mitigation, not a fix: the state is
 still representable, and the client can still write it.
@@ -62,7 +62,7 @@ The two existing columns already encode exactly the three legal states:
 
 Only the fourth combination is illegal. So the schema stays as it is (the
 repo's rule is additive migrations only, no destructive change) and the
-*vocabulary* is what changes: one `CompactionSelection` value, with the pair
+_vocabulary_ is what changes: one `CompactionSelection` value, with the pair
 never separable.
 
 A one-time bootstrap migration normalises any legacy half-pair row to
@@ -91,14 +91,14 @@ silently becomes "whichever provider lists that model as its default", **with
 that provider's apiKey**. The compaction path avoids it by never passing a
 model name. The main path always passes one:
 
-| site | today, with a stale id |
-|---|---|
-| `src/app/api/chat/route.ts:347` (preflight) | cross-wires → the 409 gate PASSES |
-| `src/app/api/chat/route.ts:1253` (runtime) | cross-wires → the turn runs on the wrong provider |
-| `src/app/api/chat/route.ts:1462` (mid-turn switch) | cross-wires |
-| `src/app/api/compact/route.ts:185` | cross-wires |
-| `src/app/api/title/route.ts:108` | cross-wires |
-| `src/app/api/numctx/route.ts:48` | already refuses (the one loud site) |
+| site                                               | today, with a stale id                            |
+| -------------------------------------------------- | ------------------------------------------------- |
+| `src/app/api/chat/route.ts:347` (preflight)        | cross-wires → the 409 gate PASSES                 |
+| `src/app/api/chat/route.ts:1253` (runtime)         | cross-wires → the turn runs on the wrong provider |
+| `src/app/api/chat/route.ts:1462` (mid-turn switch) | cross-wires                                       |
+| `src/app/api/compact/route.ts:185`                 | cross-wires                                       |
+| `src/app/api/title/route.ts:108`                   | cross-wires                                       |
+| `src/app/api/numctx/route.ts:48`                   | already refuses (the one loud site)               |
 
 **The change:** when an explicit `providerId` is given and does not resolve,
 return `null` — do not try the model name. The model-name step stays for the
@@ -395,10 +395,10 @@ residual is recorded as C-029 in `CONFIRMATIONS.md`.
 
 - `npx eslint src tests --max-warnings 0` — clean.
 - `npm test -- tests/compaction-rule tests/session-model-selection
-  tests/session-compaction-pair tests/provider-persistence tests/config-load
-  tests/numctx-resolver tests/model-index tests/provider-resolution
-  tests/mid-turn-switch tests/sse-routing tests/chat-store
-  tests/dump-route-provider tests/context-window` - green.
+tests/session-compaction-pair tests/provider-persistence tests/config-load
+tests/numctx-resolver tests/model-index tests/provider-resolution
+tests/mid-turn-switch tests/sse-routing tests/chat-store
+tests/dump-route-provider tests/context-window` - green.
 - `npm run type-check` - clean (measured 2026-11-17).
 - The full `npm test` - green on the Linux development machine as of
   2026-11-17 (86 suites, 2200 passed, 2 skipped). An earlier revision of this

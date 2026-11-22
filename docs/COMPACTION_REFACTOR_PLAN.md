@@ -6,32 +6,32 @@ Line numbers are as of commit `40f214d`. They are hints and shift as each step l
 
 ## Progress
 
-| Step                  | Commit      | Notes                                                                                                                                                                                         |
-| --------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.1 fake provider     | `c68cdf8`   | `tests/helpers/fakeOllama.mjs` (+ `enterScratchCwd`)                                                                                                                                          |
-| 0.2 golden prompts    | `6740197`   | 23 prompts; a one-character prompt edit fails 13 cases                                                                                                                                        |
-| 0.3 summary pipeline  | `3f27502`   | the round cap is reached through `reduceSummaryGroups` with 300 parts (302 requests); its transcript is too long to store, so it asserts the request count and the closing line               |
-| 0.4 distill shell     | `2d1a198`   | also added `tests/helpers/compactionHarness.mjs`, shared by 0.3-0.5 (not in the plan)                                                                                                         |
-| 0.5 orchestrate       | `b81b4c3`   | 16 scenarios at a 4096-token window; five breakages of `orchestrate.ts` each fail; the stub scenarios mask path-dependent token counts; the dead check in `compact-trim.test.mjs` is repaired |
-| 0.6 unverified claims | this commit | `CONFIRMATIONS.md` C-015, C-016, C-017                                                                                                                                                        |
-| 1.1 prompt overhead | `1edfabd` | `countPromptOverhead` replaces four copies; two orphaned docs merged |
-| 1.2 recent files | `46488a2` | `computeRecentFilesBudget` removed (11 test call sites use `tests/helpers/recentFilesBudget.mjs`); comparator, path forms, `countLines` |
-| 1.3 distill | `4af9c11` | the token-count fallback removed; alias locals; `largestFirst` |
-| 1.4 owner walk | `9199d04` | `findOwningAssistantIndex` in `split.ts`, used by the split and the distiller |
-| 1.5 fallback ladder | `802d597` | `planCompactionSplit` and `makeHistorySplit` in `split.ts`; `tests/compact-split-plan.test.mjs` |
-| 2.1 summary prompt | `3383e96` | `summaryPrompt.ts` (416 lines); `summarize.ts` 840 -> 476; golden prompts unchanged |
-| 2.2 reduction parts | `c76eecd` | `reductionParts.ts` (223); `computeSummaryOutputAllowance` went to `budget.ts`, the pure budget module, not `summarize.ts` |
-| 2.3 recent files | `3935d21` | `recentFilesRender.ts` (322) and `recentFilesDisk.ts` (153); `recentFiles.ts` 958 -> 535; `describeRecentFilesShape` |
-| 2.4 distill plan | `edab36b` | `distillPlan.ts` (412); `distill.ts` 767 -> 380; a source-text check became a test of `cutWithMarker` |
-| 2.5 progress text | `c099d52` | `progressText.ts` (292), 25 literal-string tests; the `'Re-attached the '` pin now looks for `formatStubLine(` |
-| 3.1 `CompactionLlmCall` | `f3cc142` | one object for a model call; the reduction's recursion is a loop; the 302-request round-cap scenario is unchanged |
-| 3.2 `produceConversationSummary` | `0e38af6` | `ConversationSummaryParams`; one `chunkBase`; `countSerializedHistoryTokens` |
-| 3.3 `distillToolMessages` | `cb57b04` | `DistillPassOptions`; pure core in `distillPlan.ts`, shell `distill.ts` 380 -> 249; 16 new tests |
-| 3.4 `compactHistory` | `300a0ff` | `CompactHistoryOptions`; private `CompactionAttempt`; `compactWithPin`; `onStats` removed |
-| 4a behavioural pins | `cdf6d7c` | 23 mutations first; 8 escaped, so 7 scenarios and an `expectCountsAgree` invariant on every scenario; ~20 source checks retired |
-| 4.1 `PassEnv`, `ResultDraft` | `2f75874` | one pass environment, one result draft, `distillPass` charges the budget; `orchestrate.ts` 837 -> 913 (comments moved in), then |
-| 4.2 `pass.ts`, `phases.ts` | `eaef47b` | `pass.ts` (254) and `phases.ts` (357); `orchestrate.ts` 913 -> 430; 22 unit tests; 9 mutations caught |
-| 4.3 comments + docs | `5060010` | one WHY per phase; `orchestrate.ts` comment lines 391 -> 165; `CLAUDE.md` cites symbols, not lines |
+| Step                             | Commit      | Notes                                                                                                                                                                                         |
+| -------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.1 fake provider                | `c68cdf8`   | `tests/helpers/fakeOllama.mjs` (+ `enterScratchCwd`)                                                                                                                                          |
+| 0.2 golden prompts               | `6740197`   | 23 prompts; a one-character prompt edit fails 13 cases                                                                                                                                        |
+| 0.3 summary pipeline             | `3f27502`   | the round cap is reached through `reduceSummaryGroups` with 300 parts (302 requests); its transcript is too long to store, so it asserts the request count and the closing line               |
+| 0.4 distill shell                | `2d1a198`   | also added `tests/helpers/compactionHarness.mjs`, shared by 0.3-0.5 (not in the plan)                                                                                                         |
+| 0.5 orchestrate                  | `b81b4c3`   | 16 scenarios at a 4096-token window; five breakages of `orchestrate.ts` each fail; the stub scenarios mask path-dependent token counts; the dead check in `compact-trim.test.mjs` is repaired |
+| 0.6 unverified claims            | this commit | `CONFIRMATIONS.md` C-015, C-016, C-017                                                                                                                                                        |
+| 1.1 prompt overhead              | `1edfabd`   | `countPromptOverhead` replaces four copies; two orphaned docs merged                                                                                                                          |
+| 1.2 recent files                 | `46488a2`   | `computeRecentFilesBudget` removed (11 test call sites use `tests/helpers/recentFilesBudget.mjs`); comparator, path forms, `countLines`                                                       |
+| 1.3 distill                      | `4af9c11`   | the token-count fallback removed; alias locals; `largestFirst`                                                                                                                                |
+| 1.4 owner walk                   | `9199d04`   | `findOwningAssistantIndex` in `split.ts`, used by the split and the distiller                                                                                                                 |
+| 1.5 fallback ladder              | `802d597`   | `planCompactionSplit` and `makeHistorySplit` in `split.ts`; `tests/compact-split-plan.test.mjs`                                                                                               |
+| 2.1 summary prompt               | `3383e96`   | `summaryPrompt.ts` (416 lines); `summarize.ts` 840 -> 476; golden prompts unchanged                                                                                                           |
+| 2.2 reduction parts              | `c76eecd`   | `reductionParts.ts` (223); `computeSummaryOutputAllowance` went to `budget.ts`, the pure budget module, not `summarize.ts`                                                                    |
+| 2.3 recent files                 | `3935d21`   | `recentFilesRender.ts` (322) and `recentFilesDisk.ts` (153); `recentFiles.ts` 958 -> 535; `describeRecentFilesShape`                                                                          |
+| 2.4 distill plan                 | `edab36b`   | `distillPlan.ts` (412); `distill.ts` 767 -> 380; a source-text check became a test of `cutWithMarker`                                                                                         |
+| 2.5 progress text                | `c099d52`   | `progressText.ts` (292), 25 literal-string tests; the `'Re-attached the '` pin now looks for `formatStubLine(`                                                                                |
+| 3.1 `CompactionLlmCall`          | `f3cc142`   | one object for a model call; the reduction's recursion is a loop; the 302-request round-cap scenario is unchanged                                                                             |
+| 3.2 `produceConversationSummary` | `0e38af6`   | `ConversationSummaryParams`; one `chunkBase`; `countSerializedHistoryTokens`                                                                                                                  |
+| 3.3 `distillToolMessages`        | `cb57b04`   | `DistillPassOptions`; pure core in `distillPlan.ts`, shell `distill.ts` 380 -> 249; 16 new tests                                                                                              |
+| 3.4 `compactHistory`             | `300a0ff`   | `CompactHistoryOptions`; private `CompactionAttempt`; `compactWithPin`; `onStats` removed                                                                                                     |
+| 4a behavioural pins              | `cdf6d7c`   | 23 mutations first; 8 escaped, so 7 scenarios and an `expectCountsAgree` invariant on every scenario; ~20 source checks retired                                                               |
+| 4.1 `PassEnv`, `ResultDraft`     | `2f75874`   | one pass environment, one result draft, `distillPass` charges the budget; `orchestrate.ts` 837 -> 913 (comments moved in), then                                                               |
+| 4.2 `pass.ts`, `phases.ts`       | `eaef47b`   | `pass.ts` (254) and `phases.ts` (357); `orchestrate.ts` 913 -> 430; 22 unit tests; 9 mutations caught                                                                                         |
+| 4.3 comments + docs              | `5060010`   | one WHY per phase; `orchestrate.ts` comment lines 391 -> 165; `CLAUDE.md` cites symbols, not lines                                                                                            |
 
 What Phase 0 found that the plan did not expect:
 

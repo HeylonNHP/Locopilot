@@ -106,7 +106,6 @@ type CompactionRequest = PassRequest;
 /** The recent-files input of a pass (see {@link CompactHistoryOptions.recentFiles}). */
 type RecentFilesInput = NonNullable<CompactHistoryOptions['recentFiles']>;
 
-
 /**
  * Compacts the provided conversation history by asking the LLM to summarise it.
  * Returns the new message array and stats comparing old vs new sizes.
@@ -327,7 +326,9 @@ async function runPinnedAttempt(
     trim = trimmed.trim;
   }
 
-  const spent = shouldRetry ? await spendLeftoverDistillBudget(env, draft, recentDistill) : undefined;
+  const spent = shouldRetry
+    ? await spendLeftoverDistillBudget(env, draft, recentDistill)
+    : undefined;
   let extraDistillSummary: { distilledCount: number; prefillTokens: number } | undefined;
   if (spent !== undefined) {
     draft = spent.draft;

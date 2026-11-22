@@ -36,17 +36,23 @@ const contentsOf = (result) => result.slice(result.indexOf('contents:\n') + 'con
 describe('the description', () => {
   const { description } = readFileToolSchema;
 
-  test(String.raw`says the file is returned as it is, and that every line of a CRLF file keeps its \r`, () => {
-    expect(description).toContain('read as UTF-8');
-    expect(description).toContain('exactly as it is on disk');
-    expect(description).toContain(String.raw`every line keeps its trailing \r`);
-    expect(description).toContain(String.raw`(\r\n is not turned into \n)`);
-  });
+  test(
+    String.raw`says the file is returned as it is, and that every line of a CRLF file keeps its \r`,
+    () => {
+      expect(description).toContain('read as UTF-8');
+      expect(description).toContain('exactly as it is on disk');
+      expect(description).toContain(String.raw`every line keeps its trailing \r`);
+      expect(description).toContain(String.raw`(\r\n is not turned into \n)`);
+    }
+  );
 
-  test(String.raw`says lines are split at \n only and a final line break leaves an empty last line`, () => {
-    expect(description).toContain(String.raw`Lines are split at \n only`);
-    expect(description).toContain('final empty line');
-  });
+  test(
+    String.raw`says lines are split at \n only and a final line break leaves an empty last line`,
+    () => {
+      expect(description).toContain(String.raw`Lines are split at \n only`);
+      expect(description).toContain('final empty line');
+    }
+  );
 
   test('says there is no size limit, and the thresholds of the notice, taken from the constants', () => {
     expect(description).toContain('There is no size limit');

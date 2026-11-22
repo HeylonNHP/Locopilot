@@ -14,3 +14,5 @@ pnpm-lock.yaml
 yarn.lock
 .env
 .env.local
+.claude/worktrees/
+tests/fixtures/*.golden.json

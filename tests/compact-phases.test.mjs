@@ -85,20 +85,25 @@ describe('the trim phase', () => {
     const env = pass(1000);
     const summary = assistant(lines('summary', 40));
     const preserved = window();
-    const draft = draftResult(env, summary, preserved, preserved.map((_, index) => index));
+    const draft = draftResult(
+      env,
+      summary,
+      preserved,
+      preserved.map((_, index) => index)
+    );
     const outcome = trimPreservedWindow(env, draft);
     expect(outcome).toBeDefined();
     expect(outcome.trim.droppedCount).toBeGreaterThan(0);
     expect(outcome.trim.keptIndices).toStrictEqual(
-      outcome.trim.messages.map((_, index) =>
-        preserved.indexOf(outcome.draft.window[index])
-      )
+      outcome.trim.messages.map((_, index) => preserved.indexOf(outcome.draft.window[index]))
     );
     // The summary gains the notice, and the count belongs to the new array.
     expect(outcome.draft.summary.content).toContain(
       `[Note: ${outcome.trim.droppedCount} earlier messages were dropped`
     );
-    expect(outcome.overBudget).toBe(draft.overBudget && outcome.draft.tokens > env.acceptanceBudget);
+    expect(outcome.overBudget).toBe(
+      draft.overBudget && outcome.draft.tokens > env.acceptanceBudget
+    );
   });
 
   test('nothing droppable means no trim, and no change', () => {
@@ -113,7 +118,12 @@ describe('the trim phase', () => {
     const env = pass(1_000_000);
     const progress = recordProgress(env);
     const preserved = window();
-    const draft = draftResult(env, assistant('summary'), preserved, preserved.map((_, i) => i));
+    const draft = draftResult(
+      env,
+      assistant('summary'),
+      preserved,
+      preserved.map((_, i) => i)
+    );
     expect(trimPreservedWindow(env, draft)).toBeUndefined();
     expect(progress).toStrictEqual([]);
   });
@@ -200,7 +210,12 @@ describe('the leftover distillation spend', () => {
           [user('go')],
           FIRST_ATTEMPT
         );
-        draft = draftResult(env, assistant('summary'), window, window.map((_, index) => index));
+        draft = draftResult(
+          env,
+          assistant('summary'),
+          window,
+          window.map((_, index) => index)
+        );
         env.request.onProgress = (line) => progress.push(line);
         return spendLeftoverDistillBudget(env, draft, skipped);
       },

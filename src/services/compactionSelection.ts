@@ -83,9 +83,7 @@ export interface CompactionSelection {
  * config and the conversation's pins and answers. It never probes a provider
  * and never falls back on its own.
  */
-export function resolveCompactionSelection(
-  input: CompactionSelectionInput
-): CompactionSelection {
+export function resolveCompactionSelection(input: CompactionSelectionInput): CompactionSelection {
   const { config, mainModel } = input;
   // The conversation's own selection is ONE value with three states. A
   // request body that carries the OLD flat pair is converted by
@@ -119,4 +117,4 @@ export function resolveCompactionSelection(
   };
 }
 
-export {type CompactionModelSource, type CompactionProviderSource} from './compactionRule';
+export { type CompactionModelSource, type CompactionProviderSource } from './compactionRule';

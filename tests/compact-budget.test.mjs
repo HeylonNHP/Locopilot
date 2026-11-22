@@ -1448,7 +1448,9 @@ describe('the retired 92 % gate and the measurement cost', () => {
       (source) => source.match(/await measureConversationTokens\(/gu) ?? []
     );
     expect(calls).toHaveLength(1);
-    const measureFile = sources.find((source) => source.includes('await measureConversationTokens('));
+    const measureFile = sources.find((source) =>
+      source.includes('await measureConversationTokens(')
+    );
     expect(measureFile).toContain('if (verdict.confirm)');
     // The scenarios prove the gate: `confirm band: fits` and `confirm band: over`
     // each pay for exactly one measure request, and every other scenario pays for
@@ -1593,7 +1595,11 @@ describe('the summary output allowance (num_predict of a summarisation request)'
     [{ targetSummaryTokens: 1000, minSummaryTokens: 600, maxSummaryTokens: 1800 }, 32_768, 1200],
     [{ targetSummaryTokens: 100, minSummaryTokens: 300, maxSummaryTokens: 500 }, 32_768, 300],
     [{ targetSummaryTokens: 1000, minSummaryTokens: 600, maxSummaryTokens: 1800 }, 800, 800],
-    [{ targetSummaryTokens: 104_857, minSummaryTokens: 50_000, maxSummaryTokens: 188_743 }, 1_048_576, 125_828],
+    [
+      { targetSummaryTokens: 104_857, minSummaryTokens: 50_000, maxSummaryTokens: 188_743 },
+      1_048_576,
+      125_828,
+    ],
   ])('%j in a window of %p allows %p tokens', (budget, numCtx, expected) => {
     expect(computeSummaryOutputAllowance(budget, numCtx)).toBe(expected);
   });

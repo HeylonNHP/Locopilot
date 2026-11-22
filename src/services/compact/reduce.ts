@@ -243,7 +243,9 @@ export interface ConversationSummaryParams extends CompactionLlmCall {
  *
  * @see ConversationSummaryParams for what each input means.
  */
-export async function produceConversationSummary(params: ConversationSummaryParams): Promise<string> {
+export async function produceConversationSummary(
+  params: ConversationSummaryParams
+): Promise<string> {
   const {
     ctx,
     model,
@@ -284,11 +286,7 @@ export async function produceConversationSummary(params: ConversationSummaryPara
   // body is megabytes of source code the summariser never sees), so sizing
   // the summary against it asks for a summary of something the model was
   // never given.
-  const serializedEstimate = countSerializedHistoryTokens(
-    historyMessages,
-    serializeOptions,
-    model
-  );
+  const serializedEstimate = countSerializedHistoryTokens(historyMessages, serializeOptions, model);
 
   const singlePassBudget = computeSummaryBudget(numCtx, aggressiveFactor, serializedEstimate);
 
@@ -354,11 +352,8 @@ export async function produceConversationSummary(params: ConversationSummaryPara
     });
   }
 
-  const chunks = splitHistoryIntoChunks(
-    historyMessages,
-    chunkHistoryBudget,
-    model,
-    (message) => estimateSerializedMessageTokens(message, serializeOptions, model)
+  const chunks = splitHistoryIntoChunks(historyMessages, chunkHistoryBudget, model, (message) =>
+    estimateSerializedMessageTokens(message, serializeOptions, model)
   );
   onProgress?.(
     `History is too large for a single pass (${serializedEstimate} tokens) — ` +
@@ -393,7 +388,6 @@ export async function produceConversationSummary(params: ConversationSummaryPara
   onProgress?.('Reducing chunk summaries...');
   return reduceSummaryGroups(params, aggressiveFactor, chunkSummaries, focus);
 }
-
 
 /**
  * The token cost of everything a combine request carries BESIDES the partial
