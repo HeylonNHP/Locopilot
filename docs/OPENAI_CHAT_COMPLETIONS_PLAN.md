@@ -122,10 +122,29 @@ marks the points that need the owner.
 
 ## Phase 1 — Fix the existing Responses adapter
 
+**Status: DONE (2026-11-24).** Six commits, one per item below. Every item was
+checked against the bug it fixes: the fix was reverted and the new test was
+confirmed to fail, then restored.
+
+| Item | What                                                               | Commit    |
+| ---- | ------------------------------------------------------------------ | --------- |
+| 1.1  | Stop sending the sampling params the Responses API does not define | `717e48b` |
+| 1.2  | One request per retry attempt, and retry dropped connections       | `ad40e22` |
+| 1.3  | Record a tool call the adapter cannot identify                     | `af9ca38` |
+| 1.4  | Stop writing to the console on the adapter's hot paths             | `d1fbfde` |
+| 1.5  | Read the raw reasoning text, not only the summary                  | `cff3523` |
+| 1.6  | Remove the dead root-level debug-dump ignore rule                  | `59bb968` |
+
 These are real defects found while scoping this work, all verified against the
 installed SDK and the repo's own source. **No API-shape change**, so this
 phase is safe on its own and is worth landing even if the chat work is
 abandoned.
+
+**One correction while implementing:** item 1.6 was written as "delete the
+stale `debug_400_payload.json` at the repository root", on the assumption it
+was committed cruft. It is not — it was gitignored and untracked. The real
+finding was the dead `/debug_*.json` ignore rule itself, which was masking a
+regression of the dump relocation. The plan records the correction below.
 
 ### 1.1 Stop sending four parameters the Responses API does not define
 
@@ -196,11 +215,15 @@ cause's `.code` and `.message` as well as the wrapper's — and to treat
 Reuse `isRetryableNetworkCode` and `hasRetryableMessage` from
 `src/services/retryable.ts` rather than re-listing the codes.
 
-> **Decision needed (1.2):** setting `maxRetries: 0` changes the retry count
-> from 9 to 3 for a 429 storm. That is the intent (the adapter layer is
-> configurable via the `retry` block in `config.json`; the SDK's was not), but
-> it is a behaviour change and should be agreed. _Recommendation: do it, and
-> note the new effective count in `docs/CHANGELOG.md`._
+> **Decision needed (1.2) — RESOLVED 2026-11-24:** setting `maxRetries: 0`
+> changes the retry count from 9 to 3 for a 429 storm. That is the intent (the
+> adapter layer is configurable via the `retry` block in `config.json`; the
+> SDK's was not), but it is a behaviour change and should be agreed.
+> **Decision: done** — the change is in `ad40e22`, the new effective count is
+> recorded in `docs/CHANGELOG.md`, and `tests/openai-adapter-retry.test.mjs`
+> pins it (it asserts the count equals the adapter's CONFIGURED attempt count,
+> read from the same config the adapter reads). Reverting the fix takes the
+> count back to 9, which is how the test was checked.
 
 ### 1.3 Surface dropped tool calls instead of dropping them silently
 
