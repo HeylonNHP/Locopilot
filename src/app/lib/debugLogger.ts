@@ -112,6 +112,7 @@ export type DiagnosticPhase =
   | 'empty_response_recovery'
   | 'context_limit_recovery'
   | 'transient_retry'
+  | 'tool_call_dropped'
   | 'abort'
   | 'error'
   | 'model_switched'

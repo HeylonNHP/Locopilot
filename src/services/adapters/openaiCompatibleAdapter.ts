@@ -592,9 +592,38 @@ interface PartialToolCall {
 }
 
 /**
- * Finalize accumulated tool call fragments into ToolCall[].
+ * The diagnostic context the streaming path carries, so a dropped tool
+ * call can be traced back to the request that produced it.
  */
-function finalizeToolCalls(accumulator: Map<number, PartialToolCall>): ToolCall[] | undefined {
+interface ToolCallDiagnosticContext {
+  requestId?: string | undefined;
+  provider?: string | undefined;
+  model?: string | undefined;
+  baseUrl?: string | undefined;
+}
+
+/**
+ * Finalize accumulated tool call fragments into ToolCall[].
+ *
+ * A fragment that arrived WITHOUT a call id or WITHOUT a name cannot be
+ * turned into a tool call, so it has to be dropped — but it used to be
+ * dropped SILENTLY. The model had asked for a tool, and the turn carried
+ * on as if it had not.
+ *
+ * That is not a rare path. The SDK's `ResponseFunctionCallArgumentsDeltaEvent`
+ * carries only `delta`, `item_id` and `output_index` — no `call_id`, no
+ * `name` — so on a spec-compliant server the identity arrives only via
+ * `response.output_item.done`. A provider that sends the argument deltas
+ * but not that event loses EVERY tool call it made, invisibly: the turn
+ * completes with no tool call and no error.
+ *
+ * Each drop is now recorded as a `tool_call_dropped` diagnostic, naming
+ * what was missing.
+ */
+export function finalizeToolCalls(
+  accumulator: Map<number, PartialToolCall>,
+  diagnostic?: ToolCallDiagnosticContext
+): ToolCall[] | undefined {
   if (accumulator.size === 0) return undefined;
 
   const calls: ToolCall[] = [];
@@ -602,7 +631,19 @@ function finalizeToolCalls(accumulator: Map<number, PartialToolCall>): ToolCall[
 
   for (const index of sortedIndices) {
     const partial = accumulator.get(index)!;
-    if (!partial.call_id || !partial.name) continue;
+    if (!partial.call_id || !partial.name) {
+      debugLog.diagnostic({
+        layer: 'adapter',
+        phase: 'tool_call_dropped',
+        ...diagnostic,
+        outputIndex: index,
+        missingCallId: !partial.call_id,
+        missingName: !partial.name,
+        receivedArgumentChars: partial.arguments.length,
+        result: 'discarded',
+      });
+      continue;
+    }
 
     let parsedArgs: Record<string, unknown>;
     try {
@@ -818,7 +859,7 @@ async function* streamResponseEvents(
   // only surfaced on this terminal chunk (via finalizeToolCalls), so dropping
   // it in that case would silently lose every tool call the model already
   // produced, plus the terminal done signal the route needs to finalize.
-  const toolCalls = finalizeToolCalls(toolCallAccumulator);
+  const toolCalls = finalizeToolCalls(toolCallAccumulator, diagnostic);
   const doneReason = finalResponse
     ? finalResponse.status === 'completed'
       ? 'stop'
