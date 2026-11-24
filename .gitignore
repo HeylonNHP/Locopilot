@@ -73,8 +73,12 @@ next-env.d.ts
 
 # Per-project skill enable/disable state (user preference)
 .locopilot/skills.json
-# Debug payload dumps (e.g. debug_400_payload.json, debug_200_error_*.json)
-/debug_*.json
+
+# Debug payload dumps are written to logs/debug-dumps/ (already ignored by
+# the `logs` rule above). There is deliberately NO rule for them in the
+# repository root: the dumps used to land there, and a leftover ignore
+# rule would silently hide a regression of that move. A dump in the root
+# should show up in `git status`.
 
 # Local dev server logs (created by backgrounding scripts/dev.mjs)
 /dev-*.log

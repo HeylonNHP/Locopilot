@@ -237,11 +237,22 @@ both (`response.reasoning_text.delta` and
 `response.reasoning_summary_text.delta`, `:667-683`); the non-streaming path
 does not. **Fix:** fall back to `content[]`.
 
-### 1.6 Delete the stale `debug_400_payload.json`
+### 1.6 Remove the dead root-level debug-dump ignore rule
 
-At the repository root, an artifact of the deleted pre-SDK chat/completions
-path (see `git show 907da63^:src/services/adapters/openaiCompatibleAdapter.ts`).
-It is 29 KB of committed cruft that no code reads.
+> **Corrected 2026-11-24, while implementing.** This was originally written as
+> "delete the stale `debug_400_payload.json` at the repository root". That was
+> wrong on one point: the file is **gitignored and untracked**, not committed
+> cruft — `.gitignore` had a `/debug_*.json` rule covering it. So there is no
+> tracked file to delete, and the real finding is the rule itself.
+
+The adapter's dumps moved to `logs/debug-dumps/` (commit `95d0c3f`), which the
+`logs` rule already ignores. The `/debug_*.json` rule for the repository ROOT
+is left over from before that move, and it is dead: the only writer,
+`writeDebugDump`, writes to `logs/debug-dumps/`.
+
+**Fix:** remove the root rule, and delete the local leftover file. The rule
+also _masked a regression_ of the relocation — a dump landing in the root
+again would have been silently ignored instead of showing up in `git status`.
 
 **Phase 1 exit:** `npm test`, `npx tsc --noEmit`, `npx eslint . --max-warnings
 0`, `npx prettier --check .`. Estimated **0.5 day**.

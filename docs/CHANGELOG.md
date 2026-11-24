@@ -1,3 +1,10 @@
+- 2026-11-24: the dead root-level debug-dump ignore rule is gone
+  - Files: `.gitignore`, `docs/OPENAI_CHAT_COMPLETIONS_PLAN.md`, `docs/CHANGELOG.md`
+  - Why: the adapter's crash dumps moved to `logs/debug-dumps/` (commit `95d0c3f`), which the `logs` rule in `.gitignore` already covers. The `/debug_*.json` rule for the repository ROOT was left over from before that move, and it was dead — the only writer, `writeDebugDump`, writes to `logs/debug-dumps/`.
+  - It was also masking a regression of the relocation. A dump landing in the root again would have been silently ignored, so the regression that put the dumps there in the first place would have stayed invisible. There is deliberately no root rule now: a dump in the root should show up in `git status`.
+  - The local leftover file (`debug_400_payload.json`, 29 KB, an artifact of the deleted pre-SDK chat/completions path) was deleted. It was gitignored and untracked, so it was never in the repository — only on the machine that produced it.
+  - `docs/OPENAI_CHAT_COMPLETIONS_PLAN.md` (Phase 1.6) said the file was "committed cruft". That was wrong, and the plan now records the correction and what was actually found.
+  - Verification: `npm test` passes (105 suites, 2540 passed, 2 skipped); `npx tsc --noEmit` exits 0; `git status` shows no untracked root dumps.
 - 2026-11-24: the non-streaming Responses path reads the raw reasoning text, not only the summary
   - Files: `src/services/adapters/openaiCompatibleAdapter.ts`, `tests/openai-reasoning-text.test.mjs`, `docs/CHANGELOG.md`
   - Why: a `ResponseReasoningItem` carries the reasoning in up to three places — `summary[]` (a model-authored digest, which is what `reasoning.summary: 'auto'` asks for), `content[]` (the raw reasoning text) and `encrypted_content` (not text at all). `extractReasoningText` read the summary and nothing else, so a provider that returns only the raw reasoning lost it entirely on the non-streaming path: the model reasoned, the tokens were billed, and the UI showed nothing.
