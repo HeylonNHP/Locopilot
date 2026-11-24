@@ -821,11 +821,18 @@ async function* streamResponseEvents(
           typeof (event as { type?: string }).type === 'string' &&
           (event as { type?: string }).type!.includes('reasoning')
         ) {
-          console.warn(
-            '[openaiCompatibleAdapter] unhandled reasoning event:',
-            (event as { type?: string }).type,
-            JSON.stringify(event).slice(0, 200)
-          );
+          // Routed through debugLog rather than console.warn: a provider
+          // that sends a reasoning event this adapter does not handle does
+          // so on EVERY turn, and an unconditional console write on a hot
+          // path is noise that hides the messages that matter.
+          debugLog.debug('openai_adapter_unhandled_event', {
+            layer: 'adapter',
+            provider: 'openai-compatible',
+            requestId: diagnostic?.requestId,
+            model: diagnostic?.model,
+            eventType: (event as { type?: string }).type,
+            eventPreview: JSON.stringify(event).slice(0, 200),
+          });
         }
         break;
       }
@@ -1131,7 +1138,11 @@ function recordUnsupportedParamIfDiscovered(
   }
 }
 
-function buildResponseParams(params: ChatParams, stream: boolean): ResponseCreateParamsBase {
+export function buildResponseParams(
+  params: ChatParams,
+  stream: boolean,
+  diagnostic?: ToolCallDiagnosticContext
+): ResponseCreateParamsBase {
   const effectiveMessages =
     params.visionSupported === false ? stripImagesFromMessages(params.messages) : params.messages;
 
@@ -1194,7 +1205,19 @@ function buildResponseParams(params: ChatParams, stream: boolean): ResponseCreat
   }
 
   if (payload.reasoning) {
-    console.warn('[openaiCompatibleAdapter] reasoning payload:', JSON.stringify(payload.reasoning));
+    // Routed through debugLog rather than console.warn: this fired on
+    // EVERY reasoning-bearing request, so a conversation with reasoning
+    // enabled printed the payload to the console on every turn. The
+    // adapter's own diagnostics all go through debugLog; this one had
+    // been left as a console write.
+    debugLog.debug('openai_adapter_reasoning', {
+      layer: 'adapter',
+      provider: 'openai-compatible',
+      requestId: diagnostic?.requestId,
+      model: params.model,
+      effort: payload.reasoning.effort,
+      hasSummary: payload.reasoning.summary !== undefined,
+    });
   }
 
   // Response format (JSON mode, structured output).
@@ -1261,7 +1284,11 @@ async function sendOpenAICompatibleChat(
     ...params,
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
-  const payload = buildResponseParams(effectiveParams, false);
+  const payload = buildResponseParams(effectiveParams, false, {
+    requestId: ctx.requestId,
+    provider: ctx.provider ?? 'openai-compatible',
+    model: effectiveParams.model,
+  });
   const requestOptions: Record<string, unknown> = {};
   if (timeoutMs !== undefined) requestOptions.timeout = timeoutMs;
   if (signal) requestOptions.signal = signal;
@@ -1293,7 +1320,11 @@ async function* sendOpenAICompatibleChatStream(
     ...params,
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
-  const payload = buildResponseParams(effectiveParams, true);
+  const payload = buildResponseParams(effectiveParams, true, {
+    requestId: ctx.requestId,
+    provider: ctx.provider ?? 'openai-compatible',
+    model: effectiveParams.model,
+  });
 
   let stream: Stream<ResponseStreamEvent>;
   try {
