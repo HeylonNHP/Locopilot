@@ -26,7 +26,11 @@ import {
   getOpenAICompatibleContextLimit,
   parseUnsupportedParamFromError,
 } from '@/services/llmContextLimit';
-import { getRetryAfterDelayMs } from '@/services/retryable';
+import {
+  getRetryAfterDelayMs,
+  hasRetryableMessage,
+  isRetryableNetworkCode,
+} from '@/services/retryable';
 import {
   isKnownSamplingParam,
   peekSamplingParamSupportMap,
@@ -78,6 +82,19 @@ function buildClient(ctx: LlmRequestContext): OpenAI {
     // require an API key. The SDK requires a non-empty string, so we
     // provide a placeholder when none is configured.
     dangerouslyAllowBrowser: true,
+    // The SDK's own retry layer is switched OFF, deliberately.
+    //
+    // Left at its default (2), it sat UNDERNEATH this adapter's
+    // `withRetryAround` (3 attempts by default), so a persistently
+    // 429ing endpoint saw up to 3 x 3 = 9 upstream requests — and the
+    // SDK's count was not configurable, while the adapter's is (the
+    // `retry` block in config.json). Two retry layers for one request is
+    // one layer too many.
+    //
+    // Turning it off makes the adapter's layer the only one, which also
+    // makes `isConnectionFailure` load-bearing: the SDK used to cover
+    // connection failures, and the adapter did not.
+    maxRetries: 0,
   });
 }
 
@@ -1709,12 +1726,58 @@ export function clearRetryConfigCache(): void {
   cachedRetryConfig = null;
 }
 
-/** Pure classifier: is this `OpenAI.APIError` (or duck-typed equivalent) transient? */
+/**
+ * Pure classifier: is this error transient?
+ *
+ * Two kinds of transient failure are recognised:
+ *
+ * 1. A status in the configured retryable list (429, 5xx, ...).
+ * 2. A connection-level failure — a dropped socket, a refused connection,
+ *    a fetch failure. These carry no status at all, so they need their
+ *    own branch; see `isConnectionFailure`.
+ */
 function isAdapterRetryableError(err: unknown, retryableStatuses: readonly number[]): boolean {
   if (!err || typeof err !== 'object') return false;
   const status = (err as { status?: unknown }).status;
-  if (typeof status !== 'number') return false;
-  return retryableStatuses.includes(status);
+  if (typeof status === 'number' && retryableStatuses.includes(status)) return true;
+  return isConnectionFailure(err);
+}
+
+/**
+ * True when the error — or the error it wraps — is a connection-level
+ * failure rather than an HTTP-level one.
+ *
+ * The OpenAI SDK's `APIConnectionError` is invisible to a status check: it
+ * is constructed as `super(undefined, undefined, message, undefined)`, so
+ * its `status` is `undefined`, and it puts the underlying network error on
+ * `err.cause` — that is where `ECONNRESET` / `UND_ERR_SOCKET` live. Its own
+ * `message` is the SDK's generic 'Connection error.', which matches neither
+ * 'fetch failed' nor 'network timeout', the two substrings the shared
+ * `hasRetryableMessage` looks for. So the type, the cause's code and the
+ * cause's message all have to be consulted; the wrapper alone says nothing.
+ *
+ * The SDK's own retry layer used to cover this case, but it is now pinned
+ * off (`maxRetries: 0` on the client) so that the adapter's configurable
+ * layer is the only one — which makes this branch load-bearing.
+ */
+function isConnectionFailure(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+
+  // The SDK's connection errors. `APIConnectionTimeoutError` extends
+  // `APIConnectionError`, so this covers both.
+  if (err instanceof OpenAI.APIConnectionError) return true;
+
+  const candidates: unknown[] = [err, (err as { cause?: unknown }).cause];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') continue;
+
+    const code = (candidate as { code?: unknown }).code;
+    if (typeof code === 'string' && isRetryableNetworkCode(code)) return true;
+
+    const message = (candidate as { message?: unknown }).message;
+    if (typeof message === 'string' && hasRetryableMessage(message)) return true;
+  }
+  return false;
 }
 
 /**
