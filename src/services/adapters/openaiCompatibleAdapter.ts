@@ -953,6 +953,9 @@ async function fetchOpenAICompatibleSamplingParamSupport(
  * adding a new entry here is automatically consulted at request-build
  * time, with no other changes required. Order does not affect
  * behavior.
+ *
+ * This is the vocabulary of what a MODEL may support. It is NOT the set
+ * the endpoint accepts — see `RESPONSES_SAMPLING_PARAMS` below.
  */
 const SUPPORTED_SAMPLING_PARAMS: readonly SamplingParamName[] = [
   'temperature',
@@ -965,18 +968,44 @@ const SUPPORTED_SAMPLING_PARAMS: readonly SamplingParamName[] = [
 ];
 
 /**
+ * The sampling parameters the RESPONSES API accepts.
+ *
+ * `SUPPORTED_SAMPLING_PARAMS` is what a model may support; this is what
+ * the ENDPOINT accepts. They are not the same set. `ResponseCreateParamsBase`
+ * (openai 6.49.0, `node_modules/openai/resources/responses/responses.d.ts`)
+ * defines `temperature` and `top_p` — and NOT `seed`, `stop`,
+ * `frequency_penalty`, `presence_penalty` or `logit_bias`.
+ *
+ * The five unsupported names used to be written onto the payload anyway,
+ * hidden by the `as Record<string, unknown>` cast in
+ * `applySupportedSamplingParams`. The per-parameter support cache could
+ * eventually learn to drop them, but only after a provider had answered
+ * 400 and the message matched one of its patterns — so until that
+ * happened, the Responses path sent fields the endpoint does not define.
+ *
+ * The Chat Completions endpoint DOES accept all of them; see
+ * `docs/OPENAI_CHAT_COMPLETIONS_PLAN.md`.
+ */
+export const RESPONSES_SAMPLING_PARAMS: readonly SamplingParamName[] = ['temperature', 'top_p'];
+
+/**
  * Materialize `options.*` sampling fields onto the outgoing payload,
  * skipping any field that the per-parameter cache marked unsupported
  * for the active model. Undefined options and unknown verdicts flow
  * through as the wire default.
+ *
+ * `allowed` is the set the ENDPOINT accepts — deliberately required, not
+ * defaulted, so a call site cannot fall back to sending the full
+ * vocabulary to an endpoint that defines only part of it.
  */
-function applySupportedSamplingParams(
+export function applySupportedSamplingParams(
   payload: ResponseCreateParamsBase,
   options: ChatParams['options'],
-  supportMap: ChatParams['samplingParamSupport']
+  supportMap: ChatParams['samplingParamSupport'],
+  allowed: readonly SamplingParamName[]
 ): void {
   if (!options) return;
-  for (const param of SUPPORTED_SAMPLING_PARAMS) {
+  for (const param of allowed) {
     const value = options[param];
     if (value === undefined) continue;
     const verdict = supportMap?.[param];
@@ -1074,7 +1103,12 @@ function buildResponseParams(params: ChatParams, stream: boolean): ResponseCreat
   // unknown (e.g. a non-openai-compat adapter called this path
   // directly), every field flows through — the optimistic default is
   // `'supported'` for both providers.
-  applySupportedSamplingParams(payload, params.options, params.samplingParamSupport);
+  applySupportedSamplingParams(
+    payload,
+    params.options,
+    params.samplingParamSupport,
+    RESPONSES_SAMPLING_PARAMS
+  );
 
   // Canonical output-token limit.
   if (params.maxOutputTokens !== undefined) {
