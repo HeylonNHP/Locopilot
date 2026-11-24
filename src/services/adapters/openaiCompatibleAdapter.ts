@@ -495,10 +495,34 @@ function extractMessageText(outputMessage: ResponseOutputMessage): string {
 
 /**
  * Extract reasoning text from a ResponseReasoningItem.
+ *
+ * A reasoning item carries the reasoning in up to three places:
+ *
+ * - `summary[]` — a SUMMARY of the reasoning (`summary_text` parts), which
+ *   is what `reasoning.summary: 'auto'` asks the provider for;
+ * - `content[]` — the RAW reasoning text (`reasoning_text` parts);
+ * - `encrypted_content` — the encrypted form, which is not text at all and
+ *   is never displayed.
+ *
+ * The summary is preferred when it is there: it is the shorter,
+ * model-authored digest. But the raw content is the fallback, and it is
+ * NOT a rare case — the STREAMING path has always handled it, via
+ * `response.reasoning_text.delta`, while the non-streaming path read the
+ * summary and nothing else. A provider that returns only the raw reasoning
+ * therefore lost its reasoning entirely on the non-streaming path: the
+ * model reasoned, the tokens were billed, and the UI showed nothing.
  */
-function extractReasoningText(reasoningItem: ResponseReasoningItem): string {
-  if (!reasoningItem.summary || reasoningItem.summary.length === 0) return '';
-  return reasoningItem.summary.map((s) => s.text).join('');
+export function extractReasoningText(reasoningItem: ResponseReasoningItem): string {
+  const summary = reasoningItem.summary;
+  if (summary && summary.length > 0) {
+    const text = summary.map((s) => s.text).join('');
+    if (text) return text;
+  }
+  const content = reasoningItem.content;
+  if (content && content.length > 0) {
+    return content.map((c) => c.text).join('');
+  }
+  return '';
 }
 
 /**
