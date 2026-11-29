@@ -505,6 +505,25 @@ export type ChatAction =
   | { type: 'SET_SESSIONS'; sessions: Session[] }
   | { type: 'ADD_SESSION'; session: Session }
   | {
+      /**
+       * Move one conversation to the TOP of the sidebar list.
+       *
+       * WHY: the sidebar is ordered by the server's `updated_at`, and the
+       * server only learns that a conversation was used when the turn's
+       * messages are WRITTEN — which happens at the END of the turn. A
+       * conversation the user just prompted in must therefore jump to the
+       * top IMMEDIATELY, not minutes later when the reply lands: the point
+       * of the list is to show which conversations are being answered right
+       * now.
+       *
+       * The server agrees: the turn's first write (the merge of the client's
+       * messages) bumps `updated_at` before the model is called, so the order
+       * this action produces is the order the next list refresh brings back.
+       */
+      type: 'PROMOTE_SESSION';
+      sessionId: number;
+    }
+  | {
       type: 'RENAME_SESSION';
       sessionId: number;
       /**
@@ -1381,6 +1400,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const exists = state.sessions.some((s) => s.id === action.session.id);
       if (exists) return state;
       return { ...state, sessions: [action.session, ...state.sessions] };
+    }
+    case 'PROMOTE_SESSION': {
+      // Move the conversation to the front of the list. A conversation that
+      // is not in the list (it has not been loaded yet) and one that is
+      // already first are both left alone — returning the SAME state keeps
+      // the sidebar from re-rendering for nothing.
+      const index = state.sessions.findIndex((s) => s.id === action.sessionId);
+      if (index <= 0) return state;
+      const sessions = [...state.sessions];
+      const [promoted] = sessions.splice(index, 1);
+      if (!promoted) return state;
+      sessions.unshift(promoted);
+      return { ...state, sessions };
     }
     case 'RENAME_SESSION': {
       // The server pushed a new title for one conversation. Ignore it if the

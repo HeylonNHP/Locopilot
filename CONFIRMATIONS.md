@@ -569,6 +569,14 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   Record (a) which key holds the reasoning text, (b) whether it is in `choices[0].delta` on every chunk or only in the final message, (c) whether `<think>` tags appear inside `choices[0].delta.content`, and (d) whether `usage.completion_tokens_details.reasoning_tokens` is present. Do this for each provider to be used.
 - **Needs:** the owner's go-ahead for calls that cost money, and a `config.json` holding the provider keys (never record the keys here).
 
+### C-043 — The sidebar's "conversation just used comes first" order was not exercised in a browser
+
+- **Status:** Unconfirmed (2026-11-29).
+- **Claim:** The sidebar is ordered by the server's `sessions.updated_at`, and a conversation the user just prompted in is now moved to the top of the list the moment the turn starts (the client promotes the row itself, `PROMOTE_SESSION` in `src/app/lib/chatStore.ts`; the server's own `updated_at` moves at the same time, because the turn's first write — the merge of the client's messages — bumps it before the model is called). This is covered by unit tests: `tests/chat-store.test.mjs` (the reducer), `tests/session-order.test.mjs` (the ordering rule, with the stamps set directly) and `tests/session-order-turn.test.mjs` (the real chat route, which reads the list at the moment the provider is asked for a reply — after the merge and before the reply is written). **The browser loop was not run**: nobody opened the app, sent a prompt into a conversation that sat far down the list, and watched the row move up.
+- **Why it matters:** the pieces the tests cannot reach are the ones a user touches — that the row moves at SUBMIT time rather than when the reply lands (a turn can run for minutes), that it stays at the top while the turn runs and after it ends, that a brand-new chat still appears at the top (`ADD_SESSION`, not the promotion), and that a second tab's list refresh does not undo the order.
+- **How to confirm:** start the dev server (`npm run dev`), open a conversation that is far down the sidebar, send a prompt, and check that (1) its row moves to the top immediately, before the reply arrives; (2) it is still first after the reply lands; (3) a brand-new chat is at the top; (4) reloading the page keeps the same order; (5) opening the same conversation in a second tab shows the same order there.
+- **Needs:** a dev server with a provider configured.
+
 ## Confirmed
 
 - **search_files reads a file in pieces, so a 542 MiB file with line breaks is searched to its end (2026-11-19).** Evidence: a text file of 568,888,924 bytes with 11,600,001 lines and one unique line at the end, searched through `SearchFilesTool.run` with `timeout_seconds` 600: the result gave `matches: 1 in 1 file`, `11600001: <the line>` and `status: complete. 1 file searched.`, in 8.9 to 14 s on two runs. The temporary test and the scratch file were deleted afterwards.

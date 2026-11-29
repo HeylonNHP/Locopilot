@@ -74,6 +74,21 @@ export interface RecentFileRow {
 const db = new Database(DB_PATH);
 
 /**
+ * The `updated_at` expression every writer of that column uses.
+ *
+ * WHY millisecond precision and not `datetime('now')`: the sidebar is
+ * ordered by this column, and `datetime('now')` has SECOND resolution. Two
+ * conversations touched in the same second therefore TIE, and SQLite breaks
+ * such a tie by row id — so the OLDER conversation sorted first. A
+ * conversation the user had just opened would land below one they had left
+ * long ago, which is the opposite of what the sidebar is for.
+ *
+ * The format is fixed-width and zero-padded, so a lexicographic sort is
+ * also a chronological one.
+ */
+const UPDATED_AT_NOW = "strftime('%Y-%m-%d %H:%M:%f','now')";
+
+/**
  * Runs one bootstrap step and reports a failure instead of throwing.
  *
  * WHY this module must not throw here: `history.ts` is imported by every route,
@@ -111,7 +126,7 @@ db.exec(`
         name       TEXT    NOT NULL,
         model      TEXT    NOT NULL,
         created_at DATETIME DEFAULT (datetime('now')),
-        updated_at DATETIME DEFAULT (datetime('now'))
+        updated_at DATETIME DEFAULT (${UPDATED_AT_NOW})
     );
 
     CREATE TABLE IF NOT EXISTS messages (
@@ -185,6 +200,29 @@ addColumnIfMissing('ALTER TABLE sessions ADD COLUMN compaction_provider_id TEXT'
 // resolved values (`resolveCreationSelection`), so new rows are never NULL.
 addColumnIfMissing('ALTER TABLE sessions ADD COLUMN reasoning_effort TEXT');
 addColumnIfMissing('ALTER TABLE sessions ADD COLUMN compaction_reasoning_effort TEXT');
+
+// A backfill for the `updated_at` format.
+//
+// Rows written before the millisecond-precision format existed hold
+// 'YYYY-MM-DD HH:MM:SS'. A legacy value and a new value of the SAME
+// second compare oddly as text: the legacy one is a PREFIX of the new one,
+// so it sorts BEFORE it — meaning a conversation touched in that second
+// would land below one touched a moment later, the opposite of the
+// intent. Rewriting the old rows to the same shape ('...:SS.000') makes
+// every value comparable, and the migration is idempotent: a value that
+// already carries a fraction is left alone.
+//
+// The length test picks out the legacy shape, and the parse test keeps a
+// value `strftime` cannot read (which would become NULL) untouched.
+bootstrapStep('updated-at-precision', () => {
+  db.exec(
+    `UPDATE sessions
+        SET updated_at = strftime('%Y-%m-%d %H:%M:%f', updated_at)
+      WHERE updated_at IS NOT NULL
+        AND length(updated_at) = 19
+        AND strftime('%Y-%m-%d %H:%M:%f', updated_at) IS NOT NULL`
+  );
+});
 
 // A bootstrap migration for the compaction PAIR.
 //
@@ -304,7 +342,7 @@ bootstrapStep('subagent-traces-migration', () => {
 const stmtInsertSession = db.prepare<
   [string, string, string | null, string | null, string | null, string | null, string | null]
 >(
-  'INSERT INTO sessions (name, model, provider_id, compaction_model, compaction_provider_id, reasoning_effort, compaction_reasoning_effort) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  `INSERT INTO sessions (name, model, provider_id, compaction_model, compaction_provider_id, reasoning_effort, compaction_reasoning_effort, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ${UPDATED_AT_NOW})`
 );
 
 /**
@@ -326,22 +364,31 @@ const stmtGetSessionSelection = db.prepare<[number]>(
 );
 
 const stmtUpdateSessionName = db.prepare<[string, number]>(
-  "UPDATE sessions SET name = ?, updated_at = datetime('now') WHERE id = ?"
+  `UPDATE sessions SET name = ?, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
 const stmtUpdateSessionTimestamp = db.prepare<[number]>(
-  "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?"
+  `UPDATE sessions SET updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
 const stmtUpdateSessionTokenStats = db.prepare<[number, number, number, number]>(
-  "UPDATE sessions SET last_prompt_eval_count = ?, last_eval_count = ?, last_total_tokens = ?, updated_at = datetime('now') WHERE id = ?"
+  `UPDATE sessions SET last_prompt_eval_count = ?, last_eval_count = ?, last_total_tokens = ?, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
 const stmtClearSessionTokenStats = db.prepare<[number]>(
-  "UPDATE sessions SET last_prompt_eval_count = NULL, last_eval_count = NULL, last_total_tokens = NULL, updated_at = datetime('now') WHERE id = ?"
+  `UPDATE sessions SET last_prompt_eval_count = NULL, last_eval_count = NULL, last_total_tokens = NULL, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
-const stmtListSessions = db.prepare<[]>('SELECT * FROM sessions ORDER BY updated_at DESC');
+/**
+ * The conversations, most recently used first.
+ *
+ * The tie-break on `id` makes the order total: two conversations touched
+ * within the same millisecond would otherwise be ordered by whatever the
+ * query plan happens to produce, and the OLDER one could come first — the
+ * opposite of what the list is for. `id DESC` puts the more recently created
+ * conversation first among such a pair.
+ */
+const stmtListSessions = db.prepare<[]>('SELECT * FROM sessions ORDER BY updated_at DESC, id DESC');
 
 const stmtDeleteSession = db.prepare<[number]>('DELETE FROM sessions WHERE id = ?');
 
@@ -362,7 +409,7 @@ const stmtLoadMessages = db.prepare<[number]>(
 // in WHERE) so a session with no user/assistant messages can still match
 // by its title.
 const stmtSearchSessions = db.prepare<[string, string]>(
-  `SELECT DISTINCT s.* FROM sessions s\n     LEFT JOIN messages m ON m.session_id = s.id AND m.role IN ('user', 'assistant')\n     WHERE LOWER(s.name) LIKE ? ESCAPE '\\' OR LOWER(m.content) LIKE ? ESCAPE '\\'\n     ORDER BY s.updated_at DESC`
+  `SELECT DISTINCT s.* FROM sessions s\n     LEFT JOIN messages m ON m.session_id = s.id AND m.role IN ('user', 'assistant')\n     WHERE LOWER(s.name) LIKE ? ESCAPE '\\' OR LOWER(m.content) LIKE ? ESCAPE '\\'\n     ORDER BY s.updated_at DESC, s.id DESC`
 );
 
 const stmtGetSessionName = db.prepare<[number]>('SELECT name FROM sessions WHERE id = ?');

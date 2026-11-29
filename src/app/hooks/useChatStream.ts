@@ -475,6 +475,16 @@ export function useChatStream(
       const abortController = new AbortController();
       abortControllersRef.current.set(sessionKey, abortController);
       dispatch({ type: 'START_STREAMING', sessionId: sessionKey });
+      // The conversation being answered goes to the TOP of the sidebar list
+      // at once. The server orders that list by `updated_at`, which it only
+      // learns from the turn's first write — so without this the row would
+      // stay where it was until the turn ended, which can be minutes. A
+      // brand-new chat has no row yet (the server creates it and reports the
+      // id in `session_created`, and `ADD_SESSION` puts it at the top), so
+      // there is nothing to promote.
+      if (sessionKey !== NEW_SESSION_KEY) {
+        dispatch({ type: 'PROMOTE_SESSION', sessionId: sessionKey });
+      }
 
       const requestId = nextRequestIdRef.current++;
       streamStateRef.current = beginRequest(streamStateRef.current, requestId, sessionKey);

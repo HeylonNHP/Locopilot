@@ -1243,3 +1243,67 @@ describe('a compaction started in one conversation stays in it', () => {
     expect(state.messages.map((m) => m.content)).toContain('⚡ Conversation compacted');
   });
 });
+
+describe('PROMOTE_SESSION', () => {
+  // The sidebar list is ordered by the server's `updated_at`, and the server
+  // only learns that a conversation was used when the turn's messages are
+  // WRITTEN — at the END of the turn. A conversation the user just prompted
+  // in must jump to the top at once, not minutes later.
+  const session = (id) => ({
+    id,
+    name: `conversation ${id}`,
+    model: 'test-model',
+    provider_id: null,
+    compaction_model: null,
+    compaction_provider_id: null,
+    reasoning_effort: null,
+    compaction_reasoning_effort: null,
+    created_at: '2026-01-01 00:00:00',
+    updated_at: '2026-01-01 00:00:00',
+  });
+
+  /** A list of three conversations, in the order the server returned them. */
+  const withThreeSessions = () =>
+    chatReducer(initialState, {
+      type: 'SET_SESSIONS',
+      sessions: [session(1), session(2), session(3)],
+    });
+
+  test('a conversation from the middle of the list goes to the top', () => {
+    const state = chatReducer(withThreeSessions(), { type: 'PROMOTE_SESSION', sessionId: 2 });
+    expect(state.sessions.map((s) => s.id)).toStrictEqual([2, 1, 3]);
+  });
+
+  test('the other conversations keep their relative order', () => {
+    const state = chatReducer(withThreeSessions(), { type: 'PROMOTE_SESSION', sessionId: 3 });
+    expect(state.sessions.map((s) => s.id)).toStrictEqual([3, 1, 2]);
+  });
+
+  test('a conversation that is already first is left alone', () => {
+    const before = withThreeSessions();
+    const after = chatReducer(before, { type: 'PROMOTE_SESSION', sessionId: 1 });
+    // The SAME state object, so the sidebar does not re-render for nothing.
+    expect(after).toBe(before);
+    expect(after.sessions.map((s) => s.id)).toStrictEqual([1, 2, 3]);
+  });
+
+  test('a conversation that is not in the list is not added to it', () => {
+    const before = withThreeSessions();
+    const after = chatReducer(before, { type: 'PROMOTE_SESSION', sessionId: 99 });
+    expect(after).toBe(before);
+    expect(after.sessions.map((s) => s.id)).toStrictEqual([1, 2, 3]);
+  });
+
+  test("a brand-new chat's placeholder id is not promoted into the list", () => {
+    const before = withThreeSessions();
+    const after = chatReducer(before, { type: 'PROMOTE_SESSION', sessionId: -1 });
+    expect(after).toBe(before);
+    expect(after.sessions.map((s) => s.id)).toStrictEqual([1, 2, 3]);
+  });
+
+  test('the promoted row keeps its identity, so the row does not re-render', () => {
+    const before = withThreeSessions();
+    const after = chatReducer(before, { type: 'PROMOTE_SESSION', sessionId: 3 });
+    expect(after.sessions[0]).toBe(before.sessions[2]);
+  });
+});
