@@ -66,6 +66,21 @@ export function describeContextWindow(server: ServerWindow): ContextWindowView {
   return { limit, cappedAt: limit === modelMax ? modelMax : null, maxUnknown: false };
 }
 
+/**
+ * The note shown under the Settings "Context Size" field when the server says the
+ * window in force is NOT that field's value, or `null` when there is nothing to
+ * say. The field edits the GLOBAL window; a provider with a `numCtx` of its own
+ * (set by hand in `config.json`, there is no control for it) wins, so without the
+ * note the field looks ignored.
+ *
+ * The page does not decide this: `requestedFrom` is the server's answer.
+ */
+export function describeNumCtxOverride(requestedFrom: unknown): string | null {
+  return requestedFrom === 'provider'
+    ? 'This provider has its own context window, set in config.json, so the Context Size above does not apply to it. It applies to providers with none.'
+    : null;
+}
+
 /** The most often a focused window asks the server for the window again. */
 export const NUMCTX_FOCUS_REFETCH_MS = 30_000;
 

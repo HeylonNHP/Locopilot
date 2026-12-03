@@ -14,7 +14,7 @@
  */
 
 import type { LlmRequestContext } from '@/services/llm';
-import type { NumCtxResolution } from '@/types/numCtx';
+import type { NumCtxResolution, RequestedNumCtxSource } from '@/types/numCtx';
 
 import { type CapProbeDeps, resolveModelMax } from '@/services/capResolver';
 import { parsePositiveInteger } from '@/services/llmContextLimit';
@@ -24,6 +24,20 @@ export type { NumCtxResolution } from '@/types/numCtx';
 /** The setting that applies: the provider's own, else the global one. */
 export function pickRequestedNumCtx(providerNumCtx: unknown, configNumCtx: unknown): number | null {
   return parsePositiveInteger(providerNumCtx) ?? parsePositiveInteger(configNumCtx);
+}
+
+/**
+ * Whose setting `pickRequestedNumCtx` returns: the same two inputs, the same
+ * order, so the two can never disagree.
+ */
+export function pickRequestedNumCtxSource(
+  providerNumCtx: unknown,
+  configNumCtx: unknown
+): RequestedNumCtxSource | null {
+  if (parsePositiveInteger(providerNumCtx) !== null) {
+    return 'provider';
+  }
+  return parsePositiveInteger(configNumCtx) !== null ? 'global' : null;
 }
 
 /** `min(requested, modelMax)` when the maximum is known, otherwise `requested`. */
@@ -56,6 +70,7 @@ export async function resolveNumCtx(
   const { modelMax, source, probeError } = await resolveModelMax(input.ctx, input.model, deps);
   return {
     requested,
+    requestedFrom: pickRequestedNumCtxSource(input.providerNumCtx, input.configNumCtx),
     modelMax,
     effective: computeEffectiveNumCtx(requested, modelMax),
     known: modelMax !== null,

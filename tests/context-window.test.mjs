@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { chatReducer, initialState } from '../src/app/lib/chatStore.ts';
 import {
   describeContextWindow,
+  describeNumCtxOverride,
   interpretNumCtxInput,
   isStaleNumCtxAnswer,
   NUMCTX_FOCUS_REFETCH_MS,
@@ -553,5 +554,28 @@ describe('Retry and the mid-turn switch use the setting as it is now', () => {
     const route = read('src/app/api/chat/route.ts');
     // loadConfig() returns null instead of throwing, so the catch alone never sees it.
     expect(route).toMatch(/if \(config === null\) {[\S\s]*?phase: 'config_unavailable'/);
+  });
+});
+
+describe('the note that the Context Size field does not apply to a provider with its own window', () => {
+  test('the server saying "provider" produces the note, and it names where the setting lives', () => {
+    const note = describeNumCtxOverride('provider');
+    expect(note).toContain('config.json');
+    expect(note).toContain('does not apply');
+  });
+
+  test.each(['global', null, undefined, '', 'other', 42])(
+    'anything else gives no note (%p)',
+    (from) => {
+      expect(describeNumCtxOverride(from)).toBeNull();
+    }
+  );
+
+  test('the page asks the server for the source and computes nothing', () => {
+    const modal = read('src/components/SettingsModal/SettingsModal.tsx');
+    expect(modal).toContain('describeNumCtxOverride(numCtxFrom)');
+    expect(modal).toContain('data?.requestedFrom');
+    // The field is the GLOBAL window: the note is not applied to the field's value.
+    expect(modal).not.toMatch(/providerNumCtx|pickRequestedNumCtx/);
   });
 });

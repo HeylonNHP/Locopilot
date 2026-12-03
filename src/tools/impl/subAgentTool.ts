@@ -56,7 +56,7 @@ export const subAgentToolSchema: ToolSchema = {
   },
 };
 
-import { TPS_STATUS_MIN_INTERVAL_MS } from '@/constants';
+import { MAX_COMPACTION_FAILURES_PER_TURN, TPS_STATUS_MIN_INTERVAL_MS } from '@/constants';
 import { recordDiscoveredCap } from '@/services/capResolver';
 import {
   compactHistory,
@@ -419,6 +419,27 @@ export async function applySubAgentCompaction(
   };
 }
 
+/**
+ * What one call of `autoCompactSubAgentIfNeeded` did.
+ *
+ * - `compacted`: the history was replaced by a compacted one.
+ * - `skipped`: nothing was attempted (no window, too short, or under the trigger).
+ * - `failed`: a compaction was attempted and threw. The history is unchanged.
+ *
+ * A boolean could not tell `skipped` from `failed`, so the loop reported a
+ * compaction that had been tried and rejected as "the history is too short to
+ * compact", and had no way to count failures.
+ */
+export type SubAgentCompactionOutcome = 'compacted' | 'skipped' | 'failed';
+
+/**
+ * How many compactions in a row may fail before a sub-agent stops trying.
+ * Shares the main loop's value (`MAX_COMPACTION_FAILURES_PER_TURN`): the trigger
+ * stays reached after a failure, so without a limit every iteration would pay for
+ * the same failing request again.
+ */
+const SUBAGENT_MAX_COMPACTION_FAILURES = MAX_COMPACTION_FAILURES_PER_TURN;
+
 async function autoCompactSubAgentIfNeeded(
   messages: ChatMessage[],
   config: SubAgentConfig,
@@ -439,9 +460,9 @@ async function autoCompactSubAgentIfNeeded(
    * an empty `messagesToSummarise`.
    */
   force = false
-): Promise<boolean> {
+): Promise<SubAgentCompactionOutcome> {
   if (config.numCtx <= 0) {
-    return false;
+    return 'skipped';
   }
 
   // ── Guard: don't compact until there is enough history ───────────────────
@@ -466,7 +487,7 @@ async function autoCompactSubAgentIfNeeded(
   // in services/compact.ts (anchorIndex === 0 branch).
   // ──────────────────────────────────────────────────────────────────────────
   if (messages.length < 4) {
-    return false;
+    return 'skipped';
   }
 
   const tokensUsed = countMessagesTokens(messages, config.model);
@@ -476,7 +497,7 @@ async function autoCompactSubAgentIfNeeded(
   // the SUB-AGENT's own window (`config.numCtx`), never the compaction model's
   // (`compactionNumCtx`) — the history is what has to fit.
   if (!force && tokensUsed < computeCompactionTriggerTokens(config.numCtx)) {
-    return false;
+    return 'skipped';
   }
   const pct = (tokensUsed / config.numCtx) * 100;
 
@@ -497,17 +518,19 @@ async function autoCompactSubAgentIfNeeded(
       ? `⚠ Provider rejected the request for context length — compacting the history at ${pct.toFixed(0)}% of ${config.numCtx} tokens...`
       : `⚡ Context at ${pct.toFixed(0)}% — auto-compacting before continuing...`
   );
+  // Chat requests provide a resolved compaction context so a selected
+  // compaction provider/model is authoritative. Legacy callers do not, so
+  // retain the historical fallback to the sub-agent's normal provider.
+  // Built before the `try` so the failure handler can read the provider's own
+  // error text through the same context.
+  const compactionContext =
+    config.compactionLlmRequestContext ??
+    buildLlmRequestContext({
+      ...(config.provider ? { provider: config.provider } : {}),
+      ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+      baseUrl: config.baseUrl,
+    });
   try {
-    // Chat requests provide a resolved compaction context so a selected
-    // compaction provider/model is authoritative. Legacy callers do not, so
-    // retain the historical fallback to the sub-agent's normal provider.
-    const compactionContext =
-      config.compactionLlmRequestContext ??
-      buildLlmRequestContext({
-        ...(config.provider ? { provider: config.provider } : {}),
-        ...(config.apiKey ? { apiKey: config.apiKey } : {}),
-        baseUrl: config.baseUrl,
-      });
     const compactionNumCtx = config.compactionNumCtx ?? config.numCtx;
     const { messages: rebuiltMessages, newTokenCount } = await applySubAgentCompaction(
       messages,
@@ -587,7 +610,7 @@ async function autoCompactSubAgentIfNeeded(
       messageCount: messages.length,
       result: 'completed',
     });
-    return true;
+    return 'compacted';
   } catch (err) {
     debugLog.diagnostic({
       layer: 'subagent',
@@ -599,9 +622,24 @@ async function autoCompactSubAgentIfNeeded(
       elapsedMs: Date.now() - compactStartedAt,
       error: err,
     });
-    const message = err instanceof Error ? err.message : String(err);
+    // The provider's own text (the adapter's extraction, as the main call's
+    // failure path uses): `err.message` can be a generic wrapper such as
+    // "400 The upstream provider rejected the request as invalid", which hides
+    // WHY. An abort is not a failure to explain.
+    const message = isInterruptOrAbort(signal)
+      ? errorMessageOf(err)
+      : await describeLlmFailure(compactionContext, err);
     agentOutput.writeLine(`⚠ Auto-compaction failed: ${message}`);
-    return false;
+    // The compaction request goes to a provider too, so its 400 can name the
+    // real window just as the main call's can. Learn it here instead of
+    // discarding it: the next gate then fires against the corrected window.
+    // A numberless context-limit message teaches nothing (see
+    // llmContextLimit.ts), so only `learn` acts.
+    const verdict = classifyContextLimitError(message);
+    if (verdict.kind === 'learn') {
+      adoptDiscoveredContextLimit(config, verdict.cap);
+    }
+    return 'failed';
   }
 }
 
@@ -1098,6 +1136,9 @@ async function runSingleAgent(
   // this agent's history. Distinct from `subAgentCompactions`, which counts
   // *every* compaction (that one feeds the post-compaction notice text).
   let contextLimitCompactions = 0;
+  // Compactions that failed in a row (reset by a success); see
+  // SUBAGENT_MAX_COMPACTION_FAILURES.
+  let compactionFailureStreak = 0;
   // Tracks consecutive empty assistant replies so the loop can retry them
   // instead of silently returning nothing (see
   // src/services/emptyResponseRecovery.ts — the policy, attempt cap, and
@@ -1124,20 +1165,45 @@ async function runSingleAgent(
       // sub-agent, at the same boundary. `messages` is passed explicitly
       // since it's local to this call, not part of the shared `config`.
       await config.applySteerMessages?.(messages, agent.id);
-      const compacted = await autoCompactSubAgentIfNeeded(
-        messages,
-        config,
-        agentOutput,
-        agent.id,
-        orcPrompt,
-        subAgentCompactions + 1,
-        signal
-      );
-      if (compacted) {
+      // After SUBAGENT_MAX_COMPACTION_FAILURES failures in a row the agent stops
+      // trying: the trigger stays reached, so each iteration would pay for the
+      // same failing request again. The streak is reset by any success.
+      const compactionLatched = compactionFailureStreak >= SUBAGENT_MAX_COMPACTION_FAILURES;
+      const compaction: SubAgentCompactionOutcome = compactionLatched
+        ? 'skipped'
+        : await autoCompactSubAgentIfNeeded(
+            messages,
+            config,
+            agentOutput,
+            agent.id,
+            orcPrompt,
+            subAgentCompactions + 1,
+            signal
+          );
+      if (compaction === 'compacted') {
         subAgentCompactions += 1;
+        compactionFailureStreak = 0;
+      } else if (compaction === 'failed') {
+        compactionFailureStreak += 1;
       }
       if (isInterruptOrAbort(signal)) {
         break;
+      }
+      // Do not send a request the history is already known to overflow. The
+      // window is the user's own limit (or the one the provider taught us), and
+      // when the compaction that should have brought the history under it has
+      // failed or been given up on, the request would only be rejected — and
+      // the rejection would hide the real reason, which is the failed compaction.
+      if ((compaction === 'failed' || compactionLatched) && config.numCtx > 0) {
+        const historyTokens = countMessagesTokens(messages, config.model);
+        if (historyTokens > config.numCtx) {
+          throw new Error(
+            `The history is about ${historyTokens.toLocaleString('en-AU')} tokens, over the ` +
+              `${config.numCtx.toLocaleString('en-AU')}-token context window, and compaction ` +
+              `${compactionFailureStreak > 0 ? `has failed ${compactionFailureStreak} time(s) in a row` : 'failed'}, ` +
+              `so the request was not sent.`
+          );
+        }
       }
 
       onProgress?.(`Sub-agent ${agent.id}: thinking`);
@@ -1360,7 +1426,7 @@ async function runSingleAgent(
             messageCount: messages.length,
           });
 
-          const forceCompacted = await autoCompactSubAgentIfNeeded(
+          const forced = await autoCompactSubAgentIfNeeded(
             messages,
             config,
             agentOutput,
@@ -1371,8 +1437,9 @@ async function runSingleAgent(
             true
           );
 
-          if (forceCompacted) {
+          if (forced === 'compacted') {
             subAgentCompactions += 1;
+            compactionFailureStreak = 0;
             // The failed attempt's streamed text has to go BEFORE the
             // marker, exactly as in the transient branch below: the re-issued
             // turn streams the same text again, so without the clear the
@@ -1385,8 +1452,13 @@ async function runSingleAgent(
             continue;
           }
 
+          if (forced === 'failed') {
+            compactionFailureStreak += 1;
+          }
           agentOutput.writeLine(
-            '⚠ The history is too short to compact, so this turn cannot be retried.'
+            forced === 'failed'
+              ? '⚠ Compaction failed, so this turn cannot be retried.'
+              : '⚠ The history is too short to compact, so this turn cannot be retried.'
           );
         }
 

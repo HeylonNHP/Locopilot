@@ -4,7 +4,11 @@ import { createPortal } from 'react-dom';
 
 import { useModalOverlay } from '@/app/hooks/useModalOverlay';
 import { useChat } from '@/app/lib/chatStore';
-import { describeContextWindow, interpretNumCtxInput } from '@/app/lib/contextWindow';
+import {
+  describeContextWindow,
+  describeNumCtxOverride,
+  interpretNumCtxInput,
+} from '@/app/lib/contextWindow';
 import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelectionClient';
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
@@ -115,6 +119,32 @@ export default function SettingsModal({ onClose }: Props) {
   const [webTimeoutSeconds, setWebTimeoutSeconds] = useState(String(webRequestTimeoutSeconds % 60));
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Whose context window the server uses for the model picked above: the
+  // provider's own, or the global one this modal edits. Asked of the server,
+  // never worked out here; null until it answers (or if it cannot).
+  const [numCtxFrom, setNumCtxFrom] = useState<unknown>(null);
+  useEffect(() => {
+    if (!model) {
+      setNumCtxFrom(null);
+      return;
+    }
+    let cancelled = false;
+    const params = new URLSearchParams({ model });
+    if (mainProviderId) params.set('providerId', mainProviderId);
+    fetch(`/api/numctx?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setNumCtxFrom(data?.requestedFrom ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setNumCtxFrom(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [model, mainProviderId]);
+  const numCtxOverrideNote = describeNumCtxOverride(numCtxFrom);
 
   const titleId = useId();
   const firstFieldRef = useRef<HTMLSelectElement>(null);
@@ -627,8 +657,18 @@ export default function SettingsModal({ onClose }: Props) {
                   setNumCtx(e.target.value);
                 }}
                 placeholder={state.requestedNumCtx === null ? 'Loading…' : undefined}
+                aria-describedby={numCtxOverrideNote ? 'settings-context-size-note' : undefined}
                 className="settings-input"
               />
+              {numCtxOverrideNote && (
+                <span
+                  id="settings-context-size-note"
+                  className="text-secondary"
+                  style={{ fontSize: '0.8em', marginTop: 4 }}
+                >
+                  {numCtxOverrideNote}
+                </span>
+              )}
             </div>
 
             {(() => {

@@ -44,7 +44,26 @@ describe('the numberless phrasing is recognised', () => {
     expect(classifyContextLimitError(OVER_BY)).toStrictEqual({ kind: 'compact-only' });
   });
 
+  // What a sub-agent's turn got from `gpt-6-luna` through the Airia gateway, in the
+  // owner's transcript on 2026-12-03 (CONFIRMATIONS C-044).
+  const AIRIA = "prompt is too long: the request exceeds the model's context window.";
+
+  test('the Airia gateway body is numberless, and compacts without learning a cap', () => {
+    expect(isNumberlessContextLimitError(AIRIA)).toBe(true);
+    expect(isNumberlessContextLimitError(AIRIA.replace("'", '’'))).toBe(true);
+    expect(parseContextLimitFromError(AIRIA)).toBeNull();
+    expect(classifyContextLimitError(AIRIA)).toStrictEqual({ kind: 'compact-only' });
+  });
+
+  test('the generic compaction 400 from the same gateway says nothing about length', () => {
+    expect(
+      isNumberlessContextLimitError('400 The upstream provider rejected the request as invalid.')
+    ).toBe(false);
+  });
+
   test.each([
+    'prompt is too long',
+    'the prompt is too long for a title',
     'prompt too long',
     'prompt too long; try a shorter title',
     'path too long; exceeded max path length by 12 characters',
@@ -151,5 +170,49 @@ describe('the two retry branches use the classifier, and only learn from a numbe
     'src/app/api/chat/route.ts',
   ])('the clarification is marked where the phrasing is kept and where it is used (%p)', (file) => {
     expect(read(file)).toContain('NEEDS CLARIFICATION');
+  });
+});
+
+// CONFIRMATIONS C-044. A sub-agent's compaction request got a generic 400, the
+// loop reported it as "too short to compact", retried the failing compaction every
+// iteration and then sent a history already past its window. These pin the fix in
+// source, because the loop needs a live model to run end to end.
+describe('a failed sub-agent compaction is reported, counted and not followed by an oversized request', () => {
+  const source = read('src/tools/impl/subAgentTool.ts');
+
+  test('the compaction helper tells a failure apart from a skip', () => {
+    expect(source).toContain(
+      "export type SubAgentCompactionOutcome = 'compacted' | 'skipped' | 'failed';"
+    );
+    expect(source).toContain("return 'failed';");
+    expect(source).toContain("return 'compacted';");
+  });
+
+  test('its failure reads the provider text and learns a cap only from a number', () => {
+    const catchBlock = source.slice(
+      source.indexOf('await describeLlmFailure(compactionContext, err)')
+    );
+    expect(catchBlock).toContain('classifyContextLimitError(message)');
+    expect(catchBlock).toMatch(
+      /verdict\.kind === 'learn'\) {\s*adoptDiscoveredContextLimit\(config, verdict\.cap\);/
+    );
+  });
+
+  test('the loop stops retrying after the shared failure limit and resets on a success', () => {
+    expect(source).toContain(
+      'const SUBAGENT_MAX_COMPACTION_FAILURES = MAX_COMPACTION_FAILURES_PER_TURN;'
+    );
+    expect(source).toContain('compactionFailureStreak >= SUBAGENT_MAX_COMPACTION_FAILURES');
+    expect(source).toContain('compactionFailureStreak = 0;');
+  });
+
+  test('a history over the window is not sent after a failed or given-up compaction', () => {
+    expect(source).toContain("(compaction === 'failed' || compactionLatched) && config.numCtx > 0");
+    expect(source).toContain('so the request was not sent.');
+  });
+
+  test('a forced compaction that failed is not called "too short"', () => {
+    expect(source).toContain("forced === 'failed'");
+    expect(source).toContain('Compaction failed, so this turn cannot be retried.');
   });
 });

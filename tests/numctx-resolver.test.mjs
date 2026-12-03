@@ -26,6 +26,7 @@ import {
 import {
   computeEffectiveNumCtx,
   pickRequestedNumCtx,
+  pickRequestedNumCtxSource,
   resolveNumCtx,
 } from '../src/services/contextWindow/resolveNumCtx.ts';
 import { createFakeClock } from './helpers/fakeClock.mjs';
@@ -98,6 +99,31 @@ describe('effective = min(setting, model max), or the setting when the max is un
     expect(pickRequestedNumCtx(undefined, undefined)).toBeNull();
   });
 
+  // The owner's case (CONFIRMATIONS C-044): a global 500,000 typed in Settings
+  // while the provider has its own 1,000,000. The page must be able to say so.
+  test('the server says whose setting applies, in the same order as the pick', () => {
+    expect(pickRequestedNumCtxSource(1_000_000, 500_000)).toBe('provider');
+    expect(pickRequestedNumCtxSource(undefined, 500_000)).toBe('global');
+    expect(pickRequestedNumCtxSource(null, 500_000)).toBe('global');
+    expect(pickRequestedNumCtxSource(undefined, undefined)).toBeNull();
+    // An unusable provider value is skipped exactly as `pickRequestedNumCtx` skips it.
+    expect(pickRequestedNumCtxSource(0, 500_000)).toBe('global');
+    expect(pickRequestedNumCtxSource('abc', undefined)).toBeNull();
+  });
+
+  test('source and value always agree', () => {
+    const inputs = [undefined, null, 0, -1, 1.5, 'x', 131_072, 1_000_000];
+    for (const provider of inputs) {
+      for (const global of inputs) {
+        const value = pickRequestedNumCtx(provider, global);
+        const from = pickRequestedNumCtxSource(provider, global);
+        expect(from === null).toBe(value === null);
+        if (from === 'provider') expect(value).toBe(provider);
+        if (from === 'global') expect(value).toBe(global);
+      }
+    }
+  });
+
   test('a setting that is not a positive whole number is ignored', () => {
     expect(pickRequestedNumCtx(0, 131_072)).toBe(131_072);
     expect(pickRequestedNumCtx(-5, 131_072)).toBe(131_072);
@@ -113,6 +139,7 @@ describe('effective = min(setting, model max), or the setting when the max is un
     );
     expect(result).toStrictEqual({
       requested: 42_000,
+      requestedFrom: 'provider',
       modelMax: 40_960,
       effective: 40_960,
       known: true,
