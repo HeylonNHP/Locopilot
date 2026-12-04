@@ -119,6 +119,7 @@ export type DiagnosticPhase =
   | 'model_switch_refused'
   | 'config_unavailable'
   | 'numctx_probe_failed'
+  | 'sampling_params_retry'
   | 'compaction_provider_unresolved'
   | 'compaction_model_not_served'
   | 'provider_unresolved'

@@ -23,6 +23,7 @@ import { debugLog } from '@/app/lib/debugLogger';
 import { DEFAULT_ADAPTER_RETRY, RETRY_MAX_ATTEMPTS_LIMIT } from '@/services/configDefaults';
 import { loadConfig } from '@/services/configManager';
 import {
+  classifyContextLimitError,
   getOpenAICompatibleContextLimit,
   parseUnsupportedParamFromError,
 } from '@/services/llmContextLimit';
@@ -1162,6 +1163,97 @@ function recordUnsupportedParamIfDiscovered(
   }
 }
 
+/** What a re-issue without sampling parameters produced. */
+export interface SamplingRetryResult<T> {
+  result: T;
+}
+
+/**
+ * Re-issue a request that the provider answered with HTTP 400, WITHOUT its
+ * sampling parameters (`temperature`, `top_p`), and learn from the outcome.
+ *
+ * WHY: `recordUnsupportedParamIfDiscovered` only learns when the 400 NAMES the
+ * parameter. Airia's `gpt-6-luna` answers a request with `temperature: 0` with
+ * the generic "The upstream provider rejected the request as invalid.", and the
+ * same request without it succeeds (checked live, 2026-12-04, CONFIRMATIONS
+ * C-046). Nothing was ever learned, so EVERY compaction call (distil, summarise,
+ * measure: all send `temperature: 0`) failed, for the main loop and for
+ * sub-agents alike. And even when the message does name the parameter, learning
+ * only helped the NEXT call; the failed one was lost.
+ *
+ * It acts only when the request carried a sampling parameter, the failure is a
+ * 400, and the message is not a context-limit one (re-sending a very large
+ * request that is over the window would just double the cost). It sends ONE
+ * retry. If the retry also fails, nothing is learned and the caller throws the
+ * ORIGINAL error. If it succeeds, the parameter is recorded unsupported: the
+ * named one when the message names one, else the only one that was sent (with
+ * two sent there is no way to tell which one it was, so nothing is recorded and
+ * only this call benefits).
+ *
+ * @returns the retry's result, or `null` when no retry applied or it failed.
+ */
+async function retryWithoutSamplingParams<T>(
+  ctx: LlmRequestContext,
+  model: string,
+  payload: ResponseCreateParamsBase,
+  err: unknown,
+  signal: AbortSignal | undefined,
+  send: (payload: ResponseCreateParamsBase) => Promise<T>
+): Promise<SamplingRetryResult<T> | null> {
+  if (!(err instanceof OpenAI.APIError) || err.status !== 400 || signal?.aborted) {
+    return null;
+  }
+  const sent = payload as Record<string, unknown>;
+  const present = RESPONSES_SAMPLING_PARAMS.filter((param) => sent[param] !== undefined);
+  if (present.length === 0) {
+    return null;
+  }
+  const upstream = pickUpstreamError(err);
+  const message = upstream.upstreamMessage ?? err.message ?? '';
+  if (classifyContextLimitError(message).kind !== 'none') {
+    return null;
+  }
+
+  const stripped: Record<string, unknown> = { ...sent };
+  for (const param of present) {
+    delete stripped[param];
+  }
+  let result: T;
+  try {
+    result = await send(stripped as ResponseCreateParamsBase);
+  } catch {
+    return null;
+  }
+
+  const named =
+    parseUnsupportedParamFromError(upstream.upstreamMessage ?? '') ??
+    parseUnsupportedParamFromError(err.message ?? '');
+  const learned =
+    named !== null && isKnownSamplingParam(named)
+      ? [named]
+      : present.length === 1
+        ? [...present]
+        : [];
+  for (const param of learned) {
+    recordDiscoveredUnsupportedParam(
+      ctx.baseUrl,
+      model,
+      param,
+      ctx.provider ?? 'openai-compatible'
+    );
+  }
+  debugLog.diagnostic({
+    layer: 'adapter',
+    phase: 'sampling_params_retry',
+    requestId: ctx.requestId,
+    model,
+    baseUrl: ctx.baseUrl,
+    removed: present.join(','),
+    learned: learned.join(','),
+  });
+  return { result };
+}
+
 export function buildResponseParams(
   params: ChatParams,
   stream: boolean,
@@ -1329,6 +1421,25 @@ async function sendOpenAICompatibleChat(
     // Teach the cache immediately so the very next call — from ANY
     // caller, not just this one — omits the rejected parameter.
     recordUnsupportedParamIfDiscovered(ctx, params.model, err);
+    // A provider that rejects a sampling parameter without naming it is
+    // answered with the same request minus the parameter (see the helper).
+    const retried = await retryWithoutSamplingParams(
+      ctx,
+      params.model,
+      payload,
+      err,
+      signal,
+      (stripped) =>
+        withRetryAround('chat', signal, ctx.requestId, () =>
+          client.responses.create(
+            stripped as Parameters<typeof client.responses.create>[0],
+            requestOptions as Parameters<typeof client.responses.create>[1]
+          )
+        )
+    );
+    if (retried) {
+      return toChatApiResponse(retried.result as Response);
+    }
     // Final-failure debug dump only — retry already logged each attempt.
     await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
     throw err;
@@ -1373,9 +1484,34 @@ async function* sendOpenAICompatibleChatStream(
     // Teach the cache immediately so the very next call — from ANY
     // caller, not just this one — omits the rejected parameter.
     recordUnsupportedParamIfDiscovered(ctx, params.model, err);
-    // Final-failure debug dump only — retry already logged each attempt.
-    await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
-    throw err;
+    const retried = await retryWithoutSamplingParams(
+      ctx,
+      params.model,
+      payload,
+      err,
+      params.signal,
+      (stripped) => {
+        const retryOptions: Record<string, unknown> = {};
+        if (params.signal) retryOptions.signal = params.signal;
+        if (params.timeoutMs !== undefined) retryOptions.timeout = params.timeoutMs;
+        return withRetryAround(
+          'chat_stream',
+          params.signal,
+          ctx.requestId,
+          () =>
+            client.responses.create(
+              { ...stripped, stream: true } as Parameters<typeof client.responses.create>[0],
+              retryOptions as Parameters<typeof client.responses.create>[1]
+            ) as unknown as Promise<Stream<ResponseStreamEvent>>
+        );
+      }
+    );
+    if (!retried) {
+      // Final-failure debug dump only — retry already logged each attempt.
+      await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
+      throw err;
+    }
+    stream = retried.result as Stream<ResponseStreamEvent>;
   }
 
   yield* streamResponseEvents(stream, {
