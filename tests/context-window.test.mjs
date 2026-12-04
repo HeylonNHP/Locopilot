@@ -32,6 +32,8 @@ import { chatReducer, initialState } from '../src/app/lib/chatStore.ts';
 import {
   describeContextWindow,
   describeNumCtxOverride,
+  describeWindowInForce,
+  withProviderNumCtx,
   interpretNumCtxInput,
   isStaleNumCtxAnswer,
   NUMCTX_FOCUS_REFETCH_MS,
@@ -451,8 +453,16 @@ describe('the wiring that must stay', () => {
       expect(code).not.toMatch(/requestedNumCtxRef/);
       if (file === 'src/app/lib/contextWindow.ts') continue;
       expect(code).not.toMatch(/numCtxField\(/);
-      // `/ctx` saves the SETTING to the config; that is the one body allowed.
-      const withoutSettingSave = code.replace('JSON.stringify({ numCtx: size })', '');
+      // `/ctx` saves the SETTING (to the config, or onto the provider that owns the
+      // window); those two are the only places the page names a window it sends.
+      const withoutSettingSave = code
+        .replace('JSON.stringify({ numCtx: size })', '')
+        .replace("dispatch({ type: 'SET_PROVIDER_NUMCTX', providerId, numCtx: size })", '')
+        // Settings records the number it has just saved on the provider (a store
+        // action, not a request body).
+        .replace(/numCtx: numCtxInput\.value,/, '')
+        // The store action's declaration (`{ type: 'SET_PROVIDER_NUMCTX'; ... numCtx: number }`).
+        .replace(/type: 'SET_PROVIDER_NUMCTX'; providerId: string; numCtx: number/, '');
       expect(withoutSettingSave).not.toMatch(/\bnumCtx:\s/);
     }
   });
@@ -489,12 +499,20 @@ describe('the wiring that must stay', () => {
     const slash = read('src/app/hooks/useSlashCommands.ts');
     const block = slash.slice(
       slash.indexOf("case 'ctx': {"),
-      slash.indexOf("case 'ctx': {") + 1500
+      slash.indexOf("case 'ctx': {") + 4000
     );
     const save = block.indexOf("fetch('/api/config'");
     const show = block.indexOf("type: 'SET_CONFIG'");
     expect(save !== -1 && show !== -1).toBeTruthy();
     expect(save).toBeLessThan(show);
+    // A provider that owns its window is saved on the provider first, then shown.
+    const saveOnProvider = block.indexOf('patchProviderNumCtx(providerId, size)');
+    const showProvider = block.indexOf("type: 'SET_PROVIDER_NUMCTX'");
+    expect(saveOnProvider !== -1 && showProvider !== -1).toBeTruthy();
+    expect(saveOnProvider).toBeLessThan(showProvider);
+    expect(block).toContain("requestedFrom === 'provider'");
+    // A failed save is reported, never announced as success.
+    expect(block).toContain('Context size was not saved');
   });
 
   test('the page asks the server for the window and keeps it current', () => {
@@ -504,10 +522,10 @@ describe('the wiring that must stay', () => {
     expect(loaders).toContain('loadNumCtx,');
     expect(loaders).not.toContain('data.modelContextLimit');
     const sync = read('src/app/hooks/useNumCtxSync.ts');
-    expect(sync).toMatch(/\[loadNumCtx, model, providerId, requestedNumCtx]/);
+    expect(sync).toMatch(/\[loadNumCtx, model, providerId, requestedNumCtx, providerNumCtx]/);
     expect(sync).toContain("addEventListener('focus'");
     expect(sync).toContain('shouldRefetchNumCtx(');
-    expect(read('src/app/page.tsx')).toContain('useNumCtxSync(loadNumCtx');
+    expect(read('src/app/page.tsx')).toMatch(/useNumCtxSync\(\s*loadNumCtx/);
   });
 
   test('GET /api/config does not probe a provider, so reading it never waits on one', () => {
@@ -557,25 +575,74 @@ describe('Retry and the mid-turn switch use the setting as it is now', () => {
   });
 });
 
-describe('the note that the Context Size field does not apply to a provider with its own window', () => {
-  test('the server saying "provider" produces the note, and it names where the setting lives', () => {
-    const note = describeNumCtxOverride('provider');
-    expect(note).toContain('config.json');
-    expect(note).toContain('does not apply');
+describe('the Settings Context Size field stands for the window that is in force', () => {
+  // The owner's case (CONFIRMATIONS C-044): 500,000 typed while the provider has
+  // its own 1,000,000. The number used to be saved globally and ignored.
+  test('a provider with its own window makes the field that window, saved on the provider', () => {
+    expect(
+      describeWindowInForce({ requested: 1_000_000, requestedFrom: 'provider' }, 500_000)
+    ).toStrictEqual({ value: 1_000_000, target: 'provider' });
   });
 
-  test.each(['global', null, undefined, '', 'other', 42])(
-    'anything else gives no note (%p)',
-    (from) => {
-      expect(describeNumCtxOverride(from)).toBeNull();
-    }
-  );
+  test.each([
+    ['the server says the global window applies', { requested: 500_000, requestedFrom: 'global' }],
+    ['the server has not answered', null],
+    ['the server named no source', { requested: 7, requestedFrom: null }],
+    ['the provider value is not a usable number', { requested: 'x', requestedFrom: 'provider' }],
+  ])('the field is the global window when %s', (_name, server) => {
+    expect(describeWindowInForce(server, 500_000)).toStrictEqual({
+      value: 500_000,
+      target: 'global',
+    });
+  });
 
-  test('the page asks the server for the source and computes nothing', () => {
+  test('the global window may still be unknown (config not loaded)', () => {
+    expect(describeWindowInForce(null, null)).toStrictEqual({ value: null, target: 'global' });
+  });
+
+  test('the note names the provider and says where the number is saved', () => {
+    const note = describeNumCtxOverride('provider', 'Airia - Work');
+    expect(note).toContain('Airia - Work');
+    expect(note).toContain('saved on it');
+    expect(describeNumCtxOverride('provider', null)).toContain('This provider');
+    expect(describeNumCtxOverride('provider', '  ')).toContain('This provider');
+  });
+
+  test('the saved window replaces only that provider, and keeps every other field', () => {
+    const list = [
+      { id: 'a', name: 'A', numCtx: 1 },
+      { id: 'b', name: 'B' },
+    ];
+    expect(withProviderNumCtx(list, 'a', 500_000)).toStrictEqual([
+      { id: 'a', name: 'A', numCtx: 500_000 },
+      { id: 'b', name: 'B' },
+    ]);
+    expect(withProviderNumCtx(list, 'zz', 5)).toStrictEqual(list);
+    expect(list[0].numCtx).toBe(1);
+  });
+
+  test('there is no note when the field is the global window', () => {
+    expect(describeNumCtxOverride('global', 'Airia - Work')).toBeNull();
+  });
+
+  test('the modal saves a provider-owned number on the provider, not globally, and the page refetches', () => {
     const modal = read('src/components/SettingsModal/SettingsModal.tsx');
-    expect(modal).toContain('describeNumCtxOverride(numCtxFrom)');
-    expect(modal).toContain('data?.requestedFrom');
-    // The field is the GLOBAL window: the note is not applied to the field's value.
-    expect(modal).not.toMatch(/providerNumCtx|pickRequestedNumCtx/);
+    expect(modal).toContain('describeWindowInForce(numCtxInfo, state.requestedNumCtx)');
+    expect(modal).toContain('interpretNumCtxInput(numCtx, windowInForce.value)');
+    expect(modal).toContain('patchProviderNumCtx(mainProviderId, numCtxInput.value)');
+    // The global window is written only when the provider has none.
+    expect(modal).toMatch(
+      /numCtxInput\.kind === 'set' && !saveToProvider\) {\s*clientConfig\.numCtx/
+    );
+    // The page asks the server again because the provider list it holds changed.
+    expect(modal).toContain("type: 'SET_PROVIDER_NUMCTX'");
+    expect(read('src/app/lib/chatStore.ts')).toContain(
+      'withProviderNumCtx(state.providers, action.providerId, action.numCtx)'
+    );
+    const page = read('src/app/page.tsx');
+    expect(page).toContain('state.providers.find((p) => p.id === state.activeProviderId)?.numCtx');
+    expect(read('src/app/hooks/useNumCtxSync.ts')).toContain('requestedNumCtx, providerNumCtx]');
+    // The page still computes nothing.
+    expect(modal).not.toMatch(/pickRequestedNumCtx/);
   });
 });

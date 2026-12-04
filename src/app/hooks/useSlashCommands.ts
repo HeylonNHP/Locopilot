@@ -5,6 +5,8 @@ import { type Dispatch, type SetStateAction, useCallback } from 'react';
 
 import { type ChatMessage, useChat } from '@/app/lib/chatStore';
 import { positiveInteger } from '@/app/lib/contextWindow';
+import { fetchRequestedWindow } from '@/app/lib/numCtxClient';
+import { patchProviderNumCtx } from '@/app/lib/providersClient';
 import {
   saveDefaultsPatch,
   saveFailureMessage,
@@ -999,14 +1001,44 @@ export function useSlashCommands({
             // Save FIRST, then update the page: changing `requestedNumCtx` makes
             // the page ask the server for the window again, and that answer must
             // read the setting that was just saved, not the old one.
+            //
+            // A provider with a window of its own outranks the global one, so
+            // for such a provider the number is saved ON the provider: saving
+            // the global window would report success and change nothing.
+            const providerId = refs.activeProviderIdRef.current;
+            const inForce = await fetchRequestedWindow(refs.modelRef.current, providerId);
+            if (inForce?.requestedFrom === 'provider' && providerId) {
+              try {
+                const saved = await patchProviderNumCtx(providerId, size);
+                if (!saved.ok) {
+                  addSystem(`Context size was not saved: ${saved.message}`);
+                  return;
+                }
+              } catch (err) {
+                addSystem(
+                  `Context size was not saved: ${err instanceof Error ? err.message : 'Unknown error'}`
+                );
+                return;
+              }
+              dispatch({ type: 'SET_PROVIDER_NUMCTX', providerId, numCtx: size });
+              addSystem(`Context size set to ${size} for the current provider`);
+              return;
+            }
             try {
-              await fetch('/api/config', {
+              const response = await fetch('/api/config', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ numCtx: size }),
               });
-            } catch {
-              // Ignore save errors
+              if (!response.ok) {
+                addSystem(`Context size was not saved (HTTP ${response.status}).`);
+                return;
+              }
+            } catch (err) {
+              addSystem(
+                `Context size was not saved: ${err instanceof Error ? err.message : 'Unknown error'}`
+              );
+              return;
             }
             dispatch({ type: 'SET_CONFIG', config: { requestedNumCtx: size } });
             addSystem(`Context size set to ${size}`);

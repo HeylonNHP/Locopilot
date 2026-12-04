@@ -14,7 +14,7 @@ import type { VisionSupportState } from '@/services/visionCache';
 import type { ToolCallArguments } from '@/tools/tools';
 import type { CompletionMode, ProviderConfig, ReasoningEffort } from '@/types/chatConfig';
 
-import { positiveInteger } from '@/app/lib/contextWindow';
+import { positiveInteger, withProviderNumCtx } from '@/app/lib/contextWindow';
 import { randomId } from '@/app/lib/randomId';
 import { NEW_SESSION_KEY } from '@/app/lib/streamKey';
 import { createBatchedDispatcher } from '@/app/lib/updateBatcher';
@@ -550,6 +550,8 @@ export type ChatAction =
   | { type: 'SET_MODELS'; models: LLmModel[] }
   | { type: 'SET_MODELS_LOADING'; modelsLoading: boolean }
   | { type: 'SET_PROVIDERS'; providers: ProviderConfig[] }
+  /** A provider's own context window was saved on the server (Settings, `/ctx`). */
+  | { type: 'SET_PROVIDER_NUMCTX'; providerId: string; numCtx: number }
   | {
       type: 'SET_ACTIVE_PROVIDER';
       providerId: string | null;
@@ -1530,6 +1532,14 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
     case 'SET_PROVIDERS': {
       return { ...state, providers: action.providers };
+    }
+    case 'SET_PROVIDER_NUMCTX': {
+      // Only the saved provider changes; `useNumCtxSync` watches the active
+      // provider's window, so the page asks the server for the window again.
+      return {
+        ...state,
+        providers: withProviderNumCtx(state.providers, action.providerId, action.numCtx),
+      };
     }
     case 'SET_ACTIVE_PROVIDER': {
       // The provider of the conversation on screen. The reconciler uses this

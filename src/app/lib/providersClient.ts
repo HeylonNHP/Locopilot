@@ -42,3 +42,33 @@ export async function postNewProvider(fields: ProviderFormFields): Promise<AddPr
   }
   return { ok: true, provider: data.provider as AddedProvider };
 }
+
+export type ProviderNumCtxSaveResult = { ok: true } | { ok: false; message: string };
+
+/**
+ * Set (a positive whole number) or clear (`null`) one provider's own context
+ * window on the server (`PATCH /api/providers/[id]`). The refusal comes back as
+ * `{ ok: false }` with its reason; a network failure is thrown, as in
+ * {@link postNewProvider}.
+ */
+export async function patchProviderNumCtx(
+  providerId: string,
+  numCtx: number | null
+): Promise<ProviderNumCtxSaveResult> {
+  const response = await fetch(`/api/providers/${encodeURIComponent(providerId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ numCtx }),
+  });
+  if (response.ok) {
+    return { ok: true };
+  }
+  const data: { error?: unknown } | null = await response.json().catch(() => null);
+  return {
+    ok: false,
+    message:
+      typeof data?.error === 'string'
+        ? data.error
+        : `The context window could not be saved (HTTP ${response.status}).`,
+  };
+}

@@ -7,8 +7,12 @@ import { useChat } from '@/app/lib/chatStore';
 import {
   describeContextWindow,
   describeNumCtxOverride,
+  describeWindowInForce,
   interpretNumCtxInput,
+  type ServerRequestedWindow,
 } from '@/app/lib/contextWindow';
+import { fetchRequestedWindow } from '@/app/lib/numCtxClient';
+import { patchProviderNumCtx } from '@/app/lib/providersClient';
 import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelectionClient';
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
@@ -50,11 +54,6 @@ export default function SettingsModal({ onClose }: Props) {
     state.requestedNumCtx === null ? '' : String(state.requestedNumCtx)
   );
   const [numCtxEdited, setNumCtxEdited] = useState(false);
-  useEffect(() => {
-    if (!numCtxEdited && state.requestedNumCtx !== null) {
-      setNumCtx(String(state.requestedNumCtx));
-    }
-  }, [numCtxEdited, state.requestedNumCtx]);
   const [yolo, setYolo] = useState(state.yolo);
   const [thinkingEnabled, setThinkingEnabled] = useState(state.thinkingEnabled);
   // The GLOBAL default a new conversation starts with. The per-conversation
@@ -121,30 +120,40 @@ export default function SettingsModal({ onClose }: Props) {
   const [isSaving, setIsSaving] = useState(false);
 
   // Whose context window the server uses for the model picked above: the
-  // provider's own, or the global one this modal edits. Asked of the server,
-  // never worked out here; null until it answers (or if it cannot).
-  const [numCtxFrom, setNumCtxFrom] = useState<unknown>(null);
+  // provider's own, or the global one. Asked of the server, never worked out
+  // here; null until it answers (or if it cannot), and then the field is the
+  // global one, as before. The answer is dropped when the selection moved on.
+  const [numCtxInfo, setNumCtxInfo] = useState<ServerRequestedWindow | null>(null);
   useEffect(() => {
+    setNumCtxInfo(null);
     if (!model) {
-      setNumCtxFrom(null);
       return;
     }
     let cancelled = false;
-    const params = new URLSearchParams({ model });
-    if (mainProviderId) params.set('providerId', mainProviderId);
-    fetch(`/api/numctx?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled) setNumCtxFrom(data?.requestedFrom ?? null);
-      })
-      .catch(() => {
-        if (!cancelled) setNumCtxFrom(null);
-      });
+    // No answer (null): the field stays the global one.
+    void fetchRequestedWindow(model, mainProviderId).then((info) => {
+      if (!cancelled) setNumCtxInfo(info);
+    });
     return () => {
       cancelled = true;
     };
   }, [model, mainProviderId]);
-  const numCtxOverrideNote = describeNumCtxOverride(numCtxFrom);
+  // The window that is in force for the selected provider, and where a number
+  // typed in the field is saved: that provider's own window when it has one
+  // (it outranks the global one, so saving the global would change nothing),
+  // otherwise the global window.
+  const windowInForce = describeWindowInForce(numCtxInfo, state.requestedNumCtx);
+  const numCtxProviderName =
+    state.providers?.find((p) => p.id === mainProviderId)?.name ?? mainProviderId;
+  const numCtxOverrideNote = describeNumCtxOverride(windowInForce.target, numCtxProviderName);
+  // Follow the server's answer, and the config's arrival, only while the user
+  // has not edited the field, so neither leaves it blank nor overwrites what
+  // they typed.
+  useEffect(() => {
+    if (!numCtxEdited && windowInForce.value !== null) {
+      setNumCtx(String(windowInForce.value));
+    }
+  }, [numCtxEdited, windowInForce.value]);
 
   const titleId = useId();
   const firstFieldRef = useRef<HTMLSelectElement>(null);
@@ -296,7 +305,7 @@ export default function SettingsModal({ onClose }: Props) {
     // A blank or malformed context size is an error to fix, not a value to
     // guess: it used to become the 131 072 default and be saved into
     // config.json. Nothing is sent for it either way.
-    const numCtxInput = interpretNumCtxInput(numCtx, state.requestedNumCtx);
+    const numCtxInput = interpretNumCtxInput(numCtx, windowInForce.value);
     if (numCtxInput.kind === 'invalid') {
       setSaveError('Context size must be a whole number greater than 0.');
       return;
@@ -375,11 +384,30 @@ export default function SettingsModal({ onClose }: Props) {
         : {}),
       ...(reasoningEffortEdited ? { reasoningEffort } : {}),
     };
-    if (numCtxInput.kind === 'set') {
+    // A number typed for a provider that has its own window is saved on THAT
+    // provider; the global window is only written when the provider has none.
+    const saveToProvider =
+      numCtxInput.kind === 'set' && windowInForce.target === 'provider' && mainProviderId !== null;
+    if (numCtxInput.kind === 'set' && !saveToProvider) {
       clientConfig.numCtx = numCtxInput.value;
     }
 
     try {
+      if (numCtxInput.kind === 'set' && saveToProvider) {
+        const providerSaved = await patchProviderNumCtx(mainProviderId, numCtxInput.value);
+        if (!providerSaved.ok) {
+          throw new Error(providerSaved.message);
+        }
+        // The page's copy of the provider list carries the new window, which is
+        // also what makes the page ask the server for the window again
+        // (`useNumCtxSync`).
+        dispatch({
+          type: 'SET_PROVIDER_NUMCTX',
+          providerId: mainProviderId,
+          numCtx: numCtxInput.value,
+        });
+      }
+
       // The model selection belongs to the conversation on screen. Only the
       // field the user actually changed is written, so this modal cannot
       // erase a value another control or tab just set.
@@ -463,7 +491,9 @@ export default function SettingsModal({ onClose }: Props) {
             perPageCharLimit: parsedWebPerPageCharLimit,
             requestTimeoutMs: parsedWebRequestTimeoutMs,
           },
-          ...(numCtxInput.kind === 'set' ? { requestedNumCtx: numCtxInput.value } : {}),
+          ...(numCtxInput.kind === 'set' && !saveToProvider
+            ? { requestedNumCtx: numCtxInput.value }
+            : {}),
         },
       });
 

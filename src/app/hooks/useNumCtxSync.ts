@@ -10,7 +10,8 @@ import { shouldRefetchNumCtx } from '@/app/lib/contextWindow';
  * It asks the server (`loadNumCtx`, which calls `GET /api/numctx`):
  *
  * - when the selected model or provider changes, and when the saved setting
- *   changes (a Settings save, `/ctx`, a config load) — the server's answer is
+ *   changes (a Settings save, `/ctx`, a config load; the provider's own window
+ *   is a saved setting too, and outranks the global one) — the server's answer is
  *   for a particular model and setting;
  * - when the window regains focus, at most once every 30 seconds
  *   (`NUMCTX_FOCUS_REFETCH_MS`) — a tab left open while the config changed
@@ -23,7 +24,8 @@ export function useNumCtxSync(
   loadNumCtx: () => Promise<void>,
   model: string,
   providerId: string | null,
-  requestedNumCtx: number | null
+  requestedNumCtx: number | null,
+  providerNumCtx: number | null = null
 ): void {
   const lastFetchedAtRef = useRef<number | null>(null);
 
@@ -33,7 +35,7 @@ export function useNumCtxSync(
     }
     lastFetchedAtRef.current = Date.now();
     void loadNumCtx();
-  }, [loadNumCtx, model, providerId, requestedNumCtx]);
+  }, [loadNumCtx, model, providerId, requestedNumCtx, providerNumCtx]);
 
   useEffect(() => {
     const refetchOnFocus = (): void => {

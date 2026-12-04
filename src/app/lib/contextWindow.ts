@@ -66,19 +66,74 @@ export function describeContextWindow(server: ServerWindow): ContextWindowView {
   return { limit, cappedAt: limit === modelMax ? modelMax : null, maxUnknown: false };
 }
 
+/** The part of `GET /api/numctx` the Settings field needs: whose setting is in force. */
+export interface ServerRequestedWindow {
+  /** The setting in force (the provider's own, else the global one); null when unset. */
+  requested?: unknown;
+  /** Whose setting `requested` is, as the server reported it. */
+  requestedFrom?: unknown;
+}
+
+/** Where a number typed in the Settings "Context Size" field is saved. */
+export type NumCtxSaveTarget = 'provider' | 'global';
+
+export interface WindowInForce {
+  /** The value the field starts with and is compared against; null until known. */
+  value: number | null;
+  target: NumCtxSaveTarget;
+}
+
 /**
- * The note shown under the Settings "Context Size" field when the server says the
- * window in force is NOT that field's value, or `null` when there is nothing to
- * say. The field edits the GLOBAL window; a provider with a `numCtx` of its own
- * (set by hand in `config.json`, there is no control for it) wins, so without the
- * note the field looks ignored.
+ * Which window the Settings "Context Size" field stands for. A provider with a
+ * `numCtx` of its own (set by hand in `config.json`) outranks the global
+ * window, so for it the field must show and save THAT value: it used to show and
+ * save the global one, which the provider then ignored, so a typed number changed
+ * nothing.
  *
- * The page does not decide this: `requestedFrom` is the server's answer.
+ * The page does not decide this: `requestedFrom` and `requested` are the
+ * server's answer. Before it has answered (or when it fails) the field is the
+ * global window, as it always was.
  */
-export function describeNumCtxOverride(requestedFrom: unknown): string | null {
-  return requestedFrom === 'provider'
-    ? 'This provider has its own context window, set in config.json, so the Context Size above does not apply to it. It applies to providers with none.'
-    : null;
+export function describeWindowInForce(
+  server: ServerRequestedWindow | null,
+  globalNumCtx: number | null
+): WindowInForce {
+  const own = positiveInteger(server?.requested);
+  if (server?.requestedFrom === 'provider' && own !== null) {
+    return { value: own, target: 'provider' };
+  }
+  return { value: globalNumCtx, target: 'global' };
+}
+
+/**
+ * The provider list with one provider's own window replaced, every other entry
+ * (and every other field) carried over. Used after the server has saved it, so the
+ * page's copy of the list agrees — which is also what makes the page ask the
+ * server for the window again (`useNumCtxSync`).
+ */
+export function withProviderNumCtx<T extends { id: string }>(
+  providers: readonly T[],
+  id: string,
+  size: number
+): T[] {
+  return providers.map((provider) =>
+    provider.id === id ? { ...provider, numCtx: size } : provider
+  );
+}
+
+/**
+ * The note under the Settings "Context Size" field when it stands for a
+ * provider's own window, or `null` when it is the global one.
+ */
+export function describeNumCtxOverride(
+  target: NumCtxSaveTarget,
+  providerName: string | null
+): string | null {
+  if (target !== 'provider') {
+    return null;
+  }
+  const owner = providerName && providerName.trim() ? providerName.trim() : 'This provider';
+  return `${owner} has its own context window, so this number is saved on it and the global default does not apply to it.`;
 }
 
 /** The most often a focused window asks the server for the window again. */
