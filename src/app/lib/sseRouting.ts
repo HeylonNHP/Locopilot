@@ -3,7 +3,7 @@ import type { SseEventPayloadMap } from '@/types/sse';
 
 import { positiveInteger } from '@/app/lib/contextWindow';
 import { switchFailureMessage } from '@/app/lib/switchModelClient';
-import { formatCompactionReceipt } from '@/services/compact/receipt';
+import { formatCompactionFailureNotice, formatCompactionReceipt } from '@/services/compact/receipt';
 
 /**
  * Routing of one SSE event into the store actions it produces.
@@ -356,6 +356,37 @@ export function routeSseEvent(
       const { phase, reason, model: switchedModel } = data;
       if (phase === 'vision_unsupported') {
         actions.push({ type: 'SET_VISION_STATE', state: 'unsupported' });
+      }
+      // A compaction that THREW. The server awaits a compaction before it makes
+      // the next model call, so a call starting is itself proof that no
+      // compaction is running (below) — but only `compact` cleared the progress
+      // lines, and a failure sends no `compact`. They stayed on the status bar
+      // while the turn went on, so the bar claimed a compaction was in progress
+      // during a response and tool calls. Clear them, and say what happened.
+      if (phase === 'compact_failed') {
+        actions.push(
+          {
+            type: 'CLEAR_COMPACT_PROGRESS',
+            ...(targetSessionId === undefined ? {} : { targetSessionId }),
+          },
+          {
+            type: 'ADD_MESSAGE',
+            message: {
+              role: 'system',
+              content: formatCompactionFailureNotice(typeof reason === 'string' ? reason : null),
+            },
+            ...(targetSessionId === undefined ? {} : { targetSessionId }),
+          }
+        );
+      }
+      // The invariant itself, for every path that leaves progress lines behind
+      // (a failure, an abort, a no-op): the server sends `thinking` as it starts
+      // a model call, which it only does once the compaction before it is over.
+      if (phase === 'thinking') {
+        actions.push({
+          type: 'CLEAR_COMPACT_PROGRESS',
+          ...(targetSessionId === undefined ? {} : { targetSessionId }),
+        });
       }
       // The running turn has taken a requested model switch on board.
       // The server re-resolved vision support for the new model, so the

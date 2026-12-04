@@ -532,6 +532,48 @@ describe('compaction', () => {
   });
 });
 
+describe('a compaction that failed', () => {
+  // The owner's screenshot: "Tool distillation is capped at 8 model call(s) …" was
+  // on the status bar while the model streamed and a sub-agent ran. The server
+  // awaits a compaction before the next model call; what was wrong is that a
+  // FAILED compaction sends no `compact`, the only event that cleared those lines.
+  test('compact_failed clears the progress lines and says it failed, with the reason', () => {
+    expect(
+      actionsFor('status', { phase: 'compact_failed', reason: 'prompt is too long' })
+    ).toStrictEqual([
+      { type: 'CLEAR_COMPACT_PROGRESS', targetSessionId: 7 },
+      {
+        type: 'ADD_MESSAGE',
+        message: {
+          role: 'system',
+          content:
+            '⚠️ Automatic compaction failed: prompt is too long. The history was left as it was and the turn is continuing.',
+        },
+        targetSessionId: 7,
+      },
+    ]);
+  });
+
+  test('compact_failed without a reason still says so, and without an owner omits the target', () => {
+    const actions = actionsFor('status', { phase: 'compact_failed' }, UNOWNED);
+    expect(actions[0]).toStrictEqual({ type: 'CLEAR_COMPACT_PROGRESS' });
+    expect(actions[1].message.content).toBe(
+      '⚠️ Automatic compaction failed. The history was left as it was and the turn is continuing.'
+    );
+    expect(actions[1]).not.toHaveProperty('targetSessionId');
+  });
+
+  test('a model call starting clears the progress lines of any compaction before it', () => {
+    expect(actionsFor('status', { phase: 'thinking' })).toStrictEqual([
+      { type: 'CLEAR_COMPACT_PROGRESS', targetSessionId: 7 },
+    ]);
+  });
+
+  test('the compacting status itself clears nothing', () => {
+    expect(actionsFor('status', { phase: 'compacting' })).toStrictEqual([]);
+  });
+});
+
 describe('terminal events', () => {
   test('done applies the final stats and the reason, and clears the live rate', () => {
     const outcome = routeSseEvent(

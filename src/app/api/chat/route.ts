@@ -1772,6 +1772,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 modelContextLimit,
               });
               let compactFailed = false;
+              let compactFailureReason: string | undefined;
               let persistedOk = true;
               let writeError: string | null = null;
               const compactStartedAt = Date.now();
@@ -1923,6 +1924,10 @@ export async function POST(req: NextRequest): Promise<Response> {
                 // every remaining iteration of this turn.
                 compactFailed = true;
                 compactionFailureStreak += 1;
+                compactFailureReason =
+                  err instanceof Error && err.message.length > 0
+                    ? err.message.slice(0, 300)
+                    : undefined;
                 debugLog.diagnostic({
                   layer: 'route',
                   phase: 'compaction_end',
@@ -1945,6 +1950,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                   tokensUsed,
                   tokenLimit: effectiveNumCtx,
                   modelContextLimit,
+                  ...(compactFailureReason === undefined ? {} : { reason: compactFailureReason }),
                 });
               }
               if (!persistedOk) {

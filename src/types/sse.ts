@@ -144,6 +144,9 @@ export interface SseEventPayloadMap {
     model?: string;
     compactionModel?: string;
     /**
+     * Set on `phase: 'compact_failed'` (optional): why the automatic
+     * compaction threw, as the server's own text, cut to 300 characters.
+     *
      * Set on `phase: 'model_switch_refused'`. The reason the switch was
      * REFUSED: the (model, provider) pair it named could not be honoured,
      * so the turn kept the model and the provider it already ran on. The

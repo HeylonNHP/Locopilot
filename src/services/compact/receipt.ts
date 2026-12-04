@@ -158,3 +158,30 @@ export function formatCompactionReceipt(input: CompactionReceiptInput): Compacti
 
   return { text: `${text}${suffix}`, warning: overflowWarning };
 }
+
+/** How many characters of the failure's reason the notice quotes. */
+const FAILURE_REASON_MAX_CHARS = 300;
+
+/**
+ * Renders the transcript line for an AUTOMATIC compaction that threw.
+ *
+ * WHY it exists: a failed compaction used to say nothing. The progress lines it
+ * had already printed (`Tool distillation …`) stayed on the status bar until the
+ * turn ended, so the bar read "compacting" while the model went on to answer and
+ * call tools — which looked like work running DURING a compaction. The loop does
+ * wait for a compaction to finish, failure included; what it did not do was say
+ * that the compaction FAILED and that the history it left behind is unchanged.
+ *
+ * @param reason - the server's text for why it failed, when it sent one.
+ * @returns the line to add to the transcript.
+ */
+export function formatCompactionFailureNotice(reason?: string | null): string {
+  const trimmed = reason?.replaceAll(/\s+/g, ' ').trim() ?? '';
+  const quoted =
+    trimmed.length > FAILURE_REASON_MAX_CHARS
+      ? `${trimmed.slice(0, FAILURE_REASON_MAX_CHARS)}${ELLIPSIS}`
+      : trimmed;
+  // A reason that already ends a sentence is not given a second full stop.
+  const detail = quoted.length === 0 ? '.' : `: ${/[.!?…]$/.test(quoted) ? quoted : `${quoted}.`}`;
+  return `${WARNING_SIGN} Automatic compaction failed${detail} The history was left as it was and the turn is continuing.`;
+}

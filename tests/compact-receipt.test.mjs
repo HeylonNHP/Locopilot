@@ -23,7 +23,11 @@ import { describe, expect, test } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { formatCompactionReceipt, formatTokenCount } from '../src/services/compact/receipt.ts';
+import {
+  formatCompactionFailureNotice,
+  formatCompactionReceipt,
+  formatTokenCount,
+} from '../src/services/compact/receipt.ts';
 
 describe('the token count', () => {
   test('counts are rounded and grouped with commas', () => {
@@ -244,5 +248,26 @@ describe('the focus note', () => {
     const receiptIndex = source.indexOf('formatCompactionReceipt({');
     expect(receiptIndex).not.toBe(-1);
     expect(source.slice(receiptIndex)).toContain('compactData.tokenLimit');
+  });
+});
+
+describe('formatCompactionFailureNotice', () => {
+  test('quotes the reason and says what happened to the history', () => {
+    expect(formatCompactionFailureNotice('400 prompt is too long')).toBe(
+      '⚠️ Automatic compaction failed: 400 prompt is too long. The history was left as it was and the turn is continuing.'
+    );
+  });
+
+  test.each([[undefined], [null], [''], ['   \n ']])('says so without a reason (%j)', (reason) => {
+    expect(formatCompactionFailureNotice(reason)).toBe(
+      '⚠️ Automatic compaction failed. The history was left as it was and the turn is continuing.'
+    );
+  });
+
+  test('puts a multi-line reason on one line and cuts a long one', () => {
+    expect(formatCompactionFailureNotice('a\n\n  b')).toContain('failed: a b. ');
+    const long = formatCompactionFailureNotice('x'.repeat(500));
+    expect(long).toContain(`${'x'.repeat(300)}…`);
+    expect(long).not.toContain('x'.repeat(301));
   });
 });
