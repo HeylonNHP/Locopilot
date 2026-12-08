@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "locopilot-dev",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["next", "dev", "-p", "4071", "-H", "127.0.0.1"],
+      "port": 4071
+    }
+  ]
+}
