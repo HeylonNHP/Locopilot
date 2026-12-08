@@ -37,7 +37,7 @@ export function pickRequestedNumCtxSource(
   if (parsePositiveInteger(providerNumCtx) !== null) {
     return 'provider';
   }
-  return parsePositiveInteger(configNumCtx) !== null ? 'global' : null;
+  return parsePositiveInteger(configNumCtx) === null ? null : 'global';
 }
 
 /** `min(requested, modelMax)` when the maximum is known, otherwise `requested`. */

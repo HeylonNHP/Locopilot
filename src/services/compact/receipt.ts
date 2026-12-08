@@ -182,6 +182,6 @@ export function formatCompactionFailureNotice(reason?: string | null): string {
       ? `${trimmed.slice(0, FAILURE_REASON_MAX_CHARS)}${ELLIPSIS}`
       : trimmed;
   // A reason that already ends a sentence is not given a second full stop.
-  const detail = quoted.length === 0 ? '.' : `: ${/[.!?…]$/.test(quoted) ? quoted : `${quoted}.`}`;
+  const detail = quoted.length === 0 ? '.' : `: ${/[!.?…]$/.test(quoted) ? quoted : `${quoted}.`}`;
   return `${WARNING_SIGN} Automatic compaction failed${detail} The history was left as it was and the turn is continuing.`;
 }

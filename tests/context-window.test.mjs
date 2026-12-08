@@ -33,12 +33,12 @@ import {
   describeContextWindow,
   describeNumCtxOverride,
   describeWindowInForce,
-  withProviderNumCtx,
   interpretNumCtxInput,
   isStaleNumCtxAnswer,
   NUMCTX_FOCUS_REFETCH_MS,
   positiveInteger,
   shouldRefetchNumCtx,
+  withProviderNumCtx,
 } from '../src/app/lib/contextWindow.ts';
 import { routeSseEvent } from '../src/app/lib/sseRouting.ts';
 
