@@ -126,6 +126,10 @@ export interface WebSearchConfig {
   resultsPerQuery: number;
   perPageCharLimit: number;
   requestTimeoutMs: number;
+  /** Search engines in the order to try them. Absent = the default order. */
+  engineOrder?: string[];
+  /** Search engines that must never be tried. */
+  disabledEngines?: string[];
 }
 
 export type DoneReason = 'stop' | 'length' | 'load' | 'unload' | 'unknown';

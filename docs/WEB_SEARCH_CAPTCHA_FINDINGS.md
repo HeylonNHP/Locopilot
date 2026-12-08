@@ -152,3 +152,59 @@ Ordered by value for effort:
 Not on the list on purpose: faking a browser user agent, TLS fingerprint
 tricks, proxies, or switching DuckDuckGo endpoints to get round the block —
 all are ways of evading the bot check.
+
+## Backend research (2026-12-09, desk research, nothing exercised live)
+
+Done by sub-agents reading vendor pages through a summarising model, so
+re-check any clause that matters on the live page. Prices are "$"/£ as shown
+(not converted to AUD). Where a page did not say, it is marked NOT VERIFIED.
+Nothing here is a decision; the owner, with compliance and legal, decides.
+
+| Option                  | What it costs (about 1,000 queries/month)                                       | Leaves the machine                         | Main caveats                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ollama `web_search`     | Free account; quota NOT VERIFIED; 3 concurrent on free plan                     | Every query, to Ollama (US processing)     | Terms §4 "automated means … without permission"; California law and arbitration; `max_results` max 10; `content` is long; 401/429 bodies NOT VERIFIED                                                              |
+| Self-hosted SearXNG     | Free software; hosting and upkeep are yours                                     | Queries go to the upstream engines you use | Needs `json` in `search.formats`; upstream engines can still block it (the same class of failure as now); limiter needs Valkey; Docker Desktop or Podman on Windows; limiter behaviour for local JSON calls untested |
+| Brave Search API        | $5 monthly credit (about 1,000 requests at $5 per 1,000); card required         | Every query                                | Terms bar storing or caching results and using them to train or evaluate AI models; whether runtime LLM use is allowed is NOT VERIFIED; may terminate on 10 days' notice                                            |
+| Mojeek API              | £2 per 1,000 (Startup, results cacheable 1 h) or £3 (Business, storage rights)  | Every query                                | Own index, so no scraping risk; processor/controller roles stated; 90-day retention with ZDR on request (which plans NOT VERIFIED); AU region NOT VERIFIED; API terms page not read                                |
+| Tavily                  | 1,000 credits/month free, no card; $0.008 per credit after                      | Every query                                | Terms, retention, data location NOT VERIFIED                                                                                                                                                                       |
+| Serper / SerpAPI        | Serper 2,500 free queries (renewal NOT VERIFIED); SerpAPI 250 free/month        | Every query                                | Resell Google results; terms and Google dependency NOT VERIFIED                                                                                                                                                    |
+| Google Programmable Search | Not available                                                                | n/a                                        | Closed to new customers; existing ones end 1 Jan 2027                                                                                                                                                              |
+| DuckDuckGo official API | n/a                                                                             | n/a                                        | Only the Instant Answer API, which has no result lists                                                                                                                                                             |
+
+Considerations that apply to every hosted option:
+
+- Query text leaves Australia and goes to a vendor. It must never carry
+  customer personal or credit information. A step that checks queries before
+  they are sent is worth considering. Cross-border disclosure (APP 8) is for
+  compliance and legal.
+- A search key must not be stored in the `webSearch` config block until
+  `CONFIRMATIONS.md` C-048 (`GET /api/config` may return provider keys) is
+  settled.
+- A backend that has its own index (Ollama, Mojeek, Brave) avoids the
+  "scraping an engine that blocks bots" failure; SearXNG does not.
+
+## Ideas not built
+
+- **Use the search provider's full page text instead of downloading each page again
+  (owner's decision, 2026-12-09: leave it alone for now).** Ollama's web search
+  returns the WHOLE page text in `content` (3,894, 79,815 and 134,880 characters
+  for three results in one live call; one was a PDF), and Locopilot still
+  fetches every result page itself. Using `content` would save a download per
+  result and avoid pages that block our fetch. It would change how page text is
+  cut or summarised (`fetchAndExtractText`, the page cache and
+  `perPageCharLimit` all assume Locopilot fetched the page), and DuckDuckGo
+  returns only a snippet, so it would need to be per engine. **Worth
+  considering if future search providers also return full page content**:
+  then it is a general `SearchResult.pageText?` field, not an Ollama special
+  case. Note in `src/tools/web/ollamaSearch.ts` next to the snippet limit.
+
+Code seam (from reading the code): the one DuckDuckGo-specific entry point is
+`fetchSearchResults(query, limit, signal)` in `webSearchTool.ts`;
+`DuckDuckGoResult` is already `{ title, url, snippet }`. A `SearchBackend`
+injected through `WebSearchOptions` (as `searchPacer` is) is enough, and the
+tests can then pass a fake. A `SearchBlockedError` thrown from the backend is
+already rendered by `runQuery` as `search_error: <message>`, which fixes the
+"results: 0" problem. The circuit breaker and a query-result cache copy the
+shape of `requestPacer.ts` and `pageCache.ts`. `vqdCache` is dead code.
+The joined-query fix is one line (line 481: add the whole prompt only when the
+prompt does not split).

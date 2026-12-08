@@ -17,6 +17,7 @@ import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelection
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
+import { normaliseEngineOrder, type SearchEngineId } from '@/services/searchEngineCatalog';
 import {
   compactionSelectionEquals,
   compactionSelectionForModel,
@@ -30,6 +31,7 @@ import {
 } from '@/types/chatConfig';
 
 import ProviderSection from './ProviderSection';
+import SearchEngineOrder from './SearchEngineOrder';
 
 import './SettingsModal.scss';
 
@@ -105,6 +107,12 @@ export default function SettingsModal({ onClose }: Props) {
   );
   const [webPerPageCharLimit, setWebPerPageCharLimit] = useState(
     String(state.webSearch?.perPageCharLimit ?? 5000)
+  );
+  const [engineOrder, setEngineOrder] = useState<SearchEngineId[]>(() =>
+    normaliseEngineOrder(state.webSearch?.engineOrder)
+  );
+  const [disabledEngines, setDisabledEngines] = useState<string[]>(
+    () => state.webSearch?.disabledEngines ?? []
   );
   const webRequestTimeoutSeconds = Math.floor(
     (state.webSearch?.requestTimeoutMs ?? DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS) / 1000
@@ -359,6 +367,8 @@ export default function SettingsModal({ onClose }: Props) {
         resultsPerQuery: parsedWebResultsPerQuery,
         perPageCharLimit: parsedWebPerPageCharLimit,
         requestTimeoutMs: parsedWebRequestTimeoutMs,
+        engineOrder,
+        disabledEngines,
       },
       // The global defaults. Only the fields the user edited are sent, so a
       // save of an unrelated setting does not re-assert a default another
@@ -490,6 +500,8 @@ export default function SettingsModal({ onClose }: Props) {
             resultsPerQuery: parsedWebResultsPerQuery,
             perPageCharLimit: parsedWebPerPageCharLimit,
             requestTimeoutMs: parsedWebRequestTimeoutMs,
+            engineOrder,
+            disabledEngines,
           },
           ...(numCtxInput.kind === 'set' && !saveToProvider
             ? { requestedNumCtx: numCtxInput.value }
@@ -932,6 +944,16 @@ export default function SettingsModal({ onClose }: Props) {
               className="settings-input"
             />
           </div>
+
+          <SearchEngineOrder
+            order={engineOrder}
+            disabled={disabledEngines}
+            providers={state.providers ?? []}
+            onChange={({ order, disabled }) => {
+              setEngineOrder(order);
+              setDisabledEngines(disabled);
+            }}
+          />
 
           <div className="settings-row">
             <label className="settings-label">Web Search: Compaction Timeout</label>

@@ -11,10 +11,22 @@ import {
   DEFAULT_WEB_SEARCH_PARALLEL_PAGE_FETCHES,
   WEB_SEARCH_PAGE_CACHE_TTL_MS,
 } from '@/constants';
+import {
+  activeSearchEngines,
+  type SearchEngineId,
+  searchEngineLabel,
+} from '@/services/searchEngineCatalog';
 import { cleanText, fetchAndExtract } from '@/tools/web/htmlExtractor';
+import { type OllamaSearchTarget, searchOllama } from '@/tools/web/ollamaSearch';
 import { buildPageCacheKey, type PageCache, webSearchPageCache } from '@/tools/web/pageCache';
 import { BrowserPool, DEFAULT_USER_AGENT } from '@/tools/web/playwrightRenderer';
 import { duckDuckGoPacer, type RequestPacer } from '@/tools/web/requestPacer';
+import { SearchBlockedError } from '@/tools/web/searchBlockedError';
+import {
+  type EngineFailure,
+  SearchEnginesFailedError,
+  SearchEngineUnavailableError,
+} from '@/tools/web/searchEngineErrors';
 import { ConcurrencyLimiter } from '@/util/concurrencyLimiter';
 
 export const webSearchToolSchema: ToolSchema = {
@@ -25,7 +37,7 @@ export const webSearchToolSchema: ToolSchema = {
     'Good reasons to search: you are stuck and need ideas, documentation might be outdated, ' +
     'you need to verify something that has likely changed, you want up-to-date information, ' +
     'or you are about to make a decision with imperfect knowledge. ' +
-    'Do not rely solely on your training knowledge — DuckDuckGo gives you the live web. ' +
+    'Do not rely solely on your training knowledge — web search gives you the live web. ' +
     'When using search results, ALWAYS cite the full URL inline immediately after the relevant sentence(s). ' +
     'Do NOT use generic "result_N" placeholders. ' +
     'Use use_playwright=true for JavaScript-heavy pages (SPAs, sites requiring client-side rendering) where standard fetching misses content. ' +
@@ -132,6 +144,19 @@ export interface WebSearchSettings {
    * the Authorization header used by the main LLM call in this request.
    */
   apiKey?: string;
+  /**
+   * The user's search engines, in the order to try them, and the ones that are
+   * switched off (`webSearch.engineOrder` / `disabledEngines`; see
+   * `searchEngineCatalog.ts`). Absent means the default order.
+   */
+  engineOrder?: readonly string[];
+  disabledEngines?: readonly string[];
+  /**
+   * Where and with which key Ollama web search is called. Resolved on the
+   * SERVER from the saved providers for each request and never sent to the
+   * page; absent when no provider on ollama.com has a key.
+   */
+  ollamaSearch?: OllamaSearchTarget;
   output?: ToolOutputSink;
 }
 
@@ -193,7 +218,7 @@ interface ExtractedPage {
 interface QueryOutcome {
   query: string;
   pages: ExtractedPage[];
-  /** Set when the DuckDuckGo search itself failed (not when it simply found nothing). */
+  /** Set when the search itself failed (not when it simply found nothing). */
   error?: { message: string; cause: unknown };
 }
 
@@ -424,7 +449,7 @@ export class WebSearchTool {
   ): Promise<QueryOutcome> {
     try {
       this.progress(
-        `Web search: fetching DuckDuckGo results (${queryIndex + 1}/${totalQueries}) for "${query}"...`
+        `Web search: searching (${queryIndex + 1}/${totalQueries}) for "${query}"...`
       );
       const searchResults = await this.fetchSearchResults(query, resultsPerQuery, signal);
       if (searchResults.length === 0) {
@@ -552,7 +577,90 @@ export class WebSearchTool {
     );
   }
 
+  /**
+   * Search with the user's engines IN THEIR ORDER (Settings, `webSearch.engineOrder`
+   * minus `disabledEngines`) and return the first answer.
+   *
+   * Moves on to the next engine when one FAILS: a bot check, a refused key, a
+   * rate limit, a network error, or an engine with no key set up. It does NOT
+   * move on when an engine answers with an empty list: that is an answer
+   * ("nothing found"), and asking again elsewhere would send the same query to
+   * a second company for no reason. A cancel stops the whole search.
+   *
+   * When only one engine was tried, its own error is thrown unchanged (so a bot
+   * check stays a `SearchBlockedError`). When several were tried, the error
+   * names each.
+   */
   private async fetchSearchResults(
+    query: string,
+    limit: number,
+    signal?: AbortSignal
+  ): Promise<DuckDuckGoResult[]> {
+    const engines = activeSearchEngines(this.settings.engineOrder, this.settings.disabledEngines);
+    if (engines.length === 0) {
+      throw new SearchEngineUnavailableError(
+        'No search engine is enabled. Turn one on under Settings, Web Search: Search Engines.'
+      );
+    }
+
+    const failures: EngineFailure[] = [];
+    const skipped: EngineFailure[] = [];
+    for (const [index, id] of engines.entries()) {
+      const label = searchEngineLabel(id);
+      try {
+        const results = await this.searchWithEngine(id, query, limit, signal);
+        if (index > 0) {
+          this.progress(`Web search: ${label} answered "${query}" (${results.length} results).`);
+        }
+        return results;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        (err instanceof SearchEngineUnavailableError ? skipped : failures).push({
+          engine: label,
+          error: err,
+        });
+        const next = engines[index + 1];
+        this.progress(
+          `Web search: ${label} did not answer "${query}" (${err instanceof Error ? err.message : String(err)})${
+            next ? ` Trying ${searchEngineLabel(next)} next.` : ''
+          }`
+        );
+      }
+    }
+
+    // Engines with nothing set up are not failed searches; they only explain why
+    // there was nowhere to go.
+    if (failures.length === 0) {
+      throw new SearchEngineUnavailableError(
+        `No search engine could be used. ${skipped
+          .map((f) => `${f.engine}: ${f.error instanceof Error ? f.error.message : String(f.error)}`)
+          .join(' ')}`
+      );
+    }
+    if (failures.length === 1 && failures[0]) throw failures[0].error;
+    throw new SearchEnginesFailedError(failures);
+  }
+
+  /** One engine, one query. The switch is the ONLY place that knows which engines exist. */
+  private searchWithEngine(
+    id: SearchEngineId,
+    query: string,
+    limit: number,
+    signal: AbortSignal | undefined
+  ): Promise<DuckDuckGoResult[]> {
+    switch (id) {
+      case 'duckduckgo': {
+        return this.searchDuckDuckGo(query, limit, signal);
+      }
+      case 'ollama': {
+        return searchOllama(this.settings.ollamaSearch, query, limit, {
+          ...(signal ? { signal } : {}),
+        });
+      }
+    }
+  }
+
+  private async searchDuckDuckGo(
     query: string,
     limit: number,
     signal?: AbortSignal
@@ -581,12 +689,15 @@ export class WebSearchTool {
 
     const $first = cheerio.load(firstResponse.data);
 
-    // Check for CAPTCHA before anything else
+    // Check for CAPTCHA before anything else. This is a BLOCK, not "no
+    // results": throw, so `runQuery` records a `search_error` the model reads.
+    // (Returning an empty list made the tool say `results: 0`, and every agent
+    // concluded the search backend was broken.)
     if (isDdgCaptcha($first)) {
       this.progress(
-        `Web search: DuckDuckGo returned a CAPTCHA challenge for "${query}" — returning partial results only.`
+        `Web search: DuckDuckGo returned a CAPTCHA challenge for "${query}" — the search is blocked.`
       );
-      return results;
+      throw new SearchBlockedError('DuckDuckGo');
     }
 
     this.parseResultsFromPage($first, results, limit);
@@ -770,7 +881,7 @@ export function getToolPrompt(): string {
   const p = s.parameters.properties;
   return (
     `3. ${s.name}(prompt?, queries?, max_queries?, use_playwright?)\n` +
-    `   Web search via DuckDuckGo with full page extraction. Returns page text, titles, snippets, and extracted links. When using results, ALWAYS cite the full URL inline immediately after the relevant sentence(s). Do NOT use generic "result_N" placeholders. Use use_playwright=true for JavaScript-heavy pages (SPAs, sites requiring client-side rendering) where standard fetching misses content.\n\n` +
+    `   Web search (the engines the user has set up, tried in their order) with full page extraction. Returns page text, titles, snippets, and extracted links. When using results, ALWAYS cite the full URL inline immediately after the relevant sentence(s). Do NOT use generic "result_N" placeholders. Use use_playwright=true for JavaScript-heavy pages (SPAs, sites requiring client-side rendering) where standard fetching misses content.\n\n` +
     `   - prompt: ${p.prompt!.description}\n` +
     `   - queries: ${p.queries!.description}\n` +
     `   - max_queries: ${p.max_queries!.description}\n` +

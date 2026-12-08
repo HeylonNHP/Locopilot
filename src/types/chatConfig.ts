@@ -251,6 +251,13 @@ export interface Config {
      * "Web Search: Compaction Timeout" field in the Settings modal.
      */
     requestTimeoutMs?: number;
+    /**
+     * Every search engine in the order to try them (first = preferred). Absent
+     * means the default order. See `services/searchEngineCatalog.ts`.
+     */
+    engineOrder?: string[];
+    /** Search engines that must never be tried, wherever they sit in `engineOrder`. */
+    disabledEngines?: string[];
   };
   skills?: {
     enabled: string[];

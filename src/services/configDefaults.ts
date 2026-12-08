@@ -94,9 +94,21 @@ export interface WebSearchSettingsShape {
   perPageCharLimit: number;
   /** Timeout (ms) for each web-page compaction LLM call. */
   requestTimeoutMs: number;
+  /**
+   * Search engines in the order to try them, and the ones switched off. Both
+   * optional: absent means the default order, so they have no entry in
+   * `DEFAULT_WEB_SEARCH_SETTINGS` (see `searchEngineCatalog.ts`).
+   */
+  engineOrder?: string[];
+  disabledEngines?: string[];
 }
 
-export const DEFAULT_WEB_SEARCH_SETTINGS: Required<WebSearchSettingsShape> = {
+/** The settings every config has a default for: the shape without the optional engine choice. */
+type WebSearchDefaultedSettings = Required<
+  Omit<WebSearchSettingsShape, 'engineOrder' | 'disabledEngines'>
+>;
+
+export const DEFAULT_WEB_SEARCH_SETTINGS: WebSearchDefaultedSettings = {
   maxQueries: DEFAULT_WEB_SEARCH_MAX_QUERIES,
   resultsPerQuery: DEFAULT_WEB_SEARCH_RESULTS_PER_QUERY,
   perPageCharLimit: DEFAULT_WEB_SEARCH_PER_PAGE_CHAR_LIMIT,
@@ -108,7 +120,7 @@ export const DEFAULT_WEB_SEARCH_SETTINGS: Required<WebSearchSettingsShape> = {
  * function so callers that need a mutable object never share the module-level
  * default.
  */
-export function defaultWebSearchSettings(): Required<WebSearchSettingsShape> {
+export function defaultWebSearchSettings(): WebSearchDefaultedSettings {
   return { ...DEFAULT_WEB_SEARCH_SETTINGS };
 }
 

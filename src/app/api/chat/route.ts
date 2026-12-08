@@ -172,6 +172,7 @@ import {
   type ToolOutputSink,
   TOOLS,
 } from '@/tools/tools';
+import { findOllamaSearchTarget } from '@/tools/web/ollamaSearch';
 import { getAgentWorkingDirectory, WorkingDirectoryScope } from '@/tools/workingDirectory';
 import {
   type Config,
@@ -966,6 +967,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               }
             : {};
           const configuredBaseUrl = activeProv?.baseUrl ?? effectiveBaseUrl;
+          const ollamaSearchTarget = findOllamaSearchTarget(config?.providers);
           return {
             yoloMode: config?.yolo ?? false,
             citeSources: config?.citeSources ?? true,
@@ -992,6 +994,16 @@ export async function POST(req: NextRequest): Promise<Response> {
               baseUrl: configuredBaseUrl,
               compactionModel: effectiveCompactionModel,
               compactionLlmRequestContext,
+              // The user's search engines and their order. The Ollama key is
+              // resolved here, on the server, from the saved providers; it
+              // goes to the search tool only and never to the page.
+              ...(config?.webSearch?.engineOrder === undefined
+                ? {}
+                : { engineOrder: config.webSearch.engineOrder }),
+              ...(config?.webSearch?.disabledEngines === undefined
+                ? {}
+                : { disabledEngines: config.webSearch.disabledEngines }),
+              ...(ollamaSearchTarget === undefined ? {} : { ollamaSearch: ollamaSearchTarget }),
             },
             subAgent: {
               ...providerSettings,

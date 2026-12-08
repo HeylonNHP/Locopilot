@@ -20,6 +20,7 @@ import { invalidateModelIndex } from '@/services/modelIndex';
 import { getNormalizedProviders, resolveProvider } from '@/services/providerResolver';
 import { isFiniteInteger, isPlainObject, validateProvider } from '@/services/providerValidation';
 import { invalidateSamplingParamCache } from '@/services/samplingParamsCache';
+import { engineListProblem } from '@/services/searchEngineCatalog';
 import { invalidateVisionCache } from '@/services/visionCache';
 import {
   type CompletionMode,
@@ -61,6 +62,8 @@ const KNOWN_WEB_SEARCH_KEYS: Set<string> = new Set([
   'maxQueries',
   'resultsPerQuery',
   'perPageCharLimit',
+  'engineOrder',
+  'disabledEngines',
   'requestTimeoutMs',
 ]);
 
@@ -323,6 +326,22 @@ function validateConfig(
         };
       }
       webSearch.perPageCharLimit = v;
+    }
+    if ('engineOrder' in input.webSearch) {
+      const v = input.webSearch.engineOrder;
+      const problem = engineListProblem(v, 'webSearch.engineOrder');
+      if (problem) {
+        return { ok: false, error: `Invalid config: ${problem}` };
+      }
+      webSearch.engineOrder = [...(v as string[])];
+    }
+    if ('disabledEngines' in input.webSearch) {
+      const v = input.webSearch.disabledEngines;
+      const problem = engineListProblem(v, 'webSearch.disabledEngines');
+      if (problem) {
+        return { ok: false, error: `Invalid config: ${problem}` };
+      }
+      webSearch.disabledEngines = [...(v as string[])];
     }
     if ('requestTimeoutMs' in input.webSearch) {
       const v = input.webSearch.requestTimeoutMs;
