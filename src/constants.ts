@@ -74,14 +74,14 @@ export const WEB_SEARCH_PAGE_CACHE_TTL_MS = 15 * 60_000;
 export const WEB_SEARCH_PAGE_CACHE_MAX_ENTRIES = 300;
 
 /**
- * DuckDuckGo searches in flight at once within one `web_search` call. The
- * queries run in parallel; this and the stagger below are what keep that from
- * looking like a burst to DuckDuckGo (which answers a burst with a CAPTCHA).
+ * The least time, in ms, between the end of one DuckDuckGo request and the
+ * start of the next, across the WHOLE process (`duckDuckGoPacer`,
+ * `src/tools/web/requestPacer.ts`). The requests are also sent one at a time.
+ * DuckDuckGo answers a burst with a bot check (HTTP 202); community reports
+ * advise about one request a second or slower (2026-12-08, not an official
+ * DuckDuckGo figure).
  */
-export const WEB_SEARCH_MAX_CONCURRENT_SEARCHES = 3;
-
-/** Query N waits N × this long before its first DuckDuckGo request. */
-export const WEB_SEARCH_QUERY_START_STAGGER_MS = 300;
+export const WEB_SEARCH_MIN_REQUEST_INTERVAL_MS = 1500;
 export const IMAGE_TOKEN_ESTIMATE = 1024;
 export const APPROX_CHARS_PER_TOKEN = 4;
 export const READ_FILE_TOKEN_WARN_PCT = 25;

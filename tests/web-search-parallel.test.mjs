@@ -1,6 +1,7 @@
 /**
  * Tests for how `WebSearchTool.run` schedules its work
- * (src/tools/impl/webSearchTool.ts): the queries run in PARALLEL, the page
+ * (src/tools/impl/webSearchTool.ts): the queries run in PARALLEL, the
+ * DuckDuckGo requests go one at a time through a pacer, the page
  * downloads are capped across all of them, the output keeps query order, and
  * one failed query does not take the others down.
  *
@@ -9,12 +10,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+import axios from 'axios';
 
-import {
-  DEFAULT_WEB_SEARCH_PARALLEL_PAGE_FETCHES,
-  WEB_SEARCH_MAX_CONCURRENT_SEARCHES,
-} from '../src/constants.ts';
+import { DEFAULT_WEB_SEARCH_PARALLEL_PAGE_FETCHES } from '../src/constants.ts';
 import { WebSearchTool } from '../src/tools/impl/webSearchTool.ts';
+import { RequestPacer } from '../src/tools/web/requestPacer.ts';
 
 const settings = {
   maxQueries: 10,
@@ -81,26 +81,48 @@ describe('WebSearchTool.run scheduling', () => {
     await newTool().run({ queries: ['one', 'two', 'three'] });
     const elapsed = Date.now() - startedAt;
 
-    // One after another this is 3 × 1000 ms. In parallel it is the stagger
-    // (2 × 300 ms) plus one page load.
+    // One after another this is 3 × 1000 ms. In parallel it is one page load
+    // (the searches are stubbed, so the pacer is not involved).
     expect(peak).toBe(3);
     expect(elapsed).toBeLessThan(2500);
   });
 
-  test('no more searches are in flight than WEB_SEARCH_MAX_CONCURRENT_SEARCHES', async () => {
-    let searching = 0;
+  test('DuckDuckGo requests of concurrent calls go one at a time, with the gap, through one pacer', async () => {
+    // The real request path (fetchSearchResults -> postToDuckDuckGo), with
+    // axios.post stubbed: page 1 has fewer results than asked for and no vqd
+    // token, so each query is exactly ONE DuckDuckGo request.
+    searchSpy.mockRestore();
+    const intervalMs = 40;
+    const searchPacer = new RequestPacer({ minIntervalMs: intervalMs });
+    const calls = [];
+    let inFlight = 0;
     let peak = 0;
-    searchSpy.mockImplementation(async (query) => {
-      searching += 1;
-      peak = Math.max(peak, searching);
-      await delay(1000); // longer than 3 staggers, so the 4th has to wait
-      searching -= 1;
-      return resultsFor(query, 1);
+    const postSpy = jest.spyOn(axios, 'post').mockImplementation(async (_url, body) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      const start = Date.now();
+      await delay(15);
+      calls.push({ query: new URLSearchParams(body).get('q'), start, end: Date.now() });
+      inFlight -= 1;
+      return {
+        data: '<div class="result"><a class="result__a" href="https://example.test/r">r</a></div>',
+      };
     });
+    const tool = () => new WebSearchTool({ settings, searchPacer });
 
-    await newTool().run({ queries: ['a', 'b', 'c', 'd'] });
-    expect(peak).toBeLessThanOrEqual(WEB_SEARCH_MAX_CONCURRENT_SEARCHES);
-    expect(peak).toBe(WEB_SEARCH_MAX_CONCURRENT_SEARCHES);
+    // Two calls at once, as two conversations would make them.
+    await Promise.all([
+      tool().run({ queries: ['a1', 'a2'] }),
+      tool().run({ queries: ['b1', 'b2'] }),
+    ]);
+
+    expect(postSpy).toHaveBeenCalledTimes(4);
+    expect(peak).toBe(1);
+    calls.sort((x, y) => x.start - y.start);
+    for (let i = 1; i < calls.length; i += 1) {
+      // A couple of ms of timer slack.
+      expect(calls[i].start - calls[i - 1].end).toBeGreaterThanOrEqual(intervalMs - 2);
+    }
   });
 
   test('page loads are capped across ALL queries, not per query', async () => {

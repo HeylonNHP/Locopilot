@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import * as cheerio from 'cheerio';
 
 import type { LlmRequestContext } from '@/services/llm';
@@ -9,14 +9,12 @@ import type { ExtractedLink } from '@/tools/web/linkExtractor';
 import {
   DEFAULT_WEB_REQUEST_TIMEOUT_MS,
   DEFAULT_WEB_SEARCH_PARALLEL_PAGE_FETCHES,
-  WEB_SEARCH_MAX_CONCURRENT_SEARCHES,
   WEB_SEARCH_PAGE_CACHE_TTL_MS,
-  WEB_SEARCH_QUERY_START_STAGGER_MS,
 } from '@/constants';
-import { abortableSleep } from '@/services/retryable';
 import { cleanText, fetchAndExtract } from '@/tools/web/htmlExtractor';
 import { buildPageCacheKey, type PageCache, webSearchPageCache } from '@/tools/web/pageCache';
 import { BrowserPool, DEFAULT_USER_AGENT } from '@/tools/web/playwrightRenderer';
+import { duckDuckGoPacer, type RequestPacer } from '@/tools/web/requestPacer';
 import { ConcurrencyLimiter } from '@/util/concurrencyLimiter';
 
 export const webSearchToolSchema: ToolSchema = {
@@ -201,7 +199,6 @@ interface QueryOutcome {
 
 /** The limits one `run()` shares across all of its queries. */
 interface RunLimiters {
-  searches: ConcurrencyLimiter;
   pages: ConcurrencyLimiter;
 }
 
@@ -210,6 +207,12 @@ export interface WebSearchOptions {
   onProgress?: (message: string) => void;
   /** Replaceable for tests; defaults to the process-wide `webSearchPageCache`. */
   pageCache?: PageCache;
+  /**
+   * Paces every DuckDuckGo request. Replaceable for tests; defaults to the
+   * process-wide `duckDuckGoPacer`, so all calls in every conversation share
+   * ONE queue.
+   */
+  searchPacer?: RequestPacer;
 }
 
 /** "45 s", "4 min": how old a cached copy is, for the note the model reads. */
@@ -245,6 +248,7 @@ export class WebSearchTool {
   private readonly settings: WebSearchSettings;
   private readonly onProgress: ((message: string) => void) | undefined;
   private readonly pageCache: PageCache;
+  private readonly searchPacer: RequestPacer;
   /**
    * Shared Chromium browser for the lifetime of one `run()` call. Set in
    * `run()`, cleared in `finally`. Optional — when undefined, page
@@ -256,6 +260,7 @@ export class WebSearchTool {
     this.settings = options.settings;
     this.onProgress = options.onProgress;
     this.pageCache = options.pageCache ?? webSearchPageCache;
+    this.searchPacer = options.searchPacer ?? duckDuckGoPacer;
   }
 
   async run(args: WebSearchToolArgs, signal?: AbortSignal): Promise<string> {
@@ -282,12 +287,12 @@ export class WebSearchTool {
       );
 
       // The queries run IN PARALLEL: each one's pages start loading the moment
-      // its own search returns. What stops that from being a burst is shared:
-      // the searches are staggered and capped (DuckDuckGo answers a burst with
-      // a CAPTCHA), the page downloads are capped across all queries, and the
-      // compaction requests have their own process-wide cap.
+      // its own search returns. The DuckDuckGo requests themselves never run in
+      // parallel: they go through ONE process-wide pacer (one at a time, with
+      // a gap; DuckDuckGo answers a burst with a bot check). The page
+      // downloads go to other sites and are capped across all queries, and
+      // the compaction requests have their own process-wide cap.
       const limiters: RunLimiters = {
-        searches: new ConcurrencyLimiter(WEB_SEARCH_MAX_CONCURRENT_SEARCHES),
         pages: new ConcurrencyLimiter(Math.max(1, DEFAULT_WEB_SEARCH_PARALLEL_PAGE_FETCHES)),
       };
       const outcomes = await Promise.all(
@@ -418,19 +423,10 @@ export class WebSearchTool {
     signal: AbortSignal | undefined
   ): Promise<QueryOutcome> {
     try {
-      if (
-        queryIndex > 0 &&
-        (await abortableSleep(queryIndex * WEB_SEARCH_QUERY_START_STAGGER_MS, signal))
-      ) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
       this.progress(
         `Web search: fetching DuckDuckGo results (${queryIndex + 1}/${totalQueries}) for "${query}"...`
       );
-      const searchResults = await limiters.searches.run(
-        () => this.fetchSearchResults(query, resultsPerQuery, signal),
-        signal
-      );
+      const searchResults = await this.fetchSearchResults(query, resultsPerQuery, signal);
       if (searchResults.length === 0) {
         return { query, pages: [] };
       }
@@ -535,6 +531,27 @@ export class WebSearchTool {
     return added;
   }
 
+  /**
+   * The ONE way a request reaches DuckDuckGo: through the shared pacer, so
+   * first pages and pagination of every query, in every call, take turns.
+   */
+  private postToDuckDuckGo(
+    body: string,
+    headers: Record<string, string>,
+    signal: AbortSignal | undefined
+  ): Promise<AxiosResponse<string>> {
+    return this.searchPacer.run(
+      () =>
+        axios.post<string>(DUCKDUCKGO_HTML_SEARCH_URL, body, {
+          timeout: DEFAULT_WEB_REQUEST_TIMEOUT_MS,
+          headers,
+          responseType: 'text',
+          ...(signal ? { signal } : {}),
+        }),
+      signal
+    );
+  }
+
   private async fetchSearchResults(
     query: string,
     limit: number,
@@ -560,12 +577,7 @@ export class WebSearchTool {
       [DDG.PARAM.REGION]: DDG_REGION,
     }).toString();
 
-    const firstResponse = await axios.post<string>(DUCKDUCKGO_HTML_SEARCH_URL, firstPageData, {
-      timeout: DEFAULT_WEB_REQUEST_TIMEOUT_MS,
-      headers: commonHeaders,
-      responseType: 'text',
-      ...(signal ? { signal } : {}),
-    });
+    const firstResponse = await this.postToDuckDuckGo(firstPageData, commonHeaders, signal);
 
     const $first = cheerio.load(firstResponse.data);
 
@@ -619,12 +631,7 @@ export class WebSearchTool {
 
       let pageResponse;
       try {
-        pageResponse = await axios.post<string>(DUCKDUCKGO_HTML_SEARCH_URL, pageData, {
-          timeout: DEFAULT_WEB_REQUEST_TIMEOUT_MS,
-          headers: commonHeaders,
-          responseType: 'text',
-          ...(signal ? { signal } : {}),
-        });
+        pageResponse = await this.postToDuckDuckGo(pageData, commonHeaders, signal);
       } catch (err) {
         // If we get a 403 or network error, stop paginating
         this.progress(
