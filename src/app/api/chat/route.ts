@@ -59,6 +59,7 @@ import {
   TPS_STATUS_MIN_INTERVAL_MS,
 } from '@/constants';
 import { getMCPToolsForRequest, parseMCPToolName } from '@/mcp';
+import { attachBudgetNote, formatBudgetNote, stripBudgetNotes } from '@/services/budgetNote';
 import { recordDiscoveredCap } from '@/services/capResolver';
 import { isChatMessage } from '@/services/chatMessageGuard';
 import { createSystemPrompt } from '@/services/chatSession';
@@ -554,6 +555,11 @@ export async function POST(req: NextRequest): Promise<Response> {
       // post-compaction nudge so it can adapt when it repeatedly hits the
       // context limit.
       let compactionsSinceLastPrompt = 0;
+      // Facts for the budget note attached to each tool-call turn's last tool
+      // result (see services/budgetNote.ts): when this request began and how
+      // many tool calls it has made.
+      const budgetRunStartedAt = Date.now();
+      let toolCallsThisRequest = 0;
       // Server-generated messages that have not yet been persisted.
       // flushSessionState appends these to the fresh DB message list.
       // Compaction uses a full replacement instead.
@@ -1854,7 +1860,8 @@ export async function POST(req: NextRequest): Promise<Response> {
                   0,
                   currentMessages.length,
                   preservedSystemMessage,
-                  ...compactResult.newMessages
+                  // Notes written before the compaction are stale numbers now.
+                  ...stripBudgetNotes(compactResult.newMessages)
                 );
                 // The compaction worked, so the failure latch is released: the
                 // history can grow past the trigger again later in the same
@@ -2832,6 +2839,31 @@ export async function POST(req: NextRequest): Promise<Response> {
                   ...logCtx(activeSessionId),
                 });
               }
+            }
+
+            // Budget note: room left before compaction, on the last tool result.
+            // It rides on the in-memory message only (LLM-only; see
+            // services/budgetNote.ts), so the copy saved to the database below
+            // is the same object but the history writer saves named columns.
+            toolCallsThisRequest += toolCalls.length;
+            if (effectiveNumCtx > 0) {
+              const budgetUsedTokens =
+                lastAuthoritativeTokens > 0
+                  ? lastAuthoritativeTokens + countMessagesTokens(toolResults, model as string)
+                  : countMessagesTokens(
+                      [...currentMessages, assistantMessage, ...toolResults],
+                      model as string
+                    ) + countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string);
+              attachBudgetNote(
+                toolResults,
+                formatBudgetNote({
+                  triggerTokens: computeCompactionTriggerTokens(effectiveNumCtx),
+                  usedTokens: budgetUsedTokens,
+                  compactions: compactionsSinceLastPrompt,
+                  toolCalls: toolCallsThisRequest,
+                  elapsedMs: Date.now() - budgetRunStartedAt,
+                })
+              );
             }
 
             currentMessages.push(assistantMessage, ...toolResults);

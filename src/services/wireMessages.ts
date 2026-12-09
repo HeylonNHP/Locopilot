@@ -15,12 +15,16 @@
 
 import type { ChatMessage } from './adapters/llmAdapter';
 
+import { withBudgetNoteText } from './budgetNote';
+
 /** Message fields that are for the page and the database, never for a model. */
 const UI_ONLY_FIELDS = ['subagentTraces'] as const;
 
 /** True when the message carries a field that must not be sent. */
 function hasUiOnlyField(message: ChatMessage): boolean {
-  return UI_ONLY_FIELDS.some((field) => message[field] !== undefined);
+  return (
+    message.budgetNote !== undefined || UI_ONLY_FIELDS.some((field) => message[field] !== undefined)
+  );
 }
 
 /**
@@ -41,6 +45,12 @@ export function toWireMessages(messages: ChatMessage[]): ChatMessage[] {
     const wire: ChatMessage = { ...message };
     for (const field of UI_ONLY_FIELDS) {
       delete wire[field];
+    }
+    // The budget note is for the model: it becomes part of the result's text
+    // here, and the field itself goes no further.
+    if (message.budgetNote !== undefined) {
+      wire.content = withBudgetNoteText(message.content, message.budgetNote);
+      delete wire.budgetNote;
     }
     return wire;
   });

@@ -152,6 +152,14 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 - **Not verified:** whether real tool outputs reach such lengths; other repeated patterns (a repeated word, base64); the production Node and WASM build.
 - **How to confirm:** time `countMessagesTokens([{ role: 'user', content: 'x'.repeat(n) }], model)` for growing `n`, then try a long base64 string and a minified file of the same size. If real outputs are affected, the fix belongs in `src/services/tokenizer.ts` (for example, estimate by length above a size or run threshold), and it changes every count, so it needs its own change.
 
+### C-049 — Budget note: does it change how long sub-agents run, and is the sub-agent's token estimate good enough?
+
+- **Status:** Unconfirmed.
+- **Claim:** not verified: that telling a model "~N tokens until context compaction · compactions so far · tool calls · elapsed" (`src/services/budgetNote.ts`, added 2026-12-09) makes a research sub-agent stop sooner or search less. The note states facts only and enforces nothing. The motivating case (a `law-oaic` sub-agent: ~63 min, 59 tool calls, 4 compactions, on gpt-6-luna via Airia) is reconstructed from `logs/locopilot-debug.log` only: the trace itself was never saved (no `run_subagents` row for session 805), so repeated queries and token totals are unknown.
+- **Also not verified:** (1) the sub-agent's `usedTokens` is a local estimate (`countMessagesTokens`), uncalibrated, and it does not count the note text itself (~30 tokens per tool-call turn); (2) a note is written once and never rewritten (rewriting would break prompt caching), so older notes show older numbers; (3) whether the owner-reported "hours" and the log's ~63 minutes are the same run.
+- **How to confirm:** run a sub-agent on an open-ended web research prompt with a small window (for example 32k) and compare the number of tool calls and compactions with and without the notes (remove them by returning null from `formatBudgetNote`); read the request body in `logs/locopilot-debug.log` or `/dump` to see the note folded into the tool result. Compare the note's "tokens until compaction" with the real moment `⚡ Context at N%` appears. Provider-side usage (Airia gateway) is the authoritative token cost of the original run.
+- **Needs:** a provider with a small window, or a few hundred thousand tokens of paid calls (owner's go-ahead first).
+
 ---
 
 ## Pending actions

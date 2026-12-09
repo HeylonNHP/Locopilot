@@ -93,6 +93,15 @@ export interface ChatMessage {
    */
   subagentTraces?: SubagentTrace[];
   /**
+   * A one-line statement of the room left before compaction, attached to the
+   * last tool result of a tool-call turn (see `services/budgetNote.ts`).
+   *
+   * LLM-only and in memory only: `toWireMessages` folds it into the result's
+   * text when a request is built, it is never shown in the page, never saved
+   * to the database, and is dropped by every compaction.
+   */
+  budgetNote?: string;
+  /**
    * ISO-8601 timestamp captured at the moment the user pressed Enter.
    * Persisted in the messages table for every user-role row. Used by the
    * chat route to optionally inject a `[Sent …]` header into the LLM-bound

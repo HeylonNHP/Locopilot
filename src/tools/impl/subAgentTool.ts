@@ -57,6 +57,7 @@ export const subAgentToolSchema: ToolSchema = {
 };
 
 import { MAX_COMPACTION_FAILURES_PER_TURN, TPS_STATUS_MIN_INTERVAL_MS } from '@/constants';
+import { attachBudgetNote, formatBudgetNote, stripBudgetNotes } from '@/services/budgetNote';
 import { recordDiscoveredCap } from '@/services/capResolver';
 import {
   compactHistory,
@@ -407,7 +408,8 @@ export async function applySubAgentCompaction(
     (message.role === 'user' && message.content === orchestratorPrompt.content);
 
   // Exactly one system message, and it must be first.
-  const rest = result.newMessages.filter(
+  // Budget notes written before the compaction are stale numbers now.
+  const rest = stripBudgetNotes(result.newMessages).filter(
     (message) => message.role !== 'system' && !isOrchestratorPrompt(message)
   );
 
@@ -1132,6 +1134,8 @@ async function runSingleAgent(
   // in the post-compaction notice so the model can adapt when it repeatedly
   // hits the context limit. Local per sub-agent; not inherited from the parent.
   let subAgentCompactions = 0;
+  // Tool calls this agent has made so far; reported in the budget note.
+  let subAgentToolCalls = 0;
   // How many times the reactive context-limit path below has force-compacted
   // this agent's history. Distinct from `subAgentCompactions`, which counts
   // *every* compaction (that one feeds the post-compaction notice text).
@@ -1691,6 +1695,24 @@ async function runSingleAgent(
             })
           );
         }
+      }
+      // Budget note on the block's last tool result: LLM-only, folded into the
+      // text by `toWireMessages` (see services/budgetNote.ts).
+      subAgentToolCalls += assistantMessage.tool_calls.length;
+      if (config.numCtx > 0) {
+        attachBudgetNote(
+          toolResults,
+          formatBudgetNote({
+            triggerTokens: computeCompactionTriggerTokens(config.numCtx),
+            usedTokens: countMessagesTokens(
+              [...messages, assistantMessage, ...toolResults],
+              config.model
+            ),
+            compactions: subAgentCompactions,
+            toolCalls: subAgentToolCalls,
+            elapsedMs: Date.now() - agentStartedAt,
+          })
+        );
       }
       messages.push(assistantMessage, ...toolResults);
     }
