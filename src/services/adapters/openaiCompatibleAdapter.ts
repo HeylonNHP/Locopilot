@@ -28,6 +28,12 @@ import {
   parseUnsupportedParamFromError,
 } from '@/services/llmContextLimit';
 import {
+  isReasoningMandatoryMessage,
+  isReasoningRequired,
+  MINIMUM_REASONING_EFFORT,
+  recordReasoningRequired,
+} from '@/services/reasoningRequiredCache';
+import {
   getRetryAfterDelayMs,
   hasRetryableMessage,
   isRetryableNetworkCode,
@@ -1254,6 +1260,73 @@ async function retryWithoutSamplingParams<T>(
   return { result };
 }
 
+/**
+ * Re-issue a request that a provider rejected because it REQUIRES reasoning
+ * ("Reasoning is mandatory for this endpoint and cannot be disabled") with the
+ * lowest real effort, and remember the model so later calls skip the failure.
+ * Locopilot sends `effort: 'none'` for every call whose level is `off`, which
+ * is the default for compaction. Without this, auto-compaction failed on such
+ * models and a sub-agent over its window was stopped. One retry; a failed
+ * retry returns `null` and the caller throws the ORIGINAL error.
+ */
+async function retryWithReasoningEnabled<T>(
+  ctx: LlmRequestContext,
+  model: string,
+  payload: ResponseCreateParamsBase,
+  err: unknown,
+  signal: AbortSignal | undefined,
+  send: (payload: ResponseCreateParamsBase) => Promise<T>
+): Promise<SamplingRetryResult<T> | null> {
+  if (!(err instanceof OpenAI.APIError) || err.status !== 400 || signal?.aborted) {
+    return null;
+  }
+  if (payload.reasoning?.effort !== 'none') {
+    return null;
+  }
+  const upstream = pickUpstreamError(err);
+  const message = `${upstream.upstreamMessage ?? ''} ${err.message ?? ''}`;
+  if (!isReasoningMandatoryMessage(message)) {
+    return null;
+  }
+  let result: T;
+  try {
+    result = await send({
+      ...payload,
+      reasoning: { effort: MINIMUM_REASONING_EFFORT, summary: 'auto' },
+    } as ResponseCreateParamsBase);
+  } catch {
+    return null;
+  }
+  recordReasoningRequired(ctx.baseUrl, model, ctx.provider ?? 'openai-compatible');
+  debugLog.diagnostic({
+    layer: 'adapter',
+    phase: 'reasoning_required_retry',
+    requestId: ctx.requestId,
+    model,
+    baseUrl: ctx.baseUrl,
+    effort: MINIMUM_REASONING_EFFORT,
+  });
+  return { result };
+}
+
+/**
+ * Params with reasoning raised to the minimum for a model already known to
+ * require it, so the failed first attempt is not repeated on every call.
+ */
+function withKnownReasoningRequirement<P extends ChatParams>(ctx: LlmRequestContext, params: P): P {
+  const off =
+    params.reasoningEffort === 'off' ||
+    (params.reasoningEffort === undefined && params.think === false);
+  if (
+    !off ||
+    !isReasoningRequired(ctx.baseUrl, params.model, ctx.provider ?? 'openai-compatible')
+  ) {
+    return params;
+  }
+  const { think: _think, ...rest } = params;
+  return { ...rest, reasoningEffort: MINIMUM_REASONING_EFFORT } as unknown as P;
+}
+
 export function buildResponseParams(
   params: ChatParams,
   stream: boolean,
@@ -1397,7 +1470,7 @@ async function sendOpenAICompatibleChat(
 
   // Non-streaming path.
   const effectiveParams: ChatParams = {
-    ...params,
+    ...withKnownReasoningRequirement(ctx, params),
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
   const payload = buildResponseParams(effectiveParams, false, {
@@ -1423,20 +1496,16 @@ async function sendOpenAICompatibleChat(
     recordUnsupportedParamIfDiscovered(ctx, params.model, err);
     // A provider that rejects a sampling parameter without naming it is
     // answered with the same request minus the parameter (see the helper).
-    const retried = await retryWithoutSamplingParams(
-      ctx,
-      params.model,
-      payload,
-      err,
-      signal,
-      (stripped) =>
-        withRetryAround('chat', signal, ctx.requestId, () =>
-          client.responses.create(
-            stripped as Parameters<typeof client.responses.create>[0],
-            requestOptions as Parameters<typeof client.responses.create>[1]
-          )
+    const sendOnce = (body: ResponseCreateParamsBase) =>
+      withRetryAround('chat', signal, ctx.requestId, () =>
+        client.responses.create(
+          body as Parameters<typeof client.responses.create>[0],
+          requestOptions as Parameters<typeof client.responses.create>[1]
         )
-    );
+      );
+    const retried =
+      (await retryWithReasoningEnabled(ctx, params.model, payload, err, signal, sendOnce)) ??
+      (await retryWithoutSamplingParams(ctx, params.model, payload, err, signal, sendOnce));
     if (retried) {
       return toChatApiResponse(retried.result as Response);
     }
@@ -1452,7 +1521,7 @@ async function* sendOpenAICompatibleChatStream(
 ): AsyncGenerator<ChatApiResponse> {
   const client = buildClient(ctx);
   const effectiveParams: StreamChatParams = {
-    ...params,
+    ...withKnownReasoningRequirement(ctx, params),
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
   const payload = buildResponseParams(effectiveParams, true, {
@@ -1484,28 +1553,24 @@ async function* sendOpenAICompatibleChatStream(
     // Teach the cache immediately so the very next call — from ANY
     // caller, not just this one — omits the rejected parameter.
     recordUnsupportedParamIfDiscovered(ctx, params.model, err);
-    const retried = await retryWithoutSamplingParams(
-      ctx,
-      params.model,
-      payload,
-      err,
-      params.signal,
-      (stripped) => {
-        const retryOptions: Record<string, unknown> = {};
-        if (params.signal) retryOptions.signal = params.signal;
-        if (params.timeoutMs !== undefined) retryOptions.timeout = params.timeoutMs;
-        return withRetryAround(
-          'chat_stream',
-          params.signal,
-          ctx.requestId,
-          () =>
-            client.responses.create(
-              { ...stripped, stream: true } as Parameters<typeof client.responses.create>[0],
-              retryOptions as Parameters<typeof client.responses.create>[1]
-            ) as unknown as Promise<Stream<ResponseStreamEvent>>
-        );
-      }
-    );
+    const sendOnce = (body: ResponseCreateParamsBase) => {
+      const retryOptions: Record<string, unknown> = {};
+      if (params.signal) retryOptions.signal = params.signal;
+      if (params.timeoutMs !== undefined) retryOptions.timeout = params.timeoutMs;
+      return withRetryAround(
+        'chat_stream',
+        params.signal,
+        ctx.requestId,
+        () =>
+          client.responses.create(
+            { ...body, stream: true } as Parameters<typeof client.responses.create>[0],
+            retryOptions as Parameters<typeof client.responses.create>[1]
+          ) as unknown as Promise<Stream<ResponseStreamEvent>>
+      );
+    };
+    const retried =
+      (await retryWithReasoningEnabled(ctx, params.model, payload, err, params.signal, sendOnce)) ??
+      (await retryWithoutSamplingParams(ctx, params.model, payload, err, params.signal, sendOnce));
     if (!retried) {
       // Final-failure debug dump only — retry already logged each attempt.
       await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
