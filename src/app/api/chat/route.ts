@@ -65,10 +65,8 @@ import { isChatMessage } from '@/services/chatMessageGuard';
 import { createSystemPrompt } from '@/services/chatSession';
 import {
   compactHistory,
-  COMPACTION_ADAPTIVE_DIRECTIVE,
-  COMPACTION_ADAPTIVE_DIRECTIVE_THRESHOLD,
-  COMPACTION_INITIAL_DIRECTIVE,
   computeCompactionTriggerTokens,
+  pickCompactionDirective,
   SYNTHETIC_NUDGE_END,
   SYNTHETIC_NUDGE_MARKER,
 } from '@/services/compact';
@@ -1876,10 +1874,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 // Prefixed with SYNTHETIC_NUDGE_MARKER so the compaction
                 // pipeline's latest-user-message anchor never latches onto it.
                 compactionsSinceLastPrompt += 1;
-                const adaptiveDirective =
-                  compactionsSinceLastPrompt >= COMPACTION_ADAPTIVE_DIRECTIVE_THRESHOLD
-                    ? COMPACTION_ADAPTIVE_DIRECTIVE
-                    : COMPACTION_INITIAL_DIRECTIVE.main;
+                const adaptiveDirective = pickCompactionDirective(compactionsSinceLastPrompt, 'main');
                 currentMessages.push({
                   role: 'user',
                   content:

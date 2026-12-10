@@ -122,8 +122,10 @@ export const SYNTHETIC_NUDGE_END = ' [End system notice]';
 // Post-compaction nudge adaptive directive. Once compaction has fired this
 // many times in the same turn (main chat loop or sub-agent), the nudge stops
 // saying "please continue" and starts telling the model to economise — it is
-// demonstrably thrashing against the context window. Shared so the main
-// route and sub-agents switch behaviour at the same threshold.
+// demonstrably thrashing against the context window. The choice is made in
+// ONE place, `pickCompactionDirective` (directive.ts), so the main route and
+// sub-agents switch at the same threshold and a notice carries one or the
+// other, never both.
 export const COMPACTION_ADAPTIVE_DIRECTIVE_THRESHOLD = 2;
 export const COMPACTION_ADAPTIVE_DIRECTIVE =
   ' You are repeatedly hitting the context limit — be economical with tool ' +

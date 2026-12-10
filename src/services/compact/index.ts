@@ -21,6 +21,7 @@ export {
   COMPACTION_INITIAL_DIRECTIVE,
   SYNTHETIC_NUDGE_END,
 } from './constants';
+export { type CompactionNoticeLoop, pickCompactionDirective } from './directive';
 export { compactHistory } from './orchestrate';
 export type { CompactResult, CompactStats } from './types';
 export { planWindowTrim, type WindowTrimPlan, type WindowTrimStopReason } from './windowTrim';

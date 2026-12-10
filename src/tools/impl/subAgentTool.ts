@@ -61,10 +61,8 @@ import { attachBudgetNote, formatBudgetNote, stripBudgetNotes } from '@/services
 import { recordDiscoveredCap } from '@/services/capResolver';
 import {
   compactHistory,
-  COMPACTION_ADAPTIVE_DIRECTIVE,
-  COMPACTION_ADAPTIVE_DIRECTIVE_THRESHOLD,
-  COMPACTION_INITIAL_DIRECTIVE,
   computeCompactionTriggerTokens,
+  pickCompactionDirective,
   SYNTHETIC_NUDGE_END,
   SYNTHETIC_NUDGE_MARKER,
 } from '@/services/compact';
@@ -154,11 +152,12 @@ interface CompletedSubAgent {
   failure?: string;
 }
 
+// What is always true after a compaction. The instruction that follows it
+// (continue, or the adaptive one) is chosen by `pickCompactionDirective`, so a
+// notice never carries both.
 const SUB_AGENT_AUTO_COMPACT_NOTICE_BASE =
   `The conversation history was automatically compacted due to context length. ` +
-  `The original orchestrator request has been preserved verbatim above. ${
-    COMPACTION_INITIAL_DIRECTIVE.subAgent
-  }`;
+  `The original orchestrator request has been preserved verbatim above.`;
 const SUBAGENT_STALL_LOG_INTERVAL_MS = 15_000;
 
 /**
@@ -581,16 +580,13 @@ async function autoCompactSubAgentIfNeeded(
     // latest-user-message anchor never latches onto this notice. Carries the
     // cumulative compaction count so the model can adapt when it repeatedly
     // hits the context limit.
-    const adaptiveSuffix =
-      compactionsSinceTaskStart >= COMPACTION_ADAPTIVE_DIRECTIVE_THRESHOLD
-        ? COMPACTION_ADAPTIVE_DIRECTIVE
-        : '';
+    const directive = pickCompactionDirective(compactionsSinceTaskStart, 'subAgent').trimStart();
     messages.push({
       role: 'user',
       content:
         `${SYNTHETIC_NUDGE_MARKER}${SUB_AGENT_AUTO_COMPACT_NOTICE_BASE} ` +
         `The history has been compacted ${compactionsSinceTaskStart} time${compactionsSinceTaskStart === 1 ? '' : 's'} ` +
-        `since this sub-agent started.${adaptiveSuffix}${SYNTHETIC_NUDGE_END}`,
+        `since this sub-agent started. ${directive}${SYNTHETIC_NUDGE_END}`,
     });
 
     if (newTokenCount > config.numCtx) {
