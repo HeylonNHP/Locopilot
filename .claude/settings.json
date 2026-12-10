@@ -6,13 +6,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/format_edited_file.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/format_edited_file.mjs\"",
             "statusMessage": "Auto-formatting with Prettier...",
             "timeout": 15
           },
           {
             "type": "command",
-            "command": "node .claude/hooks/present_lint_errors.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/present_lint_errors.mjs\"",
             "statusMessage": "Checking lint on edited file...",
             "timeout": 60
           }
@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/check_package_json_change.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_package_json_change.mjs\"",
             "statusMessage": "Checking dependency integrity...",
             "timeout": 5
           }
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/check_project_lint.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_project_lint.mjs\"",
             "statusMessage": "Running full project lint and type-check...",
             "timeout": 300
           }
