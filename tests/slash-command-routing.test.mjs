@@ -111,28 +111,48 @@ describe('help text', () => {
   });
 });
 
-describe('the command table stays in sync with the dispatcher', () => {
+describe('the command table stays in sync with the handler registry', () => {
   const readSource = (relative) => readFileSync(path.join(repoRoot, relative), 'utf8');
+  // The registry is typed as a `Record` over the command names, so the type
+  // check already rejects a missing or extra handler; this pins it for a run
+  // that skips `npm run type-check` (Jest compiles without type checking).
+  const registrySource = readSource('src/app/hooks/slashCommands/registry.ts');
+  const registryBody = registrySource.slice(
+    registrySource.indexOf('SLASH_COMMAND_HANDLERS'),
+    registrySource.lastIndexOf('};')
+  );
+  const handlerNames = [...registryBody.matchAll(/^ {2}(?:'([a-z-]+)'|([a-z]+)):/gm)].map(
+    (m) => m[1] ?? m[2]
+  );
   const dispatcherSource = readSource('src/app/hooks/useSlashCommands.ts');
-  const caseNames = [...dispatcherSource.matchAll(/case '([a-z-]+)':/g)].map((m) => m[1]);
+
+  test('the registry has handlers to check', () => {
+    expect(handlerNames.length).toBeGreaterThan(0);
+  });
+
+  test('the hook dispatches through the registry', () => {
+    expect(dispatcherSource).toContain('SLASH_COMMAND_HANDLERS[route.name]');
+    expect(dispatcherSource).not.toMatch(/switch \(command\)/);
+  });
 
   test('/help is no longer the hardcoded block', () => {
-    expect(dispatcherSource).not.toContain('Show all available commands');
+    expect(registrySource).not.toContain('Show all available commands');
   });
 
   test('/help renders the shared table', () => {
-    expect(dispatcherSource).toContain('addSystem(formatSlashCommandHelp())');
+    expect(registrySource).toContain('addSystem(formatSlashCommandHelp())');
   });
 
   test('formatSlashCommandHelp has exactly one call site', () => {
-    expect(dispatcherSource.match(/formatSlashCommandHelp\(\)/g) ?? []).toHaveLength(1);
+    expect(registrySource.match(/formatSlashCommandHelp\(\)/g) ?? []).toHaveLength(1);
+    expect(dispatcherSource).not.toContain('formatSlashCommandHelp()');
   });
 
-  test.each(SLASH_COMMAND_NAMES)('the dispatcher has a case for /%s', (name) => {
-    expect(caseNames).toContain(name);
+  test.each(SLASH_COMMAND_NAMES)('the registry has a handler for /%s', (name) => {
+    expect(handlerNames).toContain(name);
   });
 
-  test.each(caseNames)('the command table has an entry for the dispatcher case "%s"', (name) => {
+  test.each(handlerNames)('the command table has an entry for the handler "%s"', (name) => {
     expect(SLASH_COMMAND_NAMES).toContain(name);
   });
 

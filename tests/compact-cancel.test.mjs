@@ -22,11 +22,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 
-const slash = read('src/app/hooks/useSlashCommands.ts');
-const compactCase = slash.slice(
-  slash.indexOf("case 'compact': {"),
-  slash.indexOf("case 'title': {")
-);
+// The whole `/compact` handler module (it used to be one `case` of a switch).
+const compactCase = read('src/app/hooks/slashCommands/compact.ts');
 
 describe('/compact is cancellable', () => {
   test('registers under the conversation stream key, not the reserved key', () => {

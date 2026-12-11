@@ -39,7 +39,7 @@ Two `package.json` changes came with it, both deliberate:
 - **`prettier` is pinned to `~3.8.5`** (was `^3.8.4`). See "Prettier" below.
 - **`undici` is no longer a direct dependency.** Nothing in `src/`, `scripts/` or
   `tests/` imports it — the only mention is a comment in
-  `src/app/hooks/useSlashCommands.ts`. It is still installed, transitively, via
+  `src/app/hooks/slashCommands/compact.ts`. It is still installed, transitively, via
   `cheerio` and `jsdom`, so the runtime does not change. Declaring it directly was
   also what made `npm outdated` report `undici` 8.13.1 as pending; that upgrade is
   now a question for `cheerio`/`jsdom` rather than for this repository.
@@ -431,7 +431,7 @@ point of the check.
 ### `eventsource-parser` 3.1.1 → 4.1.3
 
 Blocked on Node ≥ 22.12. Two imports, both from the `/stream` subpath:
-`src/app/hooks/useSlashCommands.ts:3` and `src/app/lib/chatTurn.ts:1`, both using
+`src/app/hooks/slashCommands/compact.ts:1` and `src/app/lib/chatTurn.ts:1`, both using
 `EventSourceParserStream` and the `EventSourceMessage` type. v4 keeps the `./stream`
 subpath and still exports both names
 (`export declare class EventSourceParserStream extends TransformStream<string, EventSourceMessage>`
