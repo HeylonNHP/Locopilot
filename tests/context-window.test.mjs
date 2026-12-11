@@ -496,11 +496,8 @@ describe('the wiring that must stay', () => {
   });
 
   test('/ctx saves the setting BEFORE the page changes, so the refetch it causes reads it', () => {
-    const slash = read('src/app/hooks/useSlashCommands.ts');
-    const block = slash.slice(
-      slash.indexOf("case 'ctx': {"),
-      slash.indexOf("case 'ctx': {") + 4000
-    );
+    // The whole `/ctx` handler module.
+    const block = read('src/app/hooks/slashCommands/ctx.ts');
     const save = block.indexOf("fetch('/api/config'");
     const show = block.indexOf("type: 'SET_CONFIG'");
     expect(save !== -1 && show !== -1).toBeTruthy();

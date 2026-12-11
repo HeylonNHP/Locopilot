@@ -186,7 +186,7 @@ describe('the wiring', () => {
   });
 
   test('the client forwards the text after /compact as the focus', () => {
-    const source = readSource('app', 'hooks', 'useSlashCommands.ts');
+    const source = readSource('app', 'hooks', 'slashCommands', 'compact.ts');
     expect(source).toContain('...(args ? { focus: args } : {})');
     expect(source).toContain('normaliseCompactionFocus(args)');
     expect(source).toContain('focusNote.length > COMPACT_FOCUS_MAX_CHARS');

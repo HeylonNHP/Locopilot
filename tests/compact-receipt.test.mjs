@@ -228,7 +228,7 @@ describe('the focus note', () => {
     // reported it (the status bar derives the window from the setting itself),
     // so a frame without a window now leaves the limit unknown instead.
     const source = readFileSync(
-      fileURLToPath(new URL('../src/app/hooks/useSlashCommands.ts', import.meta.url)),
+      fileURLToPath(new URL('../src/app/hooks/slashCommands/compact.ts', import.meta.url)),
       'utf8'
     ).replaceAll('\r\n', '\n');
     const badgeIndex = source.indexOf('const badgeLimit =');

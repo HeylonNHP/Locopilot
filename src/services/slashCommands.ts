@@ -4,7 +4,8 @@
  * Previously the dispatch switch in `useSlashCommands.ts`, the autocomplete
  * list in `ChatInput.tsx`, and the help-text block in `useSlashCommands.ts`
  * each maintained their own hardcoded command set. They are kept in sync
- * here so adding a new command requires a single append.
+ * here: adding a command is one entry in this table plus its handler in
+ * `src/app/hooks/slashCommands/registry.ts`, which the type check requires.
  */
 
 export type SlashCommandName =
@@ -26,12 +27,12 @@ export type SlashCommandName =
 /**
  * Slash commands available to the user. `command` is the slash-prefixed form
  * (e.g. `/compact`) used in autocomplete and help text; `name` is the
- * un-prefixed form used in the dispatch switch.
+ * un-prefixed form the handler registry is keyed by.
  */
 export interface SlashCommand {
   /** Slash-prefixed form (matches the user's typed input). */
   command: `/${SlashCommandName}`;
-  /** Un-prefixed form (matches `case` labels in `useSlashCommands.ts`). */
+  /** Un-prefixed form (the key of its handler in `src/app/hooks/slashCommands/registry.ts`). */
   name: SlashCommandName;
   /** Short help string surfaced via `/help` and the input's autocomplete. */
   description: string;
