@@ -1,6 +1,6 @@
 /**
- * "Off" is off on every call: the main chat, a sub-agent, compaction and both
- * title paths, driven through the real route handlers against a scripted
+ * "Off" is off on every call: the main chat, a sub-agent, compaction, both
+ * title paths and the prompt-loop judge and critic, driven through the real route handlers against a scripted
  * Ollama. Each request must carry `think: false`.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from '@jest/globals';
@@ -18,9 +18,15 @@ let chat;
 let compact;
 let title;
 let requests;
+let judged = 0;
 
 /** Ask for one sub-agent on the main turn; answer everything else in text. */
 function reply(body) {
+  // The judge says no once, so that the critic runs too.
+  if (body.messages.at(-1)?.content?.includes('Reply YES or NO.')) {
+    judged += 1;
+    return { content: judged === 1 ? 'NO' : 'YES' };
+  }
   const tools = (body.tools ?? []).map((tool) => tool.function?.name);
   if (tools.includes('run_subagents') && body.messages.at(-1)?.role === 'user') {
     return {
@@ -117,6 +123,18 @@ describe('a conversation on Off', () => {
     const sse = await post(chat, { messages: [{ role: 'user', content: 'go' }] });
     sessionId = Number(/"sessionId":(\d+)/.exec(sse)[1]);
     // Main call, sub-agent call, main answer.
+    expectAllOff(3);
+  }, 60_000);
+
+  test('the prompt-loop judge and critic', async () => {
+    await post(chat, {
+      messages: [{ role: 'user', content: 'go again' }],
+      completionMode: 'prompt-loop',
+      maxPromptLoopIterations: 2,
+    });
+    const asked = JSON.stringify(requests.map((body) => body.messages.at(-1)));
+    expect(asked).toContain('Reply YES or NO.');
+    expect(asked).toContain('Explain specifically what is missing');
     expectAllOff(3);
   }, 60_000);
 

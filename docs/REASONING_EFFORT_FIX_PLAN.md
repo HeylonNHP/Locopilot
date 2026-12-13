@@ -1,7 +1,7 @@
 # Reasoning effort fixes — plan
 
-Status (2026-12-13): **phases 1 to 4 built** on `dev`. Phases 1 and 3 were
-checked live, 2 and 4 were not. Phase 5 is proposed.
+Status (2026-12-13): **all five phases built** on `dev`. Phases 1 and 3 were
+checked live; 2, 4 and 5 were not.
 
 The evidence for every defect below is in `CONFIRMATIONS.md`, entries C-054
 (open) and C-055 (confirmed).
@@ -19,7 +19,7 @@ The evidence for every defect below is in `CONFIRMATIONS.md`, entries C-054
 | 2     | Unsupported levels: fail with the error (owner's decision) | `openaiCompatibleAdapter.ts`, `reasoningRequiredCache.ts`                              | No               |
 | 3     | Ollama ignores every level                                 | `ollamaAdapter.ts`                                                                     | No               |
 | 4     | "Off" means different things on different calls            | `chatConfig.ts`, chat / compact / title routes, `subAgentTool.ts`                      | No               |
-| 5     | Prompt-loop judge and critic get no level (optional)       | `promptLoop.ts`, chat route                                                            | **Yes**          |
+| 5     | Prompt-loop judge and critic get no level                  | `promptLoop.ts`, chat route                                                            | **Yes**          |
 
 Each phase can ship without the others. Phase 3 uses Phase 1's lists when
 they are there. Phase 4
@@ -110,10 +110,11 @@ removed.
 
 Covered by `tests/reasoning-off.test.mjs`. Not checked live.
 
-## Phase 5 (optional) — Prompt-loop judge and critic
+## Phase 5 — Prompt-loop judge and critic
 
-They send no level, so the model's default applies. **Question for the owner:**
-should they use the main model's level, or be fixed at off?
+**Built 2026-12-13.** The owner chose: they use the turn's level, the same one
+the main model runs at. Covered by `tests/reasoning-off.test.mjs`. Not checked
+live.
 
 ## Not covered
 

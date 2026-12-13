@@ -3098,6 +3098,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 llmRequestContext,
                 model as string,
                 effectiveNumCtx,
+                turnReasoningEffort,
                 originalUserRequest,
                 content,
                 traceMessages,

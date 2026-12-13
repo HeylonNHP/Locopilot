@@ -9,6 +9,8 @@
  * handling, same use of `sendLlmChat` (non-streaming).
  */
 
+import type { ReasoningEffort } from '@/types/chatConfig';
+
 import { logger } from '@/app/lib/logger';
 
 import type { ToolDefinition } from './adapters/llmAdapter';
@@ -103,6 +105,7 @@ export async function generateJudgeFeedback(
   ctx: LlmRequestContext,
   model: string,
   numCtx: number,
+  reasoningEffort: ReasoningEffort,
   userRequest: string,
   assistantReply: string,
   traceMessages?: ChatMessage[],
@@ -128,6 +131,7 @@ export async function generateJudgeFeedback(
       messages,
       tools: [] as ToolDefinition[],
       numCtx,
+      reasoningEffort,
       options: { temperature: 0.3 },
       ...(signal ? { signal } : {}),
     });
@@ -176,6 +180,7 @@ export async function checkCompleteness(
   ctx: LlmRequestContext,
   model: string,
   numCtx: number,
+  reasoningEffort: ReasoningEffort,
   userRequest: string,
   assistantReply: string,
   traceMessages?: ChatMessage[],
@@ -201,6 +206,7 @@ export async function checkCompleteness(
       messages,
       tools: [] as ToolDefinition[],
       numCtx,
+      reasoningEffort,
       options: { temperature: 0 },
       ...(signal ? { signal } : {}),
     });
@@ -222,6 +228,7 @@ export async function checkCompleteness(
         ctx,
         model,
         numCtx,
+        reasoningEffort,
         userRequest,
         assistantReply,
         traceMessages,

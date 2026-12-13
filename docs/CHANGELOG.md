@@ -1,3 +1,7 @@
+- 2026-12-13: the prompt-loop judge and critic run at the turn's reasoning level
+  - Files: `src/services/promptLoop.ts`, `src/app/api/chat/route.ts`, `tests/reasoning-off.test.mjs`
+  - Why: they sent no level, so the model's default applied whatever the user had picked.
+  - Behaviour change: at a high level the two checks take longer and use more tokens.
 - 2026-12-13: web-page summarising no longer retries without the reasoning flag
   - Files: `src/tools/impl/contentCompactor.ts`, `tests/content-compactor.test.mjs`
   - Why: owner's decision. A 400 was answered by sending the request again with no reasoning setting, so the model's default applied without anyone being told.
