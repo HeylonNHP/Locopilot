@@ -17,6 +17,13 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-057 — Does the delegation checklist improve sub-agent briefs?
+
+- **Status:** Not verified.
+- **Claim:** `DELEGATION_BRIEF_GUIDANCE` (added 2026-12-13) makes the main model write fuller briefs.
+- **Baseline** (production `locopilot.db`, 2026-12-13, 1,360 briefs, keyword matching, so rough): median 964 characters, 10th percentile 392; report format mentioned 82%, a precise report shape 39%, limits 40%, edit-or-investigate 30%, stop condition 4%.
+- **How to confirm:** after some real use, count the same things over `run_subagents` calls made after the change (read the database read-only).
+
 ### C-054 — Reasoning levels: what was not settled by the 2026-12-13 probes
 
 - **Status:** Not verified. The confirmed reasoning-effort defects are under _Confirmed_ (C-055); no code has been changed.

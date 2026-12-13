@@ -1,3 +1,7 @@
+- 2026-12-13: the main model is told what a sub-agent brief should contain
+  - Files: `src/tools/impl/subAgentTool.ts`, `tests/subagent-delegation-brief.test.mjs` (new)
+  - Why: the prompt parameter asked for context and goals only. In 1,360 stored briefs, few said when to stop (about 4%, by a keyword count).
+  - Also: a sub-agent now follows the report form its brief asks for.
 - 2026-12-13: sub-agents start in the parent's working directory and are told it
   - Files: `src/tools/impl/subAgentTool.ts`, `tests/subagent-working-directory.test.mjs` (new), `tests/prompt-cache-stability.test.mjs`
   - Why: each agent got an empty directory scope, which falls back to the home folder, so after the parent had `cd`'d into a project its agents worked somewhere else.

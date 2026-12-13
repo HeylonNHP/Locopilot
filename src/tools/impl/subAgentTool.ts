@@ -19,10 +19,24 @@ import { TEMP_FILE_GUIDANCE } from '@/tools/tempFileGuidance';
 export const SHARED_SUMMARIES_GUIDANCE =
   'Shared summaries are enabled by default and are usually preferred: for dependent workflows such as research → implementation → review, omit share_summaries or set it to true so later agents can build on completed work instead of repeating it. The agents run in the order you list them, so list a dependency chain in that order. Set share_summaries to false only when agents must remain genuinely independent, such as blind reviews, competing alternatives, or work where prior conclusions could create anchoring or cross-contamination.';
 
+/**
+ * What a brief should contain. It is the description of `agents[].prompt`, so
+ * the model reads it in the tool schema and in the generated system prompt.
+ * Both are sent on every turn: keep it short. Fields the model must fill in
+ * were not used, because weaker models get nested arguments wrong.
+ */
+export const DELEGATION_BRIEF_GUIDANCE =
+  'The task brief. The sub-agent cannot see this conversation, so cover: ' +
+  '(1) Goal: one outcome, and why it is wanted. ' +
+  '(2) Context: file paths, facts, constraints, and what is already known or ruled out. ' +
+  '(3) Approach: whether to change files or only investigate, and which tools or sources to start with. ' +
+  '(4) Limits: what not to touch, what other agents cover, and when to stop. ' +
+  '(5) Report: exactly what to return and in what form, such as paths with line numbers, or a verdict with its evidence.';
+
 export const subAgentToolSchema: ToolSchema = {
   name: 'run_subagents',
   description:
-    'YOUR MOST POWERFUL TOOL. Sub-agents multiply what you can accomplish within a single context window. Every web search, file read, and command output burns tokens in your context. Sub-agents absorb that cost: they do the heavy work in isolation and return only the final summary — often saving thousands of tokens. USE SUB-AGENTS PROACTIVELY. You do NOT need the user to ask. They are your default tool for: • ANY task involving multiple tool calls (search → read → compare → decide) • Researching topics, comparing approaches, or auditing code • File edits and code changes (isolated from your thinking context) • Any information-dense work where intermediate results would clutter your reasoning • Splitting a large request across several focused sub-agents, each with a narrow brief. Each sub-agent runs its own full tool-calling loop and returns only the final summary. BATCH THEM IN ONE CALL: several agents in a single run_subagents is strictly better than several separate calls — you get one combined result at the end, and the agents build on each other instead of each starting from zero. HOW A BATCH RUNS: the agents run one after another, in the order you list them, and by default each agent receives the final summaries of the agents before it. That is the point of a batch: it is a pipeline, not a queue of strangers — research → implement → review is ONE call, and each stage starts from what the previous stage already established. The trade-off is wall-clock time: a batch takes as long as the sum of its agents, so batch by dependency rather than by volume. Two or three sharply-scoped agents beat six thin ones, and a failed agent does not stop the rest (the next agent is told that work is missing). Set share_summaries: false when the agents must stay genuinely independent — blind reviews, competing alternatives, or anything where an earlier answer would bias a later one. Constraints: each sub-agent sees only its own prompt (include ALL context inline); sub-agents cannot spawn further sub-agents. Write prompts as if the sub-agent has no prior context — but do not write them as if it has no siblings: unless you opt out of sharing, later agents are told what earlier ones already concluded.',
+    'YOUR MOST POWERFUL TOOL. Sub-agents multiply what you can accomplish within a single context window. Every web search, file read, and command output burns tokens in your context. Sub-agents absorb that cost: they do the heavy work in isolation and return only the final summary — often saving thousands of tokens. USE SUB-AGENTS PROACTIVELY. You do NOT need the user to ask. They are your default tool for: • ANY task involving multiple tool calls (search → read → compare → decide) • Researching topics, comparing approaches, or auditing code • File edits and code changes (isolated from your thinking context) • Any information-dense work where intermediate results would clutter your reasoning • Splitting a large request across several focused sub-agents, each with a narrow brief. Each sub-agent runs its own full tool-calling loop and returns only the final summary. BATCH THEM IN ONE CALL: several agents in a single run_subagents is strictly better than several separate calls — you get one combined result at the end, and the agents build on each other instead of each starting from zero. HOW A BATCH RUNS: the agents run one after another, in the order you list them, and by default each agent receives the final summaries of the agents before it. That is the point of a batch: it is a pipeline, not a queue of strangers — research → implement → review is ONE call, and each stage starts from what the previous stage already established. The trade-off is wall-clock time: a batch takes as long as the sum of its agents, so batch by dependency rather than by volume. Two or three sharply-scoped agents beat six thin ones, and a failed agent does not stop the rest (the next agent is told that work is missing). Set share_summaries: false when the agents must stay genuinely independent — blind reviews, competing alternatives, or anything where an earlier answer would bias a later one. Constraints: each sub-agent sees only its own prompt, so give each one the full brief described under agents[].prompt; sub-agents cannot spawn further sub-agents. Do not write a prompt as if it has no siblings: unless you opt out of sharing, later agents are told what earlier ones already concluded.',
   parameters: {
     type: 'object',
     properties: {
@@ -38,8 +52,7 @@ export const subAgentToolSchema: ToolSchema = {
             },
             prompt: {
               type: 'string',
-              description:
-                'A fully self-contained task prompt for this sub-agent. Include all file paths, background context, goals, and constraints — the sub-agent cannot see the parent conversation history.',
+              description: DELEGATION_BRIEF_GUIDANCE,
             },
           },
           required: ['id', 'prompt'],
@@ -281,7 +294,7 @@ export function buildSubAgentSystemPrompt(
     'You are isolated from the parent conversation. The parent agent will provide all required context in the user message.\n' +
     'Use the available tools when they materially help complete the task.\n' +
     'Work autonomously until the task is complete.\n' +
-    'When you are done, return a final, self-contained report for the parent agent, with as much detail as the findings warrant.\n' +
+    'When you are done, return a final, self-contained report for the parent agent, in the form the task asks for if it names one, with as much detail as the findings warrant.\n' +
     'Do not ask the parent agent for missing context; instead, explain briefly what is missing if the task is blocked.\n' +
     'Do not mention internal chain-of-thought.\n' +
     '\n' +
