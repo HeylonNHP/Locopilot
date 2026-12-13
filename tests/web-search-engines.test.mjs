@@ -1,11 +1,13 @@
 /**
  * Search engines and their order: the catalogue rules
  * (src/services/searchEngineCatalog.ts), Ollama's web search
- * (src/tools/web/ollamaSearch.ts), the fall-through between engines in
+ * (src/tools/web/ollamaSearch.ts), Tavily, Keenable and Mwmbl
+ * (src/tools/web/*Search.ts), the fall-through between engines in
  * `WebSearchTool` (src/tools/impl/webSearchTool.ts). The config route that saves
  * the order is in tests/web-search-engines-config.test.mjs.
  *
- * No network: `axios.post` is stubbed. The API key in these tests is a dummy.
+ * No network: `axios.post` and `axios.get` are stubbed. The API keys in these
+ * tests are dummies.
  */
 
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
@@ -20,6 +22,22 @@ import {
   SEARCH_ENGINE_IDS,
 } from '../src/services/searchEngineCatalog.ts';
 import { WebSearchTool } from '../src/tools/impl/webSearchTool.ts';
+import {
+  KEENABLE_SEARCH_MAX_RESULTS,
+  KEENABLE_SEARCH_URL,
+  KEENABLE_SNIPPET_MAX_CHARS,
+  KEENABLE_TITLE,
+  KEENABLE_TITLE_HEADER,
+  searchKeenable,
+} from '../src/tools/web/keenableSearch.ts';
+import {
+  MWMBL_API_KEY_HEADER,
+  MWMBL_SEARCH_MAX_RESULTS,
+  MWMBL_SEARCH_URL,
+  MWMBL_SNIPPET_MAX_CHARS,
+  mwmblKeyFromEnv,
+  searchMwmbl,
+} from '../src/tools/web/mwmblSearch.ts';
 import {
   findOllamaSearchTarget,
   OLLAMA_SEARCH_MAX_RESULTS,
@@ -45,9 +63,9 @@ const KEY = 'DUMMY-SEARCH-KEY-NOT-REAL-98765';
 const TARGET = { baseUrl: 'https://ollama.test', apiKey: KEY };
 
 describe('the engine catalogue', () => {
-  const ALL = ['duckduckgo', 'tavily', 'ollama'];
+  const ALL = ['duckduckgo', 'tavily', 'keenable', 'ollama', 'mwmbl'];
 
-  test('no stored list gives the default order: DuckDuckGo, Tavily, Ollama', () => {
+  test('no stored list gives the default order: DuckDuckGo, Tavily, Keenable, Ollama, Mwmbl', () => {
     expect(DEFAULT_ENGINE_ORDER).toStrictEqual(ALL);
     expect(normaliseEngineOrder(undefined)).toStrictEqual(ALL);
     expect(normaliseEngineOrder('nonsense')).toStrictEqual(ALL);
@@ -65,13 +83,15 @@ describe('the engine catalogue', () => {
     [['duckduckgo', 'ollama'], ALL],
     [
       ['ollama', 'duckduckgo'],
-      ['ollama', 'duckduckgo', 'tavily'],
+      // `mwmbl` follows `ollama` in the default order, so it lands right after
+      // it — not at the end. That is the insertion rule, applied literally.
+      ['ollama', 'mwmbl', 'duckduckgo', 'tavily', 'keenable'],
     ],
     [
       ['ollama', 'bogus', 'ollama', 'duckduckgo'],
-      ['ollama', 'duckduckgo', 'tavily'],
+      ['ollama', 'mwmbl', 'duckduckgo', 'tavily', 'keenable'],
     ],
-    [['ollama'], ['ollama', 'duckduckgo', 'tavily']],
+    [['ollama'], ['ollama', 'mwmbl', 'duckduckgo', 'tavily', 'keenable']],
     [[], ALL],
   ])('a stored order %j is kept and missing engines are placed: %j', (stored, expected) => {
     expect(normaliseEngineOrder(stored)).toStrictEqual(expected);
@@ -80,7 +100,9 @@ describe('the engine catalogue', () => {
   test('disabled engines are left out of the engines to try, the order is kept', () => {
     expect(activeSearchEngines(['ollama', 'duckduckgo'], ['duckduckgo'])).toStrictEqual([
       'ollama',
+      'mwmbl',
       'tavily',
+      'keenable',
     ]);
     expect(activeSearchEngines(undefined, ALL)).toStrictEqual([]);
   });
@@ -375,6 +397,264 @@ describe('the Tavily key comes from the environment', () => {
   });
 });
 
+describe('searchKeenable', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const reply = (results) => ({ data: { results } });
+
+  test('keyless: no Authorization, the app name in its header, snippet shortened', async () => {
+    const post = jest.spyOn(axios, 'post').mockResolvedValue(
+      reply([
+        {
+          title: 'K1',
+          url: 'https://k.test/1',
+          snippet: 'x'.repeat(KEENABLE_SNIPPET_MAX_CHARS + 100),
+          description: '',
+        },
+        { url: 'https://k.test/2', snippet: 'plain' },
+        { title: 'no url' },
+        'junk',
+      ])
+    );
+    const results = await searchKeenable('rates', 15);
+
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body, config] = post.mock.calls[0];
+    expect(url).toBe(KEENABLE_SEARCH_URL);
+    // `mode` must be one of the two the endpoint accepts; `realtime` answered fastest.
+    expect(body).toStrictEqual({ query: 'rates', mode: 'realtime', max_results: 15 });
+    expect(config.headers[KEENABLE_TITLE_HEADER]).toBe(KEENABLE_TITLE);
+    expect(config.headers.Authorization).toBeUndefined();
+    expect(results).toHaveLength(2);
+    expect(results[0].snippet).toHaveLength(KEENABLE_SNIPPET_MAX_CHARS);
+    // `description` is empty in every real call; `snippet` is the text.
+    expect(results[1]).toStrictEqual({
+      title: 'https://k.test/2',
+      url: 'https://k.test/2',
+      snippet: 'plain',
+    });
+  });
+
+  test('asks for no more than it needs, and never less than one', async () => {
+    const post = jest.spyOn(axios, 'post').mockResolvedValue(reply([]));
+    await searchKeenable('q', 50);
+    await searchKeenable('q', 0);
+    expect(post.mock.calls[0][1].max_results).toBe(KEENABLE_SEARCH_MAX_RESULTS);
+    expect(post.mock.calls[1][1].max_results).toBe(1);
+  });
+
+  test('a reply with no results list is an error, not "no results"', async () => {
+    jest.spyOn(axios, 'post').mockResolvedValue({ data: { oops: true } });
+    await expect(searchKeenable('q', 5)).rejects.toThrow(/no results list/);
+  });
+
+  test('the hourly cap says when it resets', async () => {
+    const capped = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      {
+        status: 429,
+        data: {
+          error: 'Too many requests',
+          message: 'hourly limit',
+          code: 'public_rate_limit_hourly',
+        },
+        headers: { 'retry-after': '1800' },
+        config: {},
+      }
+    );
+    jest.spyOn(axios, 'post').mockRejectedValue(capped);
+
+    const err = await searchKeenable('q', 5).catch((err_) => err_);
+    expect(err.message).toMatch(/free hourly allowance/);
+    expect(err.message).toMatch(/resets in about 1800 s/);
+    expect(err.status).toBe(429);
+    expect(err.cause).toBeUndefined();
+  });
+
+  test('a per-second throttle is not called an hourly allowance', async () => {
+    // Both limits answer 429; only this one carries a second-scale `retry-after`.
+    const throttled = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      {
+        status: 429,
+        data: { error: 'slow down', message: 'slow down', code: 'public_rate_limit_per_second' },
+        headers: { 'retry-after': '1' },
+        config: {},
+      }
+    );
+    jest.spyOn(axios, 'post').mockRejectedValue(throttled);
+
+    const err = await searchKeenable('q', 5).catch((err_) => err_);
+    expect(err.message).toMatch(/rate-limited this address/);
+    expect(err.message).toMatch(/retry in about 1 s/);
+    expect(err.message).not.toMatch(/hourly allowance/);
+    expect(err.message).not.toMatch(/turn this engine off/);
+  });
+
+  test('a rejected parameter says the module may be out of date, not just "failed"', async () => {
+    const bad = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      {
+        status: 400,
+        data: {
+          error: 'Bad request',
+          message: '"mode": is not a supported search mode',
+          code: 'invalid_parameter',
+        },
+        headers: {},
+        config: {},
+      }
+    );
+    jest.spyOn(axios, 'post').mockRejectedValue(bad);
+
+    const err = await searchKeenable('q', 5).catch((err_) => err_);
+    expect(err.message).toMatch(/a parameter this engine sends is no longer accepted/);
+    expect(err.status).toBe(400);
+  });
+
+  test('a dropped connection says it could not be reached', async () => {
+    jest
+      .spyOn(axios, 'post')
+      .mockRejectedValue(new axios.AxiosError('boom', 'ECONNABORTED', { headers: {} }));
+    await expect(searchKeenable('q', 5)).rejects.toThrow(/could not be reached \(timed out\)/);
+  });
+});
+
+describe('searchMwmbl', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const reply = (results) => ({ data: { results } });
+
+  test('anonymous: GET with only q, no key header, content shortened to a snippet', async () => {
+    const get = jest.spyOn(axios, 'get').mockResolvedValue(
+      reply([
+        {
+          title: 'M1',
+          url: 'https://m.test/1',
+          content: 'x'.repeat(MWMBL_SNIPPET_MAX_CHARS + 50),
+        },
+        { url: 'https://m.test/2' },
+        { title: 'no url' },
+      ])
+    );
+    const results = await searchMwmbl(undefined, 'rates', 5);
+
+    expect(get).toHaveBeenCalledTimes(1);
+    const [url, config] = get.mock.calls[0];
+    expect(url).toBe(MWMBL_SEARCH_URL);
+    // `q` is the only parameter the API documents.
+    expect(config.params).toStrictEqual({ q: 'rates' });
+    expect(config.headers[MWMBL_API_KEY_HEADER]).toBeUndefined();
+    expect(results).toHaveLength(2);
+    expect(results[0].snippet).toHaveLength(MWMBL_SNIPPET_MAX_CHARS);
+  });
+
+  test('with a key it goes in the X-API-Key header', async () => {
+    const get = jest.spyOn(axios, 'get').mockResolvedValue(reply([]));
+    await searchMwmbl(KEY, 'q', 3);
+    expect(get.mock.calls[0][1].headers[MWMBL_API_KEY_HEADER]).toBe(KEY);
+  });
+
+  test('a long answer is cut to the limit, and the ask is capped at the module maximum', async () => {
+    const many = Array.from({ length: 34 }, (_, i) => ({
+      title: `r${i}`,
+      url: `https://m.test/${i}`,
+      content: 'c',
+    }));
+    const get = jest.spyOn(axios, 'get').mockResolvedValue(reply(many));
+    // One real answer held 34 results, so the cap is enforced here, not by the API.
+    expect(await searchMwmbl(undefined, 'q', 3)).toHaveLength(3);
+    expect(await searchMwmbl(undefined, 'q', 999)).toHaveLength(MWMBL_SEARCH_MAX_RESULTS);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  test('a reply with no results list is an error, not "no results"', async () => {
+    jest.spyOn(axios, 'get').mockResolvedValue({ data: { oops: true } });
+    await expect(searchMwmbl(undefined, 'q', 5)).rejects.toThrow(/no results list/);
+  });
+
+  test('the monthly allowance says so, names the key, and holds no key itself', async () => {
+    const capped = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: { [MWMBL_API_KEY_HEADER]: KEY } },
+      { headers: { [MWMBL_API_KEY_HEADER]: KEY } },
+      { status: 429, data: {}, headers: {}, config: {} }
+    );
+    jest.spyOn(axios, 'get').mockRejectedValue(capped);
+
+    const err = await searchMwmbl(KEY, 'q', 5).catch((err_) => err_);
+    expect(err.message).toMatch(/monthly allowance is used up/);
+    expect(err.message).toContain('MWMBL_API_KEY');
+    expect(err.status).toBe(429);
+    expect(err.cause).toBeUndefined();
+    expect(JSON.stringify(err, Object.getOwnPropertyNames(err))).not.toContain(KEY);
+  });
+
+  test('a per-second throttle is not called a monthly allowance', async () => {
+    // The anonymous tier allows 1 request a second; a 429 with a small
+    // `retry-after` is that limit, not the monthly pool.
+    const throttled = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      { status: 429, data: {}, headers: { 'retry-after': '1' }, config: {} }
+    );
+    jest.spyOn(axios, 'get').mockRejectedValue(throttled);
+
+    const err = await searchMwmbl(undefined, 'q', 5).catch((err_) => err_);
+    expect(err.message).toMatch(/rate-limited this address/);
+    expect(err.message).toMatch(/retry in about 1 s/);
+    expect(err.message).not.toMatch(/monthly allowance/);
+  });
+
+  test('a refused key is named as the key, not as the allowance', async () => {
+    const refused = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      { status: 401, data: { error: 'unauthorized' }, headers: {}, config: {} }
+    );
+    jest.spyOn(axios, 'get').mockRejectedValue(refused);
+
+    const err = await searchMwmbl(KEY, 'q', 5).catch((err_) => err_);
+    expect(err.message).toMatch(/API key was refused/);
+    expect(err.message).toContain('unauthorized');
+  });
+
+  test('a dropped connection says it could not be reached', async () => {
+    jest
+      .spyOn(axios, 'get')
+      .mockRejectedValue(new axios.AxiosError('boom', 'ECONNABORTED', { headers: {} }));
+    await expect(searchMwmbl(undefined, 'q', 5)).rejects.toThrow(
+      /could not be reached \(timed out\)/
+    );
+  });
+});
+
+describe('the Mwmbl key comes from the environment', () => {
+  test('absent, blank or whitespace means the anonymous tier, not an empty key', () => {
+    expect(mwmblKeyFromEnv({})).toBeUndefined();
+    expect(mwmblKeyFromEnv({ MWMBL_API_KEY: '' })).toBeUndefined();
+    expect(mwmblKeyFromEnv({ MWMBL_API_KEY: '   ' })).toBeUndefined();
+  });
+
+  test('a real key is trimmed', () => {
+    expect(mwmblKeyFromEnv({ MWMBL_API_KEY: '  mw-abc  ' })).toBe('mw-abc');
+  });
+});
+
 describe('WebSearchTool tries the engines in the user’s order', () => {
   const CAPTCHA = '<html><body><form id="challenge-form"></form></body></html>';
   const DDG_PAGE =
@@ -385,6 +665,10 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
   const TAVILY_RESULTS = [
     { title: 'Tavily result', url: 'https://tavily-hit.test/r', content: 's' },
   ];
+  const KEENABLE_RESULTS = [
+    { title: 'Keenable result', url: 'https://keenable-hit.test/r', snippet: 's' },
+  ];
+  const MWMBL_RESULTS = [{ title: 'Mwmbl result', url: 'https://mwmbl-hit.test/r', content: 's' }];
 
   const settings = (extra = {}) => ({
     maxQueries: 5,
@@ -403,8 +687,14 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
       ...(onProgress ? { onProgress } : {}),
     });
 
-  /** Stub axios.post by address; `calls` records which engine was reached. */
-  function stubEngines({ ddg = DDG_PAGE, ollama = OLLAMA_RESULTS, tavily = TAVILY_RESULTS } = {}) {
+  /** Stub the engines' requests by address; `calls` records which engine was reached. */
+  function stubEngines({
+    ddg = DDG_PAGE,
+    ollama = OLLAMA_RESULTS,
+    tavily = TAVILY_RESULTS,
+    keenable = KEENABLE_RESULTS,
+    mwmbl = MWMBL_RESULTS,
+  } = {}) {
     const calls = [];
     jest.spyOn(axios, 'post').mockImplementation(async (url) => {
       if (String(url).includes('duckduckgo')) {
@@ -417,9 +707,23 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
         if (tavily instanceof Error) throw tavily;
         return { data: { results: tavily } };
       }
+      if (String(url).includes('keenable')) {
+        calls.push('keenable');
+        if (keenable instanceof Error) throw keenable;
+        return { data: { results: keenable } };
+      }
       calls.push('ollama');
       if (ollama instanceof Error) throw ollama;
       return { data: { results: ollama } };
+    });
+    // Mwmbl is the only engine that GETs.
+    jest.spyOn(axios, 'get').mockImplementation(async (url) => {
+      if (String(url).includes('mwmbl')) {
+        calls.push('mwmbl');
+        if (mwmbl instanceof Error) throw mwmbl;
+        return { data: { results: mwmbl } };
+      }
+      throw new Error(`unexpected GET ${String(url)}`);
     });
     jest.spyOn(WebSearchTool.prototype, 'fetchAndExtractText').mockImplementation(async (r) => ({
       url: r.url,
@@ -472,8 +776,12 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
     );
     const calls = stubEngines({ tavily: capped });
     const progress = [];
-    const out = await newTool({ engineOrder: ['tavily', 'duckduckgo', 'ollama'] }, (m) =>
-      progress.push(m)
+    const out = await newTool(
+      {
+        engineOrder: ['tavily', 'duckduckgo', 'ollama'],
+        disabledEngines: ['keenable', 'mwmbl'],
+      },
+      (m) => progress.push(m)
     ).run({ queries: ['q'] });
     expect(calls).toStrictEqual(['tavily', 'duckduckgo']);
     expect(out).toContain('DDG result');
@@ -490,7 +798,7 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
 
   test('by default Ollama is asked when DuckDuckGo and Tavily both fail', async () => {
     const calls = stubEngines({ ddg: CAPTCHA, tavily: new Error('down') });
-    const out = await newTool().run({ queries: ['q'] });
+    const out = await newTool({ disabledEngines: ['keenable'] }).run({ queries: ['q'] });
     expect(calls).toStrictEqual(['duckduckgo', 'tavily', 'ollama']);
     expect(out).toContain('Ollama result');
   });
@@ -498,9 +806,9 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
   test('a bot check on DuckDuckGo moves on to Ollama, and says so', async () => {
     const calls = stubEngines({ ddg: CAPTCHA });
     const progress = [];
-    const out = await newTool({ disabledEngines: ['tavily'] }, (m) => progress.push(m)).run({
-      queries: ['q'],
-    });
+    const out = await newTool({ disabledEngines: ['tavily', 'keenable', 'mwmbl'] }, (m) =>
+      progress.push(m)
+    ).run({ queries: ['q'] });
     expect(calls).toStrictEqual(['duckduckgo', 'ollama']);
     expect(out).toContain('Ollama result');
     expect(progress.join('\n')).toContain('Trying Ollama web search next.');
@@ -517,13 +825,67 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
     );
     const calls = stubEngines({ ollama: refused });
     const progress = [];
-    const out = await newTool({ engineOrder: ['ollama', 'duckduckgo'] }, (m) =>
-      progress.push(m)
-    ).run({ queries: ['q'] });
+    const out = await newTool({
+      engineOrder: ['ollama', 'duckduckgo'],
+      disabledEngines: ['tavily', 'keenable', 'mwmbl'],
+    }).run({ queries: ['q'] });
     expect(calls).toStrictEqual(['ollama', 'duckduckgo']);
     expect(out).toContain('DDG result');
     expect(out).not.toContain(KEY);
     expect(progress.join('\n')).not.toContain(KEY);
+  });
+
+  test('Keenable answering in the chain is used, and nothing after it is asked', async () => {
+    const calls = stubEngines();
+    const out = await newTool({ engineOrder: ['keenable', 'ollama', 'duckduckgo'] }).run({
+      queries: ['q'],
+    });
+    expect(calls).toStrictEqual(['keenable']);
+    expect(out).toContain('Keenable result');
+  });
+
+  test('a used-up Keenable allowance falls through to DuckDuckGo, and says so', async () => {
+    const capped = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      {
+        status: 429,
+        data: { error: 'later', message: 'later', code: 'public_rate_limit_hourly' },
+        headers: { 'retry-after': '1800' },
+        config: {},
+      }
+    );
+    const calls = stubEngines({ keenable: capped });
+    const progress = [];
+    const out = await newTool(
+      { engineOrder: ['keenable', 'duckduckgo'], disabledEngines: ['tavily', 'ollama', 'mwmbl'] },
+      (m) => progress.push(m)
+    ).run({ queries: ['q'] });
+    expect(calls).toStrictEqual(['keenable', 'duckduckgo']);
+    expect(out).toContain('DDG result');
+    expect(progress.join('\n')).toContain('Trying DuckDuckGo next.');
+    expect(progress.join('\n')).toContain('resets in about 1800 s');
+  });
+
+  test('Mwmbl is asked only when every engine before it has failed', async () => {
+    const noKey = new axios.AxiosError(
+      'Request failed',
+      'ERR_BAD_REQUEST',
+      { headers: {} },
+      {},
+      { status: 401, data: {}, headers: {}, config: {} }
+    );
+    const calls = stubEngines({
+      ddg: CAPTCHA,
+      tavily: new Error('down'),
+      keenable: new Error('down'),
+      ollama: noKey,
+    });
+    const out = await newTool().run({ queries: ['q'] });
+    expect(calls).toStrictEqual(['duckduckgo', 'tavily', 'keenable', 'ollama', 'mwmbl']);
+    expect(out).toContain('Mwmbl result');
   });
 
   test('an engine that answers with NO results is an answer: the next engine is not asked', async () => {
@@ -536,7 +898,9 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
   test('a disabled engine is never asked', async () => {
     const calls = stubEngines({ ddg: CAPTCHA });
     await expect(
-      newTool({ disabledEngines: ['tavily', 'ollama'] }).run({ queries: ['q'] })
+      newTool({ disabledEngines: ['tavily', 'ollama', 'keenable', 'mwmbl'] }).run({
+        queries: ['q'],
+      })
     ).rejects.toBeInstanceOf(SearchBlockedError);
     expect(calls).toStrictEqual(['duckduckgo']);
   });
@@ -544,7 +908,9 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
   test('Ollama enabled but with no provider: DuckDuckGo’s own error comes through unchanged', async () => {
     const calls = stubEngines({ ddg: CAPTCHA });
     await expect(
-      newTool({ ollamaSearch: undefined, disabledEngines: ['tavily'] }).run({ queries: ['q'] })
+      newTool({ ollamaSearch: undefined, disabledEngines: ['tavily', 'keenable', 'mwmbl'] }).run({
+        queries: ['q'],
+      })
     ).rejects.toBeInstanceOf(SearchBlockedError);
     expect(calls).toStrictEqual(['duckduckgo']);
   });
@@ -565,7 +931,7 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
         }
       ),
     });
-    const err = await newTool({ disabledEngines: ['tavily'] })
+    const err = await newTool({ disabledEngines: ['tavily', 'keenable', 'mwmbl'] })
       .run({ queries: ['q'] })
       .catch((err_) => err_);
     expect(err).toBeInstanceOf(SearchEnginesFailedError);
@@ -577,7 +943,9 @@ describe('WebSearchTool tries the engines in the user’s order', () => {
   test('every engine switched off says so, and sends nothing', async () => {
     const calls = stubEngines();
     await expect(
-      newTool({ disabledEngines: ['duckduckgo', 'tavily', 'ollama'] }).run({ queries: ['q'] })
+      newTool({ disabledEngines: ['duckduckgo', 'tavily', 'keenable', 'ollama', 'mwmbl'] }).run({
+        queries: ['q'],
+      })
     ).rejects.toThrow(/No search engine is enabled/);
     expect(calls).toStrictEqual([]);
   });

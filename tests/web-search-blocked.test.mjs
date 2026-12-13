@@ -23,7 +23,7 @@ const settings = {
   baseUrl: 'http://ollama.test',
   compactionModel: 'test-model',
   // These tests are about DuckDuckGo alone, so there is nowhere to fall back to.
-  disabledEngines: ['tavily', 'ollama'],
+  disabledEngines: ['tavily', 'keenable', 'ollama', 'mwmbl'],
 };
 
 const CAPTCHA_PAGE = '<html><body><form id="challenge-form"></form></body></html>';

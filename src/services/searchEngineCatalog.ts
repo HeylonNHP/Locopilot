@@ -37,9 +37,19 @@ export const SEARCH_ENGINES = [
     note: 'No key needed: keyless mode has a free hourly allowance per network address. Set TAVILY_API_KEY in the environment for your own account (1,000 free searches a month). Search queries are sent to Tavily’s servers, which may be outside Australia.',
   },
   {
+    id: 'keenable',
+    label: 'Keenable',
+    note: 'No key needed: the public endpoint allows 1,000 requests an hour per network address and reports the budget in its reply headers. Intended for personal use — check its terms before commercial use. Search queries are sent to Keenable’s servers, which may be outside Australia.',
+  },
+  {
     id: 'ollama',
     label: 'Ollama web search',
     note: 'Uses the API key of your Ollama Cloud provider (ollama.com). Search queries are sent to Ollama’s servers, which may be outside Australia. Free accounts have limits Ollama does not publish.',
+  },
+  {
+    id: 'mwmbl',
+    label: 'Mwmbl',
+    note: 'No key needed: 1,000 requests a month, anonymously and per network address. Small independent index, so thin on commercial and news queries. Set MWMBL_API_KEY in the environment for the 2,000-a-month free key. Search queries are sent to Mwmbl’s servers, which may be outside Australia.',
   },
 ] as const satisfies readonly SearchEngineInfo[];
 
@@ -48,7 +58,13 @@ export type SearchEngineId = (typeof SEARCH_ENGINES)[number]['id'];
 export const SEARCH_ENGINE_IDS: readonly SearchEngineId[] = SEARCH_ENGINES.map((e) => e.id);
 
 /** The order a config with no `engineOrder` gets. Every engine must be in it. */
-export const DEFAULT_ENGINE_ORDER: readonly SearchEngineId[] = ['duckduckgo', 'tavily', 'ollama'];
+export const DEFAULT_ENGINE_ORDER: readonly SearchEngineId[] = [
+  'duckduckgo',
+  'tavily',
+  'keenable',
+  'ollama',
+  'mwmbl',
+];
 
 export function isSearchEngineId(value: unknown): value is SearchEngineId {
   return typeof value === 'string' && (SEARCH_ENGINE_IDS as readonly string[]).includes(value);

@@ -204,6 +204,40 @@ credential at all: `src/tools/web/tavilySearch.ts`, catalogued as `tavily`.
   the allowance (per IP or per account), and where the search itself runs.
   C-051 has the how-to-confirm.
 
+### Keenable and Mwmbl, built 2026-12-13
+
+Two more keyless engines, found by surveying what still answers without an
+account, and both measured before being wired in.
+
+- **Keenable** (`src/tools/web/keenableSearch.ts`, catalogued as `keenable`).
+  `POST https://api.keenable.ai/v1/search/public`, no key: the only credential
+  is `X-Keenable-Title`, which names the calling app. The useful difference
+  from Tavily is that it ANNOUNCES its budget — every reply carries
+  `x-ratelimit-limit: 1000`, `x-ratelimit-remaining` and `x-ratelimit-reset`,
+  so the hourly pool is known rather than guessed. Those headers describe the
+  hourly window only; the 10-a-second figure comes from Keenable's docs, not
+  the wire. `mode` is fixed at `realtime` (the endpoint accepts only `pro` or
+  `realtime`), and `max_results` is honoured up to 50. Both limits answer 429,
+  and the module tells them apart by the body's `code` and the size of
+  `retry-after`. Its terms were reported as personal-use only, with no
+  commercial exploitation and no scraping: read them before relying on it,
+  C-053.
+- **Mwmbl** (`src/tools/web/mwmblSearch.ts`, catalogued as `mwmbl`). The only
+  engine that GETs: `GET https://api.mwmbl.org/api/v2/search/?q=…`, anonymous
+  at 1,000 requests a month (1/s) with no sign-up, or 2,000 with a free key in
+  `X-API-Key` (`MWMBL_API_KEY`, environment only). The response is
+  SearXNG-shaped, and one answer can hold ~34 results because the API has no
+  count parameter, so the module caps them. Its index is small and
+  independent, which is why it sits LAST in `DEFAULT_ENGINE_ORDER`.
+
+Options ruled out in the same survey, all tested: **Context.dev** keyless is
+dead (`401 KEYLESS_UNAVAILABLE` despite its docs), **Firecrawl** keyless
+refuses this machine's address (`403`, "looks like a VPN or proxy"),
+**Marginalia**'s shared `public` key is permanently out of quota (`429`), and
+**You.com**'s keyless MCP profile handshakes but answers "rate limited".
+Exa and Parallel both work keyless, but only over MCP, so they belong in
+`mcp.json` as extra tools rather than as engines.
+
 ## Ideas not built
 
 - **Use the search provider's full page text instead of downloading each page again

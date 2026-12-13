@@ -171,6 +171,7 @@ import {
   type ToolOutputSink,
   TOOLS,
 } from '@/tools/tools';
+import { mwmblKeyFromEnv } from '@/tools/web/mwmblSearch';
 import { findOllamaSearchTarget } from '@/tools/web/ollamaSearch';
 import { tavilyKeyFromEnv } from '@/tools/web/tavilySearch';
 import { getAgentWorkingDirectory, WorkingDirectoryScope } from '@/tools/workingDirectory';
@@ -976,6 +977,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           // Read per request, on the server only. The key never goes into
           // `config.json` (C-048) and never into the page.
           const tavilyKey = tavilyKeyFromEnv();
+          const mwmblKey = mwmblKeyFromEnv();
           return {
             yoloMode: config?.yolo ?? false,
             citeSources: config?.citeSources ?? true,
@@ -1013,6 +1015,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 : { disabledEngines: config.webSearch.disabledEngines }),
               ...(ollamaSearchTarget === undefined ? {} : { ollamaSearch: ollamaSearchTarget }),
               ...(tavilyKey === undefined ? {} : { tavilyKey }),
+              ...(mwmblKey === undefined ? {} : { mwmblKey }),
             },
             subAgent: {
               ...providerSettings,

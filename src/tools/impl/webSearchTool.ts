@@ -17,6 +17,8 @@ import {
   searchEngineLabel,
 } from '@/services/searchEngineCatalog';
 import { cleanText, fetchAndExtract } from '@/tools/web/htmlExtractor';
+import { searchKeenable } from '@/tools/web/keenableSearch';
+import { searchMwmbl } from '@/tools/web/mwmblSearch';
 import { type OllamaSearchTarget, searchOllama } from '@/tools/web/ollamaSearch';
 import { buildPageCacheKey, type PageCache, webSearchPageCache } from '@/tools/web/pageCache';
 import { BrowserPool, DEFAULT_USER_AGENT } from '@/tools/web/playwrightRenderer';
@@ -160,10 +162,18 @@ export interface WebSearchSettings {
   ollamaSearch?: OllamaSearchTarget;
   /**
    * Optional Tavily API key, read on the SERVER from `TAVILY_API_KEY` for each
-   * request. Never stored in `config.json` (C-048) and never sent to the page.
+   * request. Never written to `config.json` (C-048) and never sent to the page
+   * (a hand-edited file is still returned by `GET /api/config`).
    * Absent means Tavily's keyless mode, which needs no credential at all.
    */
   tavilyKey?: string;
+  /**
+   * Optional Mwmbl API key, read on the SERVER from `MWMBL_API_KEY` for each
+   * request. Never written to `config.json` (C-048) and never sent to the page —
+   * though a hand-edited file could still add one, and `GET /api/config` returns
+   * the file as it finds it. Absent means the anonymous tier.
+   */
+  mwmblKey?: string;
   output?: ToolOutputSink;
 }
 
@@ -455,9 +465,7 @@ export class WebSearchTool {
     signal: AbortSignal | undefined
   ): Promise<QueryOutcome> {
     try {
-      this.progress(
-        `Web search: searching (${queryIndex + 1}/${totalQueries}) for "${query}"...`
-      );
+      this.progress(`Web search: searching (${queryIndex + 1}/${totalQueries}) for "${query}"...`);
       const searchResults = await this.fetchSearchResults(query, resultsPerQuery, signal);
       if (searchResults.length === 0) {
         return { query, pages: [] };
@@ -640,7 +648,9 @@ export class WebSearchTool {
     if (failures.length === 0) {
       throw new SearchEngineUnavailableError(
         `No search engine could be used. ${skipped
-          .map((f) => `${f.engine}: ${f.error instanceof Error ? f.error.message : String(f.error)}`)
+          .map(
+            (f) => `${f.engine}: ${f.error instanceof Error ? f.error.message : String(f.error)}`
+          )
           .join(' ')}`
       );
     }
@@ -666,6 +676,16 @@ export class WebSearchTool {
       }
       case 'tavily': {
         return searchTavily(this.settings.tavilyKey, query, limit, {
+          ...(signal ? { signal } : {}),
+        });
+      }
+      case 'keenable': {
+        return searchKeenable(query, limit, {
+          ...(signal ? { signal } : {}),
+        });
+      }
+      case 'mwmbl': {
+        return searchMwmbl(this.settings.mwmblKey, query, limit, {
           ...(signal ? { signal } : {}),
         });
       }
