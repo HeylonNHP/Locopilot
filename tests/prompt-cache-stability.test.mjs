@@ -361,9 +361,9 @@ describe('loop-level wiring (source assertions)', () => {
   });
 
   test('the task message is composed from the captured instant, not a fresh clock', () => {
-    expect(
-      subAgentSource.includes('buildSubAgentUserMessage(agent.prompt, priorBlock, agentStartDate)')
-    ).toBe(true);
+    expect(subAgentSource).toMatch(
+      /buildSubAgentUserMessage\(\s*agent\.prompt,\s*priorBlock,\s*agentStartDate,/
+    );
   });
 
   test('the task message is composed outside the loop, exactly once', () => {
@@ -371,7 +371,7 @@ describe('loop-level wiring (source assertions)', () => {
     // One definition plus one call site. A second call site would mean a second
     // composition, which is the failure mode this guard exists to prevent.
     expect(calls).toHaveLength(2);
-    const callSite = subAgentSource.indexOf('buildSubAgentUserMessage(agent.prompt');
+    const callSite = subAgentSource.search(/buildSubAgentUserMessage\(\s*agent\.prompt/);
     const loop = subAgentSource.indexOf('while (!isInterruptOrAbort(signal))');
     expect(callSite).not.toBe(-1);
     expect(callSite < loop).toBe(true);

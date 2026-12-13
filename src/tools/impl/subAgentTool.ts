@@ -96,7 +96,11 @@ import {
   type ToolCallResult,
   toolRegistry,
 } from '@/tools/toolRegistry';
-import { WorkingDirectoryScope } from '@/tools/workingDirectory';
+import {
+  getAgentWorkingDirectory,
+  setAgentWorkingDirectory,
+  WorkingDirectoryScope,
+} from '@/tools/workingDirectory';
 
 function isInterruptOrAbort(signal?: AbortSignal): boolean {
   return signal?.aborted === true;
@@ -334,13 +338,20 @@ export function buildSubAgentSystemPrompt(
  *
  * The header is placed first so the agent is grounded in time before it reads
  * either the sibling summaries or its own task. `now` is injectable for tests.
+ *
+ * `workingDirectory` is where the agent starts. It is here, not in the system
+ * prompt, so that the system prompt stays the same across agents.
  */
 export function buildSubAgentUserMessage(
   agentPrompt: string,
   priorBlock: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  workingDirectory?: string
 ): string {
-  return `Sub-agent start time (fixed; does not advance): ${formatPromptDateTime(now)}\n\n${priorBlock}${agentPrompt}`;
+  const directory = workingDirectory
+    ? `\nWorking directory at start (relative paths and commands begin here): ${workingDirectory}`
+    : '';
+  return `Sub-agent start time (fixed; does not advance): ${formatPromptDateTime(now)}${directory}\n\n${priorBlock}${agentPrompt}`;
 }
 
 // Exported for the network-free sub-agent output regression checks.
@@ -1071,8 +1082,10 @@ async function runSingleAgent(
 
   // Create a per-sub-agent working-directory scope so each agent's `cd`
   // commands and relative path resolutions are isolated from the parent
-  // and from sibling sub-agents.
+  // and from sibling sub-agents. It STARTS where the parent is now.
   const agentScope = new WorkingDirectoryScope();
+  const startDirectory = getAgentWorkingDirectory(context?.workingDirectoryScope);
+  setAgentWorkingDirectory(agentScope, startDirectory);
   const agentContext: RequestContext = {
     ...(context ?? ({} as RequestContext)),
     workingDirectoryScope: agentScope,
@@ -1093,7 +1106,12 @@ async function runSingleAgent(
   // prompt).
   const priorBlock =
     priorResults && priorResults.length > 0 ? formatPriorResultsBlock(priorResults) : '';
-  const orcPromptContent = buildSubAgentUserMessage(agent.prompt, priorBlock, agentStartDate);
+  const orcPromptContent = buildSubAgentUserMessage(
+    agent.prompt,
+    priorBlock,
+    agentStartDate,
+    startDirectory
+  );
   const orcPrompt: ChatMessage = { role: 'user', content: orcPromptContent };
   const messages: ChatMessage[] = [
     {

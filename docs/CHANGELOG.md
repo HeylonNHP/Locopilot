@@ -1,3 +1,6 @@
+- 2026-12-13: sub-agents start in the parent's working directory and are told it
+  - Files: `src/tools/impl/subAgentTool.ts`, `tests/subagent-working-directory.test.mjs` (new), `tests/prompt-cache-stability.test.mjs`
+  - Why: each agent got an empty directory scope, which falls back to the home folder, so after the parent had `cd`'d into a project its agents worked somewhere else.
 - 2026-12-13: sub-agents can repeat a tool call once the answer could be different
   - Files: `src/services/repeatCallGuard.ts` (new), `src/tools/impl/subAgentTool.ts`, `tests/subagent-repeat-calls.test.mjs`
   - Why: every call an agent had made was remembered for its whole life, so it could not poll a command twice, re-read an edited file or re-run tests after a fix.

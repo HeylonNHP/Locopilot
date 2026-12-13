@@ -17,13 +17,6 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
-### C-056 — Sub-agents: repeat calls refused, and start folder (read from code 2026-12-13)
-
-- **Status:** Unconfirmed (read from code, never run).
-- **Claim 1 (repeat calls):** confirmed and fixed 2026-12-13 (`tests/subagent-repeat-calls.test.mjs`).
-- **Claim 2:** a sub-agent gets a fresh `WorkingDirectoryScope`, so it starts in the home folder even after the parent has `cd`'d elsewhere in the same turn.
-- **How to confirm:** drive a sub-agent with a scripted provider (`tests/helpers/fakeOllama.mjs`), after a `run_command` `cd` by the parent, with the sub-agent running `pwd`.
-
 ### C-054 — Reasoning levels: what was not settled by the 2026-12-13 probes
 
 - **Status:** Not verified. The confirmed reasoning-effort defects are under _Confirmed_ (C-055); no code has been changed.
@@ -659,6 +652,8 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 - **Needs:** a period with no searches from this IP (DuckDuckGo), and, for Ollama, the 401/429 bodies and the quota. Do not make requests with a deliberately bad key or in a burst without the owner's OK.
 
 ## Confirmed
+
+- **C-056 — Sub-agents: repeat calls were refused for an agent's whole life, and agents started in the home folder (2026-12-13).** Both read from the code, then fixed; evidence: `tests/subagent-repeat-calls.test.mjs` and `tests/subagent-working-directory.test.mjs`. Neither has been tried against a real model.
 
 - **C-055, level discovery (2026-12-13).** The real `GET /api/models` handler, run in-process against the configured providers: levels for 15 of 27 Ollama models, 234 of 437 OpenRouter, 1 of 10 llama.cpp (the loaded `Qwen4`: low, high, xhigh), 0 of 33 NVIDIA. llama.cpp reports `owned_by: "llamacpp"`; one `/props` request went out, and the same single model was loaded before and after.
 - **C-055, "Off" fixed (2026-12-13).** `off` now switches reasoning off on every call and the Thinking checkbox is removed; the "Off is not sent" defect below describes the code before this.
