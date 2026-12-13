@@ -82,6 +82,7 @@ import {
   type ToolDefinition,
 } from '@/services/llm';
 import { classifyContextLimitError } from '@/services/llmContextLimit';
+import { RepeatCallGuard } from '@/services/repeatCallGuard';
 import { abortableSleep, isRetryableError, retryableErrorStatus } from '@/services/retryable';
 import { sanitizeChatMessage } from '@/services/textUtils';
 import { countMessagesTokens } from '@/services/tokenizer';
@@ -1126,7 +1127,7 @@ async function runSingleAgent(
   });
 
   let finalContent = '';
-  const toolCallFingerprints = new Set<string>();
+  const repeatCalls = new RepeatCallGuard();
   // How many times this sub-agent's own auto-compaction has fired. Surfaced
   // in the post-compaction notice so the model can adapt when it repeatedly
   // hits the context limit. Local per sub-agent; not inherited from the parent.
@@ -1147,7 +1148,7 @@ async function runSingleAgent(
   const emptyResponseRecovery = new EmptyResponseRecoveryTracker();
 
   const CIRCUIT_BREAKER_NOTICE =
-    '[System: You have already called this exact tool with the same arguments in a previous turn. ' +
+    '[System: You have already called this exact tool with the same arguments, and nothing since could have changed the result. ' +
     'You appear to be stuck in a loop. Try a fundamentally different approach. ' +
     'If the task is genuinely blocked, summarize what you have discovered so far and return that as your final answer.]';
 
@@ -1165,7 +1166,10 @@ async function runSingleAgent(
       // Pick up any steering messages the user sent to this running
       // sub-agent, at the same boundary. `messages` is passed explicitly
       // since it's local to this call, not part of the shared `config`.
+      const messagesBeforeSteer = messages.length;
       await config.applySteerMessages?.(messages, agent.id);
+      // The user may be asking for something to be checked again.
+      if (messages.length > messagesBeforeSteer) repeatCalls.reset();
       // After SUBAGENT_MAX_COMPACTION_FAILURES failures in a row the agent stops
       // trying: the trigger stays reached, so each iteration would pay for the
       // same failing request again. The streak is reset by any success.
@@ -1183,6 +1187,7 @@ async function runSingleAgent(
           );
       if (compaction === 'compacted') {
         subAgentCompactions += 1;
+        repeatCalls.reset(); // the earlier result may be summarised away
         compactionFailureStreak = 0;
       } else if (compaction === 'failed') {
         compactionFailureStreak += 1;
@@ -1440,6 +1445,7 @@ async function runSingleAgent(
 
           if (forced === 'compacted') {
             subAgentCompactions += 1;
+            repeatCalls.reset(); // the earlier result may be summarised away
             compactionFailureStreak = 0;
             // The failed attempt's streamed text has to go BEFORE the
             // marker, exactly as in the transient branch below: the re-issued
@@ -1632,8 +1638,7 @@ async function runSingleAgent(
 
         onProgress?.(`Sub-agent ${agent.id}: ${toolCall.function.name}`);
 
-        const fingerprint = `${toolCall.function.name}:${JSON.stringify(toolCall.function.arguments)}`;
-        if (toolCallFingerprints.has(fingerprint)) {
+        if (repeatCalls.refuses(toolCall.function.name, toolCall.function.arguments)) {
           // The model is repeating an identical tool call. We must still emit a
           // tool response for this tool_call_id to keep the OpenAI message ordering
           // contract valid; use the circuit-breaker notice as the tool result.
@@ -1646,7 +1651,6 @@ async function runSingleAgent(
           );
           continue;
         }
-        toolCallFingerprints.add(fingerprint);
 
         let toolResult: ToolCallResult;
         try {

@@ -1,3 +1,7 @@
+- 2026-12-13: sub-agents can repeat a tool call once the answer could be different
+  - Files: `src/services/repeatCallGuard.ts` (new), `src/tools/impl/subAgentTool.ts`, `tests/subagent-repeat-calls.test.mjs`
+  - Why: every call an agent had made was remembered for its whole life, so it could not poll a command twice, re-read an edited file or re-run tests after a fix.
+  - Behaviour change: two changing commands run alternately (A, B, A, B) are no longer refused.
 - 2026-12-13: the prompt-loop judge and critic run at the turn's reasoning level
   - Files: `src/services/promptLoop.ts`, `src/app/api/chat/route.ts`, `tests/reasoning-off.test.mjs`
   - Why: they sent no level, so the model's default applied whatever the user had picked.

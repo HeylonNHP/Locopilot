@@ -17,6 +17,13 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-056 — Sub-agents: repeat calls refused, and start folder (read from code 2026-12-13)
+
+- **Status:** Unconfirmed (read from code, never run).
+- **Claim 1 (repeat calls):** confirmed and fixed 2026-12-13 (`tests/subagent-repeat-calls.test.mjs`).
+- **Claim 2:** a sub-agent gets a fresh `WorkingDirectoryScope`, so it starts in the home folder even after the parent has `cd`'d elsewhere in the same turn.
+- **How to confirm:** drive a sub-agent with a scripted provider (`tests/helpers/fakeOllama.mjs`), after a `run_command` `cd` by the parent, with the sub-agent running `pwd`.
+
 ### C-054 — Reasoning levels: what was not settled by the 2026-12-13 probes
 
 - **Status:** Not verified. The confirmed reasoning-effort defects are under _Confirmed_ (C-055); no code has been changed.
