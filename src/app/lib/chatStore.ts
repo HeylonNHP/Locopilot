@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 
 import type { SubagentTrace, ToolCall } from '@/services/llm';
+import type { ReasoningLevels } from '@/services/reasoningLevels';
 import type { VisionSupportState } from '@/services/visionCache';
 import type { ToolCallArguments } from '@/tools/tools';
 import type { CompletionMode, ProviderConfig, ReasoningEffort } from '@/types/chatConfig';
@@ -119,6 +120,8 @@ export interface LLmModel {
   providerId: string;
   providerName: string;
   provider: 'ollama' | 'openai-compatible';
+  /** The model's published reasoning levels; absent when none could be read. */
+  reasoningLevels?: ReasoningLevels;
 }
 
 export interface WebSearchConfig {

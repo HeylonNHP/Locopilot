@@ -959,6 +959,27 @@ async function fetchOpenAICompatibleModels(ctx: LlmRequestContext): Promise<LlmM
   });
 }
 
+/** How long the llama.cpp `/props` request may take. */
+const LLAMA_CPP_PROPS_TIMEOUT_MS = 10_000;
+
+/**
+ * The `chat_template_caps` of a model on a llama.cpp server. `autoload=false`
+ * keeps a router from loading the model in order to answer.
+ */
+export async function fetchLlamaCppChatTemplateCaps(
+  ctx: LlmRequestContext,
+  modelName: string
+): Promise<unknown> {
+  const response = await buildAxiosClient(ctx).get<{ chat_template_caps?: unknown }>(
+    `${ctx.baseUrl.replace(/\/+$/, '')}/props`,
+    {
+      params: { model: modelName, autoload: false },
+      timeout: LLAMA_CPP_PROPS_TIMEOUT_MS,
+    }
+  );
+  return response.data.chat_template_caps;
+}
+
 async function fetchOpenAICompatibleModelInfo(
   ctx: LlmRequestContext,
   modelName: string,

@@ -10,13 +10,9 @@ import {
   saveSessionPatch,
 } from '@/app/lib/sessionSelectionClient';
 import { resolveCompactionRule } from '@/services/compactionRule';
+import { reasoningEffortOptions } from '@/services/reasoningLevels';
 import { type SessionDefaults, type SessionSelection } from '@/services/sessionSelection';
-import {
-  type ProviderConfig,
-  REASONING_EFFORT_LABELS,
-  REASONING_EFFORTS,
-  type ReasoningEffort,
-} from '@/types/chatConfig';
+import { type ProviderConfig, type ReasoningEffort } from '@/types/chatConfig';
 
 import './ReasoningEffortSelector.scss';
 
@@ -25,22 +21,6 @@ interface ReasoningEffortSelectorProps {
   lastClickRef: React.RefObject<{ x: number; y: number } | null>;
   isOpen: boolean;
   onClose: () => void;
-}
-
-const LEVELS: ReadonlyArray<{ value: ReasoningEffort; label: string }> = REASONING_EFFORTS.map(
-  (value) => ({ value, label: REASONING_EFFORT_LABELS[value] })
-);
-
-/**
- * Returns the levels appropriate for a provider. Ollama's reasoning ceiling is
- * `max` (the adapter maps `xhigh` → `max` anyway), so the `xhigh` option is
- * hidden for Ollama providers. OpenAI-compatible providers show every level.
- */
-function levelsForProvider(provider: string | undefined) {
-  if (provider === 'ollama') {
-    return LEVELS.filter((l) => l.value !== 'xhigh');
-  }
-  return LEVELS;
 }
 
 /**
@@ -118,9 +98,6 @@ export default function ReasoningEffortSelector({
   const compactionProvider =
     providers?.find((p) => p.id === effectiveCompactionProviderId) || mainProvider;
 
-  const mainLevels = levelsForProvider(mainProvider?.provider);
-  const compactionLevels = levelsForProvider(compactionProvider?.provider);
-
   const mainSupported = isReasoningSupported(mainProvider, model, models);
   const effectiveCompactionModel = effectiveCompaction.model;
   const compactionSupported = isReasoningSupported(
@@ -128,6 +105,21 @@ export default function ReasoningEffortSelector({
     effectiveCompactionModel,
     models
   );
+
+  // Each dropdown offers what its own model publishes.
+  const mainOptions = reasoningEffortOptions({
+    levels: models.find((m) => m.name === model && m.providerId === mainProvider?.id)
+      ?.reasoningLevels,
+    provider: mainProvider?.provider,
+    selected: effectiveReasoningEffort,
+  });
+  const compactionOptions = reasoningEffortOptions({
+    levels: models.find(
+      (m) => m.name === effectiveCompactionModel && m.providerId === compactionProvider?.id
+    )?.reasoningLevels,
+    provider: compactionProvider?.provider,
+    selected: effectiveCompactionReasoningEffort,
+  });
 
   // Position the dropdown above the anchor when opened. Prefer the recorded
   // click coordinates (which always reflect the exact point the user clicked)
@@ -299,7 +291,7 @@ export default function ReasoningEffortSelector({
               onChange={handleChangeMain}
               disabled={!mainSupported}
             >
-              {mainLevels.map((l) => (
+              {mainOptions.map((l) => (
                 <option key={l.value} value={l.value}>
                   {l.label}
                 </option>
@@ -319,7 +311,7 @@ export default function ReasoningEffortSelector({
               onChange={handleChangeCompaction}
               disabled={!compactionSupported}
             >
-              {compactionLevels.map((l) => (
+              {compactionOptions.map((l) => (
                 <option key={l.value} value={l.value}>
                   {l.label}
                 </option>

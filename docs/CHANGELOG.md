@@ -1,3 +1,8 @@
+- 2026-12-13: the reasoning dropdowns offer the levels each model publishes
+  - Files: `src/services/reasoningLevels.ts`, `src/services/reasoningLevelsDiscovery.ts` (both new), `src/app/api/models/route.ts`, `openaiCompatibleAdapter.ts`, `chatStore.ts`, `ReasoningEffortSelector.tsx`, `SettingsModal.tsx`; test `tests/reasoning-levels.test.mjs` (new); `CLAUDE.md`, `CONFIRMATIONS.md`, `docs/REASONING_EFFORT_FIX_PLAN.md`
+  - Why: the dropdowns offered every level, including ones the model rejects. Phase 1 of the plan. What is SENT is unchanged.
+  - A model with no published list shows the full list as before, except that the Settings dropdown now hides XHigh for Ollama, as the status-bar one already did.
+  - Verification: type check and ESLint clean, `npm test` 118 suites pass. Not run in a browser or against a real provider.
 - 2026-12-13: Keenable and Mwmbl as fourth and fifth search engines, both keyless
   - Files: `src/tools/web/keenableSearch.ts` (new), `src/tools/web/mwmblSearch.ts` (new), `src/services/searchEngineCatalog.ts`, `src/tools/impl/webSearchTool.ts`, `src/app/api/chat/route.ts`, `.env.example`; tests `web-search-engines`, `web-search-engines-config`, `web-search-blocked`; `CLAUDE.md`, `CONFIRMATIONS.md`, `docs/WEB_SEARCH_CAPTCHA_FINDINGS.md`
   - Default order is now DuckDuckGo, Tavily, Keenable, Ollama, Mwmbl. A saved order keeps its own engines and gets each new one straight after the nearest engine that precedes it in the default order — so an order starting with Ollama gets Mwmbl second (and Keenable last), while the old default gets Keenable third and Mwmbl last.

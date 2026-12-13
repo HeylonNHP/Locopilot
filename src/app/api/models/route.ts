@@ -17,6 +17,7 @@ import {
 import { recordProviderListFailure, recordProviderModels } from '@/services/modelIndex';
 import { CONFIG_PATH } from '@/services/paths';
 import { getNormalizedProviders } from '@/services/providerResolver';
+import { discoverReasoningLevels } from '@/services/reasoningLevelsDiscovery';
 
 async function loadConfig(): Promise<Config | null> {
   try {
@@ -123,8 +124,14 @@ export async function GET(): Promise<NextResponse> {
             } catch {
               // vision-cache failure is non-fatal
             }
+            const reasoningLevels = await discoverReasoningLevels(
+              llmRequestContext,
+              model,
+              modelInfo
+            );
             return {
               ...model,
+              ...(reasoningLevels ? { reasoningLevels } : {}),
               providerId: provider.id,
               providerName: provider.name,
               provider: provider.provider,

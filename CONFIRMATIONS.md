@@ -17,6 +17,17 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-054 — Reasoning levels: what was not settled by the 2026-12-13 probes
+
+- **Status:** Not verified. The confirmed reasoning-effort defects are under _Confirmed_ (C-055); no code has been changed.
+- **Claim 1 (read from Ollama's `main` source, not run):** the main chat sends `think: true` by default (`thinkingEnabled`) when the level is Off, and Ollama's chat handler answers `"<model>" does not support thinking` with a 400 for a model without that capability.
+  - **How to confirm:** `POST <ollama>/api/chat` with a non-thinking model and `"think": true`.
+- **Claim 2:** NVIDIA and OpenRouter act on the DIFFERENCE between `low`, `high` and `max`. On 2026-12-13 NVIDIA (`nvidia/nemotron-3.5-super-vl-120b-a12b`) honoured `none` (0 reasoning tokens) but `low`/`high`/`max` gave similar counts (164/150/215) on one short prompt; OpenRouter `z-ai/glm-5.3-flash` gave 0 reasoning tokens at both `low` and `high`, 88 at `max`.
+  - **How to confirm:** repeat `POST /v1/responses` with `reasoning.effort` at each level, a harder prompt and several samples, and compare `usage.output_tokens_details.reasoning_tokens`.
+- **Claim 4:** the level dropdowns look and behave correctly in a browser. The data behind them is confirmed (C-055); the screen was not exercised.
+  - **How to confirm:** with a `Qwen4` model loaded on llama.cpp, reload the page and open the status bar's Reasoning effort popover: it should offer Off, None, Low, High, XHigh. An NVIDIA model should offer the full list.
+- **Claim 3:** which selection produced the three llama.cpp 400s for `medium` in the production log (2026-12-12). An explicit Medium and Off-with-Thinking-enabled send the same bytes, and the log does not record the selection.
+
 ### C-001 — llama.cpp: does `/v1/responses` pass `max_output_tokens` through?
 
 - **Status:** Unconfirmed.
@@ -637,6 +648,14 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 - **Needs:** a period with no searches from this IP (DuckDuckGo), and, for Ollama, the 401/429 bodies and the quota. Do not make requests with a deliberately bad key or in a burst without the owner's OK.
 
 ## Confirmed
+
+- **C-055, level discovery (2026-12-13).** The real `GET /api/models` handler, run in-process against the configured providers: levels for 15 of 27 Ollama models, 234 of 437 OpenRouter, 1 of 10 llama.cpp (the loaded `Qwen4`: low, high, xhigh), 0 of 33 NVIDIA. llama.cpp reports `owned_by: "llamacpp"`; one `/props` request went out, and the same single model was loaded before and after.
+- **C-055 — Reasoning-effort levels do not all reach the model (2026-12-13; not fixed).** Evidence: request bodies captured from the real adapters against a local fake server, plus small live requests to the configured providers.
+  - **Ollama ignores `options.think`.** `ollamaAdapter.ts` sends every level (`minimal` to `max`) there and omits the top-level `think`. Ollama Cloud `gpt-oss:20b`: `options.think: "bogus"` → 200, top-level `think: "bogus"` → 400; over three samples top-level `low` used 22-56 output tokens and `high` 242-348, while `options.think` `low` and `high` both used 132-154. Top-level `think: "max"` → 200, so the adapter comment saying it is rejected is out of date. Ollama's `Options` struct has no `think` field.
+  - **"Off" is not sent.** `forwardableReasoningEffort('off')` returns `undefined`. Main chat then falls back to the Thinking toggle (on by default): OpenAI-compatible gets `effort: "medium"`, Ollama gets `think: true`. Compaction sends no reasoning field, so the model's default applies (llama.cpp and NVIDIA both reasoned with the field absent). Sub-agents pass `'off'` through: `none` on OpenAI-compatible, nothing on Ollama.
+  - **llama.cpp rejects levels the model's chat template lacks.** `Qwen4-35B-A3B-UD-Q4_K_M`: `minimal`, `medium`, `max` → 400 `supported levels: low, high, xhigh`; `none`, `low`, `high`, `xhigh` → 200. The production log has four such `adapter_400` lines on 2026-12-12 and 12-13. The adapter does not retry with another level.
+  - **NVIDIA `max`:** `nemotron-3.5-super-vl-120b-a12b` accepted it, unlike the August 400s for `nemotron-3-ultra` noted below; it depends on the model.
+  - **From code, not seen in a run:** `withKnownReasoningRequirement` treats only `off` (or `think: false`) as off, not `none`. For a model that requires reasoning, each call at `none` should fail once and then retry, despite the cache. OpenRouter `z-ai/glm-5.3-flash` rejects `none` (probed 2026-12-13); the production log holds no `reasoning_required_retry` line.
 
 - **C-048 — `GET /api/config` returns provider API keys to the browser in plain text (2026-12-09).** Evidence: dev server on port 4071 with a throwaway `config.json` holding ONE dummy provider (`apiKey` `DUMMY-KEY-NOT-REAL-12345`; the real file was backed up and restored, checksum identical); `curl http://127.0.0.1:4071/api/config` returned HTTP 200 and the body contained the dummy key text, with `apiKey` among the provider's fields. (Correction, 2026-12-09: `/api/providers` has NO `GET` handler, so the earlier remark that it did not contain the key meant nothing.) `PUT /api/config` ALSO returns the whole config in its response (`route.ts:642`), so every settings save leaks the keys the same way. The page never reads or sends `apiKey` (searched `src/app`, `src/components`; `AddProviderDialog` already puts key-less providers into client state). Without `LOCOPILOT_HOST` set, `npm run dev` binds all interfaces (the comment in `scripts/dev.mjs`) and no authentication layer was found, so the keys are readable from other machines that can reach the port. NOT yet fixed: `GET` in `src/app/api/config/route.ts` should return providers through `toPublicProvider` (`hasApiKey` only), and the page must not need the key. The dev server bound 127.0.0.1 under the launch config used here; whether `npm run dev` / `npm start` expose the port more widely depends on `LOCOPILOT_HOST` (`scripts/dev.mjs`) and was not checked.
 

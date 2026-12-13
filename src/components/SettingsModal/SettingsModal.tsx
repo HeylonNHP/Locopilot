@@ -17,6 +17,7 @@ import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelection
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
+import { reasoningEffortOptions } from '@/services/reasoningLevels';
 import { normaliseEngineOrder, type SearchEngineId } from '@/services/searchEngineCatalog';
 import {
   compactionSelectionEquals,
@@ -24,11 +25,7 @@ import {
   compactionSelectionToPair,
   type SessionSelectionPatch,
 } from '@/services/sessionSelection';
-import {
-  REASONING_EFFORT_LABELS,
-  REASONING_EFFORTS,
-  type ReasoningEffort,
-} from '@/types/chatConfig';
+import { type ReasoningEffort } from '@/types/chatConfig';
 
 import ProviderSection from './ProviderSection';
 import SearchEngineOrder from './SearchEngineOrder';
@@ -195,6 +192,16 @@ export default function SettingsModal({ onClose }: Props) {
   // Both providers now support reasoning levels: OpenAI-compatible maps to
   // `reasoning_effort`, Ollama maps to its `think` level field.
   const supportsReasoningEffort = isOpenAICompatible || isOllama;
+  // The levels of the model chosen IN THIS MODAL, which is what a new chat
+  // will start on - not of the conversation behind it.
+  const chosenModel = state.models?.find(
+    (m) => m.name === model && m.providerId === mainProviderId
+  );
+  const reasoningOptions = reasoningEffortOptions({
+    levels: chosenModel?.reasoningLevels,
+    provider: chosenModel?.provider ?? activeProvider?.provider,
+    selected: reasoningEffort,
+  });
 
   // Group the (already provider-aggregated) model list by provider so each
   // dropdown can carry `providerId::modelName` composite values. This lets the
@@ -787,9 +794,9 @@ export default function SettingsModal({ onClose }: Props) {
                   }}
                   className="settings-input"
                 >
-                  {REASONING_EFFORTS.map((value) => (
+                  {reasoningOptions.map(({ value, label }) => (
                     <option key={value} value={value}>
-                      {REASONING_EFFORT_LABELS[value]}
+                      {label}
                     </option>
                   ))}
                 </select>
