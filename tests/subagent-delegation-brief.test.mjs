@@ -5,8 +5,13 @@
 
 import { describe, expect, test } from '@jest/globals';
 
-const { DELEGATION_BRIEF_GUIDANCE, getToolPrompt, subAgentToolSchema, buildSubAgentSystemPrompt } =
-  await import('../src/tools/impl/subAgentTool.ts');
+const {
+  DELEGATION_BRIEF_GUIDANCE,
+  getToolPrompt,
+  subAgentToolSchema,
+  buildSubAgentSystemPrompt,
+  SubAgentTool,
+} = await import('../src/tools/impl/subAgentTool.ts');
 const { getToolSystemPrompt } = await import('../src/tools/tools.ts');
 
 describe('run_subagents delegation brief', () => {
@@ -30,5 +35,19 @@ describe('run_subagents delegation brief', () => {
 
   test('the sub-agent is told to follow the report form it was asked for', () => {
     expect(buildSubAgentSystemPrompt()).toContain('in the form the task asks for');
+  });
+});
+
+describe('share_summaries on an individual agent', () => {
+  test.each([false, true])('fails the whole call and says where it goes (%s)', async (value) => {
+    const { content } = await new SubAgentTool().execute({
+      agents: [
+        { id: 'a', prompt: 'go' },
+        { id: 'b', prompt: 'go', share_summaries: value },
+      ],
+    });
+    expect(content).toContain('invalid agent at index 1');
+    expect(content).toContain('No agent was run');
+    expect(content).toContain('beside "agents"');
   });
 });

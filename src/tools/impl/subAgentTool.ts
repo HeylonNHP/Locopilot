@@ -682,6 +682,16 @@ function validateAgentSpecs(agents: SubAgentSpec[] | undefined): string | null {
     if (typeof agent.prompt !== 'string' || agent.prompt.trim().length === 0) {
       return `[Error: invalid agent at index ${index} (missing non-empty string "prompt")]`;
     }
+    // Ignored here, it would give an agent meant to work blind the earlier
+    // agents' results.
+    if ('share_summaries' in agent) {
+      return (
+        `[Error: invalid agent at index ${index} ("share_summaries" is not a per-agent setting). ` +
+        'No agent was run. Put share_summaries beside "agents", not inside an agent: ' +
+        '{"agents": [...], "share_summaries": false}. It applies to the whole call, so to give only ' +
+        'some agents earlier results, make separate run_subagents calls.]'
+      );
+    }
   }
 
   return null;

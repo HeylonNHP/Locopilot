@@ -1,3 +1,7 @@
+- 2026-12-13: `share_summaries` inside an agent entry is now an error
+  - Files: `src/tools/impl/subAgentTool.ts`, `tests/subagent-delegation-brief.test.mjs`
+  - Why: it was silently ignored. Stored calls show 21 agent entries asking for `false` in batches that shared summaries anyway.
+  - Behaviour change: any per-agent value fails the call before an agent runs, including `true`; the model has to send the call again.
 - 2026-12-13: the main model is told what a sub-agent brief should contain
   - Files: `src/tools/impl/subAgentTool.ts`, `tests/subagent-delegation-brief.test.mjs` (new)
   - Why: the prompt parameter asked for context and goals only. In 1,360 stored briefs, few said when to stop (about 4%, by a keyword count).
