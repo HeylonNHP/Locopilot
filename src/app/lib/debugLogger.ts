@@ -121,6 +121,7 @@ export type DiagnosticPhase =
   | 'numctx_probe_failed'
   | 'sampling_params_retry'
   | 'reasoning_required_retry'
+  | 'non_thinking_retry'
   | 'compaction_provider_unresolved'
   | 'compaction_model_not_served'
   | 'provider_unresolved'

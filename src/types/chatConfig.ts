@@ -20,8 +20,8 @@ export type LlmProvider = 'ollama' | 'openai-compatible';
  *
  * Distinct from `thinkingEnabled` (a boolean) which maps to Ollama's
  * `think` field. The two coexist. For OpenAI-compatible providers the
- * level maps to `reasoning_effort`; for Ollama it maps to Ollama's
- * `think` level (low/medium/high/max).
+ * level maps to `reasoning_effort`; for Ollama it is sent as picked in the
+ * top-level `think` field (see `ollamaThinkValue`).
  * Defaults to 'off' (which resolves to 'none') so models with reasoning
  * on by default (e.g. gpt-5.6-luna on the Airia gateway) are not silently
  * forced into reasoning when called with tools.
@@ -190,7 +190,7 @@ export interface Config {
    * dropdown edits this default.
    *
    * For OpenAI-compatible providers this maps to the `reasoning_effort` wire
-   * field; for Ollama it maps to Ollama's `think` level (low/medium/high/max).
+   * field; for Ollama it is sent as picked in the `think` field.
    *   - 'off'    → 'none'   (explicit off; required for models with
    *                        reasoning forced on by the provider)
    *   - 'none'   → 'none'

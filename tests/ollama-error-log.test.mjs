@@ -92,13 +92,14 @@ describe('logOllamaBadRequest', () => {
 });
 
 describe('the Ollama adapter', () => {
-  test('both the streaming and the non-streaming request call the 400 logger', () => {
+  test('both the streaming and the non-streaming request go through the logged POST', () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const adapterSource = fs.readFileSync(
       path.join(here, '..', 'src/services/adapters/ollamaAdapter.ts'),
       'utf8'
     );
     const calls = adapterSource.match(/logOllamaBadRequest\(err, ctx, params\.model\)/g) ?? [];
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
+    expect(adapterSource.match(/await postOllamaChat</g)).toHaveLength(2);
   });
 });

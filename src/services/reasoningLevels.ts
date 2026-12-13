@@ -75,7 +75,7 @@ export function levelsFromOpenRouterReasoning(reasoning: unknown): ReasoningLeve
 
 /** What a dropdown shows when the model's levels are not known. */
 export function placeholderEfforts(provider: LlmProvider | undefined): ReasoningEffort[] {
-  // Ollama's ceiling is `max`, and the adapter sends `xhigh` as `max`.
+  // Few Ollama models list `xhigh`, so it is not guessed at.
   return REASONING_EFFORTS.filter((effort) => provider !== 'ollama' || effort !== 'xhigh');
 }
 

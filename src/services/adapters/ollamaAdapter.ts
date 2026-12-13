@@ -7,6 +7,11 @@ import type { ReasoningEffort } from '@/types/chatConfig';
 import { debugLog } from '@/app/lib/debugLogger';
 import { MODEL_LIST_TIMEOUT_MS } from '@/constants';
 import { getModelContextLimitFromInfo } from '@/services/llmContextLimit';
+import {
+  isNonThinking,
+  isNonThinkingMessage,
+  recordNonThinking,
+} from '@/services/nonThinkingCache';
 
 import type {
   AxiosLike,
@@ -51,48 +56,20 @@ function stripImagesFromMessages(messages: ChatMessage[]): ChatMessage[] {
 }
 
 /**
- * Map the canonical reasoning effort to Ollama's `think` level field.
+ * The value of Ollama's top-level `think` field, the only place it reads a
+ * level from (`options` has no such key and drops it).
  *
- * Ollama's `/api/chat` accepts `think` as a boolean (on/off) OR a level
- * string ('low' | 'medium' | 'high' | 'max'). The canonical set includes
- * values Ollama does not understand, so we translate:
- *   - 'off'/'none'  → false   (explicitly disable thinking)
- *   - 'minimal'/'low' → 'low'
- *   - 'medium'      → 'medium'
- *   - 'high'        → 'high'
- *   - 'xhigh'/'max' → 'max'
- *
- * Note: Ollama's *top-level* `think` field rejects 'max' ("invalid think
- * value: max"), but `options.think` accepts it. Callers therefore put the
- * level in `options.think` and drop the top-level field when a level is
- * present (see `buildChatPayload`).
+ * A level is sent as picked; `none` is `false`. With no level, or `off`, the
+ * Thinking toggle decides. A level the model does not take is Ollama's to
+ * reject: Ollama Cloud answers 400 `invalid think value` (seen 2026-12-13 with
+ * `minimal` and `xhigh` on `gpt-oss:20b`).
  */
 export function ollamaThinkValue(
   reasoningEffort: ReasoningEffort | undefined,
   think: boolean | undefined
-): { level?: 'low' | 'medium' | 'high' | 'max'; toggle?: boolean } {
-  if (reasoningEffort !== undefined && reasoningEffort !== 'off') {
-    switch (reasoningEffort) {
-      case 'none': {
-        return { toggle: false };
-      }
-      case 'minimal':
-      case 'low': {
-        return { level: 'low' };
-      }
-      case 'medium': {
-        return { level: 'medium' };
-      }
-      case 'high': {
-        return { level: 'high' };
-      }
-      case 'xhigh':
-      case 'max': {
-        return { level: 'max' };
-      }
-    }
-  }
-  return think === undefined ? {} : { toggle: think };
+): ReasoningEffort | boolean | undefined {
+  if (reasoningEffort === undefined || reasoningEffort === 'off') return think;
+  return reasoningEffort === 'none' ? false : reasoningEffort;
 }
 
 function buildChatPayload(params: ChatParams, stream: boolean) {
@@ -111,14 +88,6 @@ function buildChatPayload(params: ChatParams, stream: boolean) {
     options.num_predict = params.maxOutputTokens;
   }
 
-  // Resolve thinking control. A reasoning level takes precedence over the
-  // boolean toggle; the level is passed via `options.think` (which accepts
-  // 'max') rather than the top-level `think` field (which rejects it).
-  const { level, toggle } = ollamaThinkValue(params.reasoningEffort, params.think);
-  if (level !== undefined) {
-    options.think = level;
-  }
-
   const payload: Record<string, unknown> = {
     model: params.model,
     messages,
@@ -126,8 +95,9 @@ function buildChatPayload(params: ChatParams, stream: boolean) {
     stream,
     options,
   };
-  if (level === undefined && toggle !== undefined) {
-    payload.think = toggle;
+  const think = ollamaThinkValue(params.reasoningEffort, params.think);
+  if (think !== undefined) {
+    payload.think = think;
   }
 
   if (params.format !== undefined) {
@@ -239,6 +209,46 @@ async function fetchOllamaModelInfo(
   return response.data;
 }
 
+/**
+ * POST `/api/chat`. A model that cannot think rejects `think: true` and any
+ * level, so it is asked again without the field and remembered. Any other
+ * failure is logged and rethrown unchanged.
+ */
+async function postOllamaChat<T>(
+  client: AxiosInstance,
+  ctx: LlmRequestContext,
+  params: ChatParams,
+  stream: boolean,
+  config: AxiosRequestConfig
+): Promise<{ data: T }> {
+  const payload = buildChatPayload(params, stream);
+  if (payload.think && isNonThinking(ctx.baseUrl, params.model)) delete payload.think;
+  const post = () =>
+    client.post<T>(`${ctx.baseUrl}/api/chat`, payload, config).catch(async (err: unknown) => {
+      // Also turns a streamed error body into a string, which is read below.
+      await logOllamaBadRequest(err, ctx, params.model);
+      throw err;
+    });
+  try {
+    return await post();
+  } catch (err) {
+    if (!payload.think || !axios.isAxiosError(err) || err.response?.status !== 400) throw err;
+    if (!isNonThinkingMessage(JSON.stringify(err.response.data ?? ''))) throw err;
+    delete payload.think;
+    const response = await post();
+    recordNonThinking(ctx.baseUrl, params.model);
+    debugLog.diagnostic({
+      layer: 'adapter',
+      phase: 'non_thinking_retry',
+      requestId: ctx.requestId,
+      provider: 'ollama',
+      model: params.model,
+      baseUrl: ctx.baseUrl,
+    });
+    return response;
+  }
+}
+
 async function sendOllamaChat(
   ctx: LlmRequestContext,
   params: ChatParams,
@@ -278,12 +288,7 @@ async function sendOllamaChat(
     };
   }
 
-  const response = await client
-    .post<ChatApiResponse>(`${ctx.baseUrl}/api/chat`, buildChatPayload(params, false), config)
-    .catch(async (err: unknown) => {
-      await logOllamaBadRequest(err, ctx, params.model);
-      throw err;
-    });
+  const response = await postOllamaChat<ChatApiResponse>(client, ctx, params, false, config);
 
   return response.data;
 }
@@ -303,16 +308,13 @@ async function* sendOllamaChatStream(
     requestConfig.timeout = params.timeoutMs;
   }
 
-  const response = await client
-    .post<NodeJS.ReadableStream>(
-      `${ctx.baseUrl}/api/chat`,
-      buildChatPayload(params, true),
-      requestConfig
-    )
-    .catch(async (err: unknown) => {
-      await logOllamaBadRequest(err, ctx, params.model);
-      throw err;
-    });
+  const response = await postOllamaChat<NodeJS.ReadableStream>(
+    client,
+    ctx,
+    params,
+    true,
+    requestConfig
+  );
 
   const lineReader = createInterface({
     input: response.data as NodeJS.ReadableStream,

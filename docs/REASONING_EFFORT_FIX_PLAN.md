@@ -13,16 +13,16 @@ The evidence for every defect below is in `CONFIRMATIONS.md`, entries C-054
    and C-055 update.
 3. A live check sends requests with the owner's provider keys. Ask first.
 
-| Phase | Fixes                                                         | Main files                                                                             | Needs a decision |
-| ----- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------- |
-| 1     | Dropdowns offer levels a model does not take                  | new level-discovery service, `/api/models`, `ReasoningEffortSelector`, `SettingsModal` | No               |
-| 2     | llama.cpp 400 on unsupported levels; repeated retry at `none` | `openaiCompatibleAdapter.ts`, `reasoningRequiredCache.ts`                              | No               |
-| 3     | Ollama ignores every level                                    | `ollamaAdapter.ts`                                                                     | No               |
-| 4     | "Off" means different things on different calls               | `chatConfig.ts`, chat / compact / title routes, `subAgentTool.ts`                      | **Yes**          |
-| 5     | Prompt-loop judge and critic get no level (optional)          | `promptLoop.ts`, chat route                                                            | **Yes**          |
+| Phase | Fixes                                                      | Main files                                                                             | Needs a decision |
+| ----- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------- |
+| 1     | Dropdowns offer levels a model does not take               | new level-discovery service, `/api/models`, `ReasoningEffortSelector`, `SettingsModal` | No               |
+| 2     | Unsupported levels: fail with the error (owner's decision) | `openaiCompatibleAdapter.ts`, `reasoningRequiredCache.ts`                              | Yes              |
+| 3     | Ollama ignores every level                                 | `ollamaAdapter.ts`                                                                     | No               |
+| 4     | "Off" means different things on different calls            | `chatConfig.ts`, chat / compact / title routes, `subAgentTool.ts`                      | **Yes**          |
+| 5     | Prompt-loop judge and critic get no level (optional)       | `promptLoop.ts`, chat route                                                            | **Yes**          |
 
-Each phase can ship without the others. Phases 2 and 3 use Phase 1's lists when
-they are there, and fall back to their own error retries when not. Phase 4
+Each phase can ship without the others. Phase 3 uses Phase 1's lists when
+they are there. Phase 4
 should land after 2 and 3, because it sends more `none` and `think` traffic into
 the paths they harden.
 
@@ -30,7 +30,8 @@ the paths they harden.
 
 `GET /api/models` reads each model's levels and attaches them to its list entry
 (`reasoningLevels`), so there is no new route. The server also remembers them per
-(base URL, provider, model) for phases 2 and 3 (`peekReasoningLevels`).
+(base URL, provider, model) (`peekReasoningLevels`); no remaining phase uses
+that, so it can be removed.
 
 | Provider   | Source (read live 2026-12-13)                                                                          |
 | ---------- | ------------------------------------------------------------------------------------------------------ |
@@ -61,48 +62,36 @@ no list and failed requests; the mandatory and Ollama cases.
 **Done when (live):** the dropdown for a loaded `Qwen4` shows Off, None, Low,
 High and XHigh, and an NVIDIA model shows the full list.
 
-## Phase 2 — OpenAI-compatible level negotiation
+## Phase 2 — Unsupported levels fail with an error
 
-Both fixes sit in the same retry chain (`retryWithReasoningEnabled ??
-retryWithoutSamplingParams`), in the streaming and non-streaming paths.
+**Owner's decision (2026-12-13):** when a model does not take the selected level,
+let the request fail with the provider's error. Do not swap in another level,
+before sending or on retry. The level-mapping work planned here is dropped, so
+llama.cpp keeps answering 400 to Minimal, Medium and Max on `Qwen4`; its message
+names the supported levels.
 
-1. `withKnownReasoningRequirement` treats `none` the same as `off`.
-2. When Phase 1 knows the model's levels, map to them before sending.
-3. On a 400 that lists the supported levels, retry at the nearest one, cache the
-   list per (base URL, provider, model), and map the level before later calls.
-   - Parse both observed shapes: llama.cpp `supported levels: low, high, xhigh`,
-     and NVIDIA ``unknown variant `max`, expected one of `none`, …``.
-   - Nearest means by position in `REASONING_EFFORTS`; a tie goes **lower**
-     (`medium` → `low`).
-   - `none` is never mapped to a real level by this step. A model that requires
-     reasoning is handled by the existing mandatory-reasoning retry.
-4. This retry runs before the sampling-parameter retry, so a request that
-   carries `temperature` does not waste a call.
-5. Add the diagnostic phase to `debugLogger.ts`.
-
-**Tests:** extend `tests/openai-reasoning-required.test.mjs`: `none` with a
-cached requirement; each 400 shape; the mapping table; the second call goes out
-already mapped; streaming and non-streaming.
-
-**Done when (live):** llama.cpp `Qwen4` accepts a turn set to Minimal, Medium
-and Max.
+**Still open:** the existing mandatory-reasoning retry
+(`retryWithReasoningEnabled`, built 2026-12-09) swaps `none` for `low`. Keep it,
+so compaction works on such models, or remove it so they fail too? If it stays,
+`withKnownReasoningRequirement` should treat `none` like `off`, which saves a
+rejected request each time.
 
 ## Phase 3 — Ollama top-level `think`
 
-1. Send the level in the top-level `think` field; remove `options.think` and the
-   comment that says `max` is rejected. When Phase 1 knows the model's values,
-   send `xhigh` as `xhigh` if listed (today it becomes `max`), and map an
-   unlisted level to the nearest one.
-2. A level string counts as "thinking requested", so Ollama answers 400
-   `does not support thinking` for a model without that capability. Retry once
-   without `think` and cache the model as non-thinking. This is in the adapter,
-   so every caller gets it, and no `/api/show` probe is needed per turn.
-3. On `invalid think value` (possible on an older local runner sent `max`),
-   retry with `high`.
-4. Read the 400 body after `logOllamaBadRequest`, which turns the error stream
-   into a string.
+**Built and checked live 2026-12-13.**
 
-**Tests:** payload for each level; both retries, streaming and non-streaming; a
+1. The level is sent in the top-level `think` field, as picked; `options.think`
+   is gone.
+2. A model without the thinking capability answers 400 `does not support
+thinking` to `think: true` or a level. The adapter retries once without
+   `think` and remembers the model for 5 minutes. No `/api/show` probe per turn.
+
+**Owner's decision (2026-12-13):** Locopilot does not check or reject the level.
+The dropdowns show the supported levels (phase 1), and anything else is left to
+Ollama. Live, Ollama Cloud rejected `minimal` and `xhigh` on `gpt-oss:20b` with
+400 `invalid think value`, and accepted the unlisted `max`.
+
+**Tests:** payload for each level; the retry, streaming and non-streaming; a
 400 for another reason is rethrown unchanged.
 
 **Done when (live):** through the adapter, `gpt-oss:20b` uses clearly fewer

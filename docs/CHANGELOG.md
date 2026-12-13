@@ -1,3 +1,8 @@
+- 2026-12-13: the reasoning level now reaches Ollama
+  - Files: `src/services/adapters/ollamaAdapter.ts`, `src/services/nonThinkingCache.ts` (new), `debugLogger.ts`, `reasoningLevels.ts` (comment); tests `ollama-think` (new), `ollama-error-log`
+  - Why: every level from Minimal to Max was sent in `options.think`, which Ollama ignores.
+  - Behaviour change: the saved level now takes effect, sent as picked (`minimal` and `xhigh` are no longer turned into `low` and `max`). A model that cannot think is retried without it.
+  - Checked on Ollama Cloud `gpt-oss:20b`: `low` used 28-88 output tokens and `high` 221-285; `minimal` and `xhigh` are now rejected with a 400. The non-thinking retry was not exercised live.
 - 2026-12-13: the reasoning dropdowns offer the levels each model publishes
   - Files: `src/services/reasoningLevels.ts`, `src/services/reasoningLevelsDiscovery.ts` (both new), `src/app/api/models/route.ts`, `openaiCompatibleAdapter.ts`, `chatStore.ts`, `ReasoningEffortSelector.tsx`, `SettingsModal.tsx`; test `tests/reasoning-levels.test.mjs` (new); `CLAUDE.md`, `CONFIRMATIONS.md`, `docs/REASONING_EFFORT_FIX_PLAN.md`
   - Why: the dropdowns offered every level, including ones the model rejects. Phase 1 of the plan. What is SENT is unchanged.

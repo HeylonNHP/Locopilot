@@ -26,6 +26,10 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   - **How to confirm:** repeat `POST /v1/responses` with `reasoning.effort` at each level, a harder prompt and several samples, and compare `usage.output_tokens_details.reasoning_tokens`.
 - **Claim 4:** the level dropdowns look and behave correctly in a browser. The data behind them is confirmed (C-055); the screen was not exercised.
   - **How to confirm:** with a `Qwen4` model loaded on llama.cpp, reload the page and open the status bar's Reasoning effort popover: it should offer Off, None, Low, High, XHigh. An NVIDIA model should offer the full list.
+- **Claim 5:** the Phase 3 retry for a model that cannot think works against a real Ollama. Ollama Cloud listed one such model on 2026-12-13 (`clef:27b`), which refuses `/api/chat` altogether.
+  - **How to confirm:** on a local Ollama, chat with a non-thinking model with a level selected; the reply should arrive and `logs/locopilot-debug.log` should hold `non_thinking_retry`.
+- **Claim 6:** what Ollama Cloud does with an unlisted level on models other than `gpt-oss:20b` (the XHigh default on `glm-5.3`, which lists low, high, max), and what a local server does.
+  - **How to confirm:** send that level through the adapter and see whether it is a 400 or a reply.
 - **Claim 3:** which selection produced the three llama.cpp 400s for `medium` in the production log (2026-12-12). An explicit Medium and Off-with-Thinking-enabled send the same bytes, and the log does not record the selection.
 
 ### C-001 — llama.cpp: does `/v1/responses` pass `max_output_tokens` through?
@@ -650,6 +654,7 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 ## Confirmed
 
 - **C-055, level discovery (2026-12-13).** The real `GET /api/models` handler, run in-process against the configured providers: levels for 15 of 27 Ollama models, 234 of 437 OpenRouter, 1 of 10 llama.cpp (the loaded `Qwen4`: low, high, xhigh), 0 of 33 NVIDIA. llama.cpp reports `owned_by: "llamacpp"`; one `/props` request went out, and the same single model was loaded before and after.
+- **C-055, Ollama fix built (2026-12-13).** The adapter now sends the level in the top-level `think` field; checked live on Ollama Cloud `gpt-oss:20b`, three samples each: `low` 28-88 output tokens, `medium` 134-205, `high` 221-285; `minimal` and `xhigh` → 400 `invalid think value`; `max` and `none` → 200. This contradicts the reading of Ollama's source that an unlisted level falls back to the model's default. The `options.think` defect below describes the code before this.
 - **C-055 — Reasoning-effort levels do not all reach the model (2026-12-13; not fixed).** Evidence: request bodies captured from the real adapters against a local fake server, plus small live requests to the configured providers.
   - **Ollama ignores `options.think`.** `ollamaAdapter.ts` sends every level (`minimal` to `max`) there and omits the top-level `think`. Ollama Cloud `gpt-oss:20b`: `options.think: "bogus"` → 200, top-level `think: "bogus"` → 400; over three samples top-level `low` used 22-56 output tokens and `high` 242-348, while `options.think` `low` and `high` both used 132-154. Top-level `think: "max"` → 200, so the adapter comment saying it is rejected is out of date. Ollama's `Options` struct has no `think` field.
   - **"Off" is not sent.** `forwardableReasoningEffort('off')` returns `undefined`. Main chat then falls back to the Thinking toggle (on by default): OpenAI-compatible gets `effort: "medium"`, Ollama gets `think: true`. Compaction sends no reasoning field, so the model's default applies (llama.cpp and NVIDIA both reasoned with the field absent). Sub-agents pass `'off'` through: `none` on OpenAI-compatible, nothing on Ollama.
