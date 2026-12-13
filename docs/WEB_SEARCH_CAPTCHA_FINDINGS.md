@@ -183,6 +183,27 @@ Considerations that apply to every hosted option:
 - A backend that has its own index (Ollama, Mojeek, Brave) avoids the
   "scraping an engine that blocks bots" failure; SearXNG does not.
 
+### Tavily, built 2026-12-12
+
+The first engine added after this research, and the first that needs no
+credential at all: `src/tools/web/tavilySearch.ts`, catalogued as `tavily`.
+
+- **Keyless mode.** `X-Tavily-Access-Mode: keyless` on
+  `POST https://api.tavily.com/search`; same response schema, no account, no
+  key. This is the default, so the engine works on a fresh install and does
+  not touch C-048.
+- **With a key.** `TAVILY_API_KEY` in the environment, read per request on the
+  server (`route.ts`), never written to `config.json`. Free plan: 1,000
+  credits a month, a basic search is 1 credit, so 1,000 searches; no card
+  required (pricing page, read 2026-12-12).
+- **The limit is hourly, not per-second.** 50 parallel requests all answer
+  200; the 429 comes after ~130 requests in an hour, with
+  `retry-after` and `{"error":{"code":"hourly_cap_reached"}}`. So there is no
+  pacer for this engine, only a concurrency cap. Full evidence: C-050.
+- **Still NOT VERIFIED:** the terms for caching/storing results, the scope of
+  the allowance (per IP or per account), and where the search itself runs.
+  C-051 has the how-to-confirm.
+
 ## Ideas not built
 
 - **Use the search provider's full page text instead of downloading each page again

@@ -10,9 +10,10 @@
  *   - `disabledEngines`: engines that must never be tried, whatever their place.
  *
  * To add an engine later: add one entry to `SEARCH_ENGINES` and one case to the
- * tool's engine switch. A saved `engineOrder` that does not mention the new
- * engine still works: `normaliseEngineOrder` puts it at the end, so it shows up
- * in Settings and is tried last, with no config migration.
+ * tool's engine switch, and its place in `DEFAULT_ENGINE_ORDER`. A saved
+ * `engineOrder` that does not mention the new engine still works, with no config
+ * migration: `normaliseEngineOrder` puts it after the engine that precedes it in
+ * the default order.
  */
 
 export interface SearchEngineInfo {
@@ -31,6 +32,11 @@ export const SEARCH_ENGINES = [
     note: 'No key needed. Reads DuckDuckGo’s web page, which can answer with a bot check and block searches for a while.',
   },
   {
+    id: 'tavily',
+    label: 'Tavily',
+    note: 'No key needed: keyless mode has a free hourly allowance per network address. Set TAVILY_API_KEY in the environment for your own account (1,000 free searches a month). Search queries are sent to Tavily’s servers, which may be outside Australia.',
+  },
+  {
     id: 'ollama',
     label: 'Ollama web search',
     note: 'Uses the API key of your Ollama Cloud provider (ollama.com). Search queries are sent to Ollama’s servers, which may be outside Australia. Free accounts have limits Ollama does not publish.',
@@ -41,8 +47,8 @@ export type SearchEngineId = (typeof SEARCH_ENGINES)[number]['id'];
 
 export const SEARCH_ENGINE_IDS: readonly SearchEngineId[] = SEARCH_ENGINES.map((e) => e.id);
 
-/** The order a config with no `engineOrder` gets: DuckDuckGo first, as before. */
-export const DEFAULT_ENGINE_ORDER: readonly SearchEngineId[] = ['duckduckgo', 'ollama'];
+/** The order a config with no `engineOrder` gets. Every engine must be in it. */
+export const DEFAULT_ENGINE_ORDER: readonly SearchEngineId[] = ['duckduckgo', 'tavily', 'ollama'];
 
 export function isSearchEngineId(value: unknown): value is SearchEngineId {
   return typeof value === 'string' && (SEARCH_ENGINE_IDS as readonly string[]).includes(value);
@@ -54,9 +60,11 @@ export function searchEngineLabel(id: string): string {
 
 /**
  * The full priority order for whatever was stored: the stored ids that are
- * still known, in stored order, each once, then every known engine the stored
- * list did not mention, in catalogue order. Anything that is not a list (a
- * hand-edited file, an absent field) gives the default order.
+ * still known, in stored order, each once. Every engine the stored list did not
+ * mention is then inserted after the nearest engine that precedes it in the
+ * default order, or at the end when there is none, so the stored engines keep
+ * their relative order. Anything that is not a list (a hand-edited file, an
+ * absent field) gives the default order.
  */
 export function normaliseEngineOrder(stored: unknown): SearchEngineId[] {
   const seen = new Set<SearchEngineId>();
@@ -70,7 +78,12 @@ export function normaliseEngineOrder(stored: unknown): SearchEngineId[] {
   if (Array.isArray(stored)) {
     for (const id of stored) add(id);
   }
-  for (const id of Array.isArray(stored) ? SEARCH_ENGINE_IDS : DEFAULT_ENGINE_ORDER) add(id);
+  DEFAULT_ENGINE_ORDER.forEach((id, index) => {
+    if (seen.has(id)) return;
+    const before = DEFAULT_ENGINE_ORDER.slice(0, index).findLast((other) => seen.has(other));
+    order.splice(before === undefined ? order.length : order.indexOf(before) + 1, 0, id);
+    seen.add(id);
+  });
   return order;
 }
 

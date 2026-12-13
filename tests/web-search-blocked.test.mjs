@@ -22,6 +22,8 @@ const settings = {
   perPageCharLimit: 5000,
   baseUrl: 'http://ollama.test',
   compactionModel: 'test-model',
+  // These tests are about DuckDuckGo alone, so there is nowhere to fall back to.
+  disabledEngines: ['tavily', 'ollama'],
 };
 
 const CAPTCHA_PAGE = '<html><body><form id="challenge-form"></form></body></html>';

@@ -70,6 +70,15 @@ describe('PUT /api/config saves the engine order', () => {
     expect(stored().webSearch.disabledEngines).toStrictEqual(['duckduckgo']);
   });
 
+  test('the newest engine id is accepted by the same save path the Settings page uses', async () => {
+    const { status } = await put({
+      engineOrder: ['tavily', 'duckduckgo', 'ollama'],
+      disabledEngines: [],
+    });
+    expect(status).toBe(200);
+    expect(stored().webSearch.engineOrder).toStrictEqual(['tavily', 'duckduckgo', 'ollama']);
+  });
+
   test('a save of another web-search setting keeps the stored order (partial PUT)', async () => {
     await put({ engineOrder: ['ollama', 'duckduckgo'], disabledEngines: [] });
     await put({ maxQueries: 4 });

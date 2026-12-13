@@ -27,6 +27,7 @@ import {
   SearchEnginesFailedError,
   SearchEngineUnavailableError,
 } from '@/tools/web/searchEngineErrors';
+import { searchTavily } from '@/tools/web/tavilySearch';
 import { ConcurrencyLimiter } from '@/util/concurrencyLimiter';
 
 export const webSearchToolSchema: ToolSchema = {
@@ -157,6 +158,12 @@ export interface WebSearchSettings {
    * page; absent when no provider on ollama.com has a key.
    */
   ollamaSearch?: OllamaSearchTarget;
+  /**
+   * Optional Tavily API key, read on the SERVER from `TAVILY_API_KEY` for each
+   * request. Never stored in `config.json` (C-048) and never sent to the page.
+   * Absent means Tavily's keyless mode, which needs no credential at all.
+   */
+  tavilyKey?: string;
   output?: ToolOutputSink;
 }
 
@@ -654,6 +661,11 @@ export class WebSearchTool {
       }
       case 'ollama': {
         return searchOllama(this.settings.ollamaSearch, query, limit, {
+          ...(signal ? { signal } : {}),
+        });
+      }
+      case 'tavily': {
+        return searchTavily(this.settings.tavilyKey, query, limit, {
           ...(signal ? { signal } : {}),
         });
       }

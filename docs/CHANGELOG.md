@@ -1,3 +1,7 @@
+- 2026-12-13: Tavily as a third search engine, on by default between DuckDuckGo and Ollama
+  - Files: `src/tools/web/tavilySearch.ts` (new), `src/services/searchEngineCatalog.ts`, `src/tools/impl/webSearchTool.ts`, `src/app/api/chat/route.ts`, `.env.example`; tests `web-search-engines`, `web-search-engines-config`, `web-search-blocked`; `CLAUDE.md`, `CONFIRMATIONS.md`, `docs/WEB_SEARCH_CAPTCHA_FINDINGS.md`
+  - Default order is DuckDuckGo, Tavily, Ollama. A saved order without Tavily gets it straight after DuckDuckGo. Keyless unless `TAVILY_API_KEY` is set.
+  - Behaviour change: when DuckDuckGo fails, the query now goes to Tavily before Ollama, with no setup. Switch Tavily off in Settings to stop that.
 - 2026-12-11: slash commands are a handler registry, not one 1,000-line `switch`
   - Files: `src/app/hooks/useSlashCommands.ts`; `src/app/hooks/slashCommands/` (all new: `types.ts`, `registry.ts`, `shared.ts`, `abortKeys.ts`, `compact.ts`, `title.ts`, `dump.ts`, `clearImages.ts`, `model.ts`, `ctx.ts`, `mcp.ts`, `sessions.ts`); `src/services/slashCommands.ts` (comments); tests `slash-command-routing`, `compact-cancel`, `compact-focus`, `compact-receipt`, `context-window`; `CLAUDE.md`, `docs/DEPENDENCY_UPGRADE_PLAN.md`, `docs/CHANGELOG.md`
   - Why: the hook was one `useCallback` holding a 13-case `switch` (`/compact` alone ~260 lines). `CLAUDE.md` names the registry pattern for slash commands.

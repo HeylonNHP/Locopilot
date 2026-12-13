@@ -172,6 +172,7 @@ import {
   TOOLS,
 } from '@/tools/tools';
 import { findOllamaSearchTarget } from '@/tools/web/ollamaSearch';
+import { tavilyKeyFromEnv } from '@/tools/web/tavilySearch';
 import { getAgentWorkingDirectory, WorkingDirectoryScope } from '@/tools/workingDirectory';
 import {
   type Config,
@@ -972,6 +973,9 @@ export async function POST(req: NextRequest): Promise<Response> {
             : {};
           const configuredBaseUrl = activeProv?.baseUrl ?? effectiveBaseUrl;
           const ollamaSearchTarget = findOllamaSearchTarget(config?.providers);
+          // Read per request, on the server only. The key never goes into
+          // `config.json` (C-048) and never into the page.
+          const tavilyKey = tavilyKeyFromEnv();
           return {
             yoloMode: config?.yolo ?? false,
             citeSources: config?.citeSources ?? true,
@@ -1008,6 +1012,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 ? {}
                 : { disabledEngines: config.webSearch.disabledEngines }),
               ...(ollamaSearchTarget === undefined ? {} : { ollamaSearch: ollamaSearchTarget }),
+              ...(tavilyKey === undefined ? {} : { tavilyKey }),
             },
             subAgent: {
               ...providerSettings,
