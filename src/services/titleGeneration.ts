@@ -128,7 +128,6 @@ export async function generateSessionTitle(
   messages: ChatMessage[],
   numCtx: number,
   onProgress?: (message: string) => void,
-  think?: boolean,
   reasoningEffort?: ReasoningEffort
 ): Promise<string> {
   if (messages.length <= 1) {
@@ -239,7 +238,6 @@ export async function generateSessionTitle(
         ],
         tools: [],
         numCtx: cappedNumCtx,
-        ...(think === undefined ? {} : { think }),
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
         ...(strategy.format ? { format: strategy.format } : {}),
         options: {

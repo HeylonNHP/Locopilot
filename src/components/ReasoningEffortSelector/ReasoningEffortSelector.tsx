@@ -10,7 +10,7 @@ import {
   saveSessionPatch,
 } from '@/app/lib/sessionSelectionClient';
 import { resolveCompactionRule } from '@/services/compactionRule';
-import { reasoningEffortOptions } from '@/services/reasoningLevels';
+import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
 import { type SessionDefaults, type SessionSelection } from '@/services/sessionSelection';
 import { type ProviderConfig, type ReasoningEffort } from '@/types/chatConfig';
 
@@ -287,7 +287,7 @@ export default function ReasoningEffortSelector({
             Main model
             <select
               className="reasoning-effort-selector-select"
-              value={effectiveReasoningEffort}
+              value={displayedEffort(effectiveReasoningEffort)}
               onChange={handleChangeMain}
               disabled={!mainSupported}
             >
@@ -307,7 +307,7 @@ export default function ReasoningEffortSelector({
             Compaction model
             <select
               className="reasoning-effort-selector-select"
-              value={effectiveCompactionReasoningEffort}
+              value={displayedEffort(effectiveCompactionReasoningEffort)}
               onChange={handleChangeCompaction}
               disabled={!compactionSupported}
             >

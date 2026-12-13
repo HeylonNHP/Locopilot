@@ -17,7 +17,7 @@ import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelection
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
-import { reasoningEffortOptions } from '@/services/reasoningLevels';
+import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
 import { normaliseEngineOrder, type SearchEngineId } from '@/services/searchEngineCatalog';
 import {
   compactionSelectionEquals,
@@ -54,7 +54,6 @@ export default function SettingsModal({ onClose }: Props) {
   );
   const [numCtxEdited, setNumCtxEdited] = useState(false);
   const [yolo, setYolo] = useState(state.yolo);
-  const [thinkingEnabled, setThinkingEnabled] = useState(state.thinkingEnabled);
   // The GLOBAL default a new conversation starts with. The per-conversation
   // levels are edited from the StatusBar popover; this dropdown deliberately
   // does not move the conversation that happens to be open.
@@ -364,7 +363,6 @@ export default function SettingsModal({ onClose }: Props) {
     // another tab had just persisted.)
     const clientConfig: Record<string, unknown> = {
       yolo,
-      thinkingEnabled,
       promptTimestamps,
       citeSources,
       redactSecrets,
@@ -485,7 +483,6 @@ export default function SettingsModal({ onClose }: Props) {
         type: 'SET_CONFIG',
         config: {
           yolo,
-          thinkingEnabled,
           // The GLOBAL default; the conversation on screen keeps its own
           // level.
           ...(reasoningEffortEdited ? { defaultReasoningEffort: reasoningEffort } : {}),
@@ -763,23 +760,6 @@ export default function SettingsModal({ onClose }: Props) {
               </div>
             </div>
 
-            {isOllama && (
-              <div className="settings-row">
-                <span className="settings-label">Thinking</span>
-                <div className="flex items-center gap-12">
-                  <input
-                    id="thinking-toggle"
-                    type="checkbox"
-                    checked={thinkingEnabled}
-                    onChange={(e) => setThinkingEnabled(e.target.checked)}
-                  />
-                  <label htmlFor="thinking-toggle" className="font-14 text-primary">
-                    {thinkingEnabled ? 'Enabled' : 'Disabled'}
-                  </label>
-                </div>
-              </div>
-            )}
-
             {supportsReasoningEffort && (
               <div className="settings-row">
                 <label className="settings-label" htmlFor="reasoning-effort-select">
@@ -787,7 +767,7 @@ export default function SettingsModal({ onClose }: Props) {
                 </label>
                 <select
                   id="reasoning-effort-select"
-                  value={reasoningEffort}
+                  value={displayedEffort(reasoningEffort)}
                   onChange={(e) => {
                     setReasoningEffortEdited(true);
                     setReasoningEffort(e.target.value as ReasoningEffort);

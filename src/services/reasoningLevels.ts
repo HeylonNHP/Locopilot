@@ -73,15 +73,26 @@ export function levelsFromOpenRouterReasoning(reasoning: unknown): ReasoningLeve
   return Array.isArray(values) ? levelsOrNone(values, record?.mandatory !== true) : undefined;
 }
 
+/**
+ * `none` is a second spelling of `off` that saved settings may still hold. It
+ * is not offered, and is shown as Off.
+ */
+export function displayedEffort(effort: ReasoningEffort): ReasoningEffort {
+  return effort === 'none' ? 'off' : effort;
+}
+
 /** What a dropdown shows when the model's levels are not known. */
 export function placeholderEfforts(provider: LlmProvider | undefined): ReasoningEffort[] {
   // Few Ollama models list `xhigh`, so it is not guessed at.
-  return REASONING_EFFORTS.filter((effort) => provider !== 'ollama' || effort !== 'xhigh');
+  return REASONING_EFFORTS.filter(
+    (effort) => effort !== 'none' && (provider !== 'ollama' || effort !== 'xhigh')
+  );
 }
 
 /**
- * The options for one dropdown. `off` is always offered. The selected level is
- * always among them: a `<select>` whose value has no option shows another one.
+ * The options for one dropdown. A model that cannot switch reasoning off is
+ * not offered `off`. The selected level is always among them: a
+ * `<select>` whose value has no option shows another one.
  */
 export function reasoningEffortOptions({
   levels,
@@ -92,12 +103,13 @@ export function reasoningEffortOptions({
   provider: LlmProvider | undefined;
   selected: ReasoningEffort;
 }): ReasoningEffortOption[] {
+  const shown = displayedEffort(selected);
   const offered = new Set<ReasoningEffort>(
     levels
-      ? ['off', ...(levels.canDisable ? (['none'] as const) : []), ...levels.efforts]
+      ? [...(levels.canDisable ? (['off'] as const) : []), ...levels.efforts]
       : placeholderEfforts(provider)
   );
-  return REASONING_EFFORTS.filter((effort) => offered.has(effort) || effort === selected).map(
+  return REASONING_EFFORTS.filter((effort) => offered.has(effort) || effort === shown).map(
     (value) => ({
       value,
       label:

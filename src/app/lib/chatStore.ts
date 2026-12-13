@@ -313,7 +313,6 @@ export interface ChatState {
   pendingApprovalId: string | null;
   // Additional persisted config fields
   yolo: boolean;
-  thinkingEnabled: boolean;
   /**
    * The reasoning effort of the conversation ON SCREEN's main model.
    *
@@ -324,7 +323,7 @@ export interface ChatState {
    * keeps following the default until the user picks a level.
    *
    * Maps to the wire `reasoning_effort` field (`'off' → 'none'`, otherwise
-   * passthrough). Distinct from `thinkingEnabled` (Ollama-only).
+   * passthrough).
    */
   reasoningEffort: ReasoningEffort | null;
   /**
@@ -2089,7 +2088,6 @@ export const initialState: ChatState = {
   showApproval: false,
   pendingApprovalId: null,
   yolo: false,
-  thinkingEnabled: true,
   reasoningEffort: null,
   compactionReasoningEffort: null,
   defaultReasoningEffort: 'off',

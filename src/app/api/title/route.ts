@@ -48,7 +48,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     compactionProviderId: body.compactionProviderId,
   };
   const sessionId = body.sessionId;
-  const think: boolean | undefined = body.think as boolean | undefined;
   const reasoningEffortRaw: unknown = body.reasoningEffort;
   const compactionReasoningEffortRaw: unknown = body.compactionReasoningEffort;
   // Title generation runs the COMPACTION model, so the compaction level is
@@ -191,8 +190,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       conversationMessages,
       compactionNumCtx,
       undefined,
-      typeof think === 'boolean' ? think : undefined,
-      reasoningEffort ?? savedConfig.config.compactionReasoningEffort
+      reasoningEffort ?? savedConfig.config.compactionReasoningEffort ?? 'off'
     );
 
     await enqueueSessionRename(parsedSessionId, title);

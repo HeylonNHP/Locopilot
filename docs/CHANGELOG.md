@@ -1,3 +1,17 @@
+- 2026-12-13: web-page summarising no longer retries without the reasoning flag
+  - Files: `src/tools/impl/contentCompactor.ts`, `tests/content-compactor.test.mjs`
+  - Why: owner's decision. A 400 was answered by sending the request again with no reasoning setting, so the model's default applied without anyone being told.
+  - Behaviour change: the page is now cut to the limit, and the tool output and the note on the page give the provider's error.
+- 2026-12-13: no more retry at `low` for models that require reasoning; None leaves the dropdowns
+  - Files: `openaiCompatibleAdapter.ts`, `reasoningRequiredCache.ts` (deleted), `reasoningLevels.ts`, the two dropdown components, `StatusBar.tsx`, `debugLogger.ts`; test `openai-reasoning-mandatory` (replaces `openai-reasoning-required`)
+  - Why: owner's decision. Off is off, and a level a model will not take fails with the provider's error.
+  - Behaviour change: this reverses the 2026-12-09 fix. On a model that requires reasoning, a turn or compaction on Off now fails, and a sub-agent over its window on such a model is stopped. Pick a level for that model to avoid it.
+  - `none` is still accepted where it was saved and is shown as Off.
+- 2026-12-13: "Off" is off on every call, and the Thinking checkbox is removed
+  - Files: both adapters' callers (chat, compact, title routes, `subAgentTool.ts`, `titleGeneration.ts`), `ollamaAdapter.ts`, `chatConfig.ts`, `reasoningLevels.ts`, the Settings modal, store and hooks; tests `reasoning-off` (new), `reasoning-levels`, `ollama-think`, `compact-budget`
+  - Why: Off meant reasoning ON in the main chat (the checkbox, on by default), the model's default in compaction, and off in sub-agents.
+  - Behaviour change: a main chat on Off now gets no reasoning. A compaction on Off now switches it off instead of leaving the model's default. Off and None are hidden for models that cannot switch reasoning off.
+  - Not verified live.
 - 2026-12-13: the reasoning level now reaches Ollama
   - Files: `src/services/adapters/ollamaAdapter.ts`, `src/services/nonThinkingCache.ts` (new), `debugLogger.ts`, `reasoningLevels.ts` (comment); tests `ollama-think` (new), `ollama-error-log`
   - Why: every level from Minimal to Max was sent in `options.think`, which Ollama ignores.

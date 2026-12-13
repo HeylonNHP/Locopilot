@@ -91,7 +91,7 @@ export default function CompletionModeSelector({
   // Close on outside click and Escape
   useClickOutsideEscape(panelRef, { isOpen, onClose });
 
-  const { yolo, thinkingEnabled, chatTimeoutMs, webSearch } = state;
+  const { yolo, chatTimeoutMs, webSearch } = state;
 
   const persist = useCallback(
     (config: Record<string, unknown>) => {
@@ -111,7 +111,6 @@ export default function CompletionModeSelector({
               // inherits the default compaction model sends a null the
               // config route rejects - which would lose this setting.
               yolo,
-              thinkingEnabled,
               chatTimeoutMs,
               webSearch,
               ...config,
@@ -122,7 +121,7 @@ export default function CompletionModeSelector({
         }
       }, 300);
     },
-    [dispatch, yolo, thinkingEnabled, chatTimeoutMs, webSearch]
+    [dispatch, yolo, chatTimeoutMs, webSearch]
   );
 
   const handleSelectMode = useCallback(

@@ -2,7 +2,7 @@
  * POST /api/chat – Streaming AI chat route with tool-calling loop.
  *
  * The client sends:
- *   { messages, model, sessionId?, baseUrl?, think?,
+ *   { messages, model, sessionId?, baseUrl?,
  *     completionMode?, maxPromptLoopIterations? }
  *
  * The context window is the server's to decide (`resolveNumCtxForModel`): the
@@ -177,7 +177,6 @@ import { tavilyKeyFromEnv } from '@/tools/web/tavilySearch';
 import { getAgentWorkingDirectory, WorkingDirectoryScope } from '@/tools/workingDirectory';
 import {
   type Config,
-  forwardableReasoningEffort,
   isReasoningEffort,
   type ProviderConfig,
   type ReasoningEffort,
@@ -304,7 +303,6 @@ export async function POST(req: NextRequest): Promise<Response> {
     compactionModel: body.compactionModel,
     compactionProviderId: body.compactionProviderId,
   };
-  const think: boolean | undefined = body.think as boolean | undefined;
   const reasoningEffortRaw: unknown = body.reasoningEffort;
   const reasoningEffort: ReasoningEffort | undefined = isReasoningEffort(reasoningEffortRaw)
     ? reasoningEffortRaw
@@ -463,8 +461,6 @@ export async function POST(req: NextRequest): Promise<Response> {
   // Total judge checks across all outer-loop iterations (prevents counter
   // reset on continue outer).
   let promptLoopIterations = 0;
-
-  const thinkEnabled = typeof think === 'boolean' ? think : undefined;
 
   // ── SSE streaming setup ───────────────────────────────────────────
 
@@ -1825,11 +1821,9 @@ export async function POST(req: NextRequest): Promise<Response> {
                     sendEvent('compact_progress', { message });
                   },
                   signal: req.signal,
-                  // The compaction model's own reasoning effort — NOT this
-                  // route's `reasoningEffort`, which is the MAIN model's level
-                  // from the request body. 'off' means "no explicit level", so
-                  // it is normalised away before it reaches the adapter.
-                  reasoningEffort: forwardableReasoningEffort(turnCompactionReasoningEffort),
+                  // The compaction model's own reasoning effort — NOT the main
+                  // model's level.
+                  reasoningEffort: turnCompactionReasoningEffort,
                   // Live compaction speed for the t/s badge.
                   onTps: (tps: number) => {
                     sendEvent('status', { phase: 'compacting', tps });
@@ -2020,17 +2014,8 @@ export async function POST(req: NextRequest): Promise<Response> {
             numCtx: effectiveNumCtx,
             signal: req.signal,
             timeoutMs: effectiveChatTimeoutMs,
+            reasoningEffort: turnReasoningEffort,
           };
-          if (thinkEnabled !== undefined) {
-            params.think = thinkEnabled;
-          }
-          // 'off' is the UI default and means "use the Thinking toggle";
-          // only forward explicit reasoning levels so the adapter can fall
-          // back to mapping thinkingEnabled -> reasoning effort.
-          const forwardableEffort = forwardableReasoningEffort(turnReasoningEffort);
-          if (forwardableEffort !== undefined) {
-            params.reasoningEffort = forwardableEffort;
-          }
           if (visionSupported !== undefined) {
             params.visionSupported = visionSupported;
           }
@@ -3196,7 +3181,6 @@ export async function POST(req: NextRequest): Promise<Response> {
               currentMessages,
               compactionNumCtx,
               undefined, // no onProgress (SSE stream is closing)
-              undefined, // no think override
               turnCompactionReasoningEffort
             )
               .then((title) => enqueueSessionRename(currentSessionId, title))

@@ -170,8 +170,7 @@ export interface SubAgentConfig {
    * governs the sub-agent's ordinary LLM calls. A session can run its chat
    * model at 'high' while its compaction model runs at 'off' (the default), and
    * forwarding the chat level to the summariser would quietly change what the
-   * user chose. 'off' means "no explicit level": callers normalise it away with
-   * `forwardableReasoningEffort` before it reaches the adapter.
+   * user chose.
    */
   compactionReasoningEffort?: ReasoningEffort;
   /**

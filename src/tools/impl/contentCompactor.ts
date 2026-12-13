@@ -450,9 +450,8 @@ export class ContentCompactor {
     // Force reasoning OFF for compaction. Models like gpt-5-nano otherwise
     // burn the entire maxOutputTokens budget on hidden chain-of-thought
     // (reasoning_tokens == maxOutputTokens) and stream zero visible content,
-    // so compaction fails. `think: false` makes the adapter set
-    // reasoning_effort="low" on the request, which suppresses the
-    // hidden reasoning and produces real output tokens.
+    // so compaction fails. `think: false` makes the adapter switch reasoning
+    // off, which produces real output tokens.
     const params: StreamChatParams = {
       model,
       messages,
@@ -509,33 +508,13 @@ export class ContentCompactor {
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     };
     try {
-      const text = await this.streamCompactionResponse(requestParams);
+      const text = await this.runCompactionStream(requestParams);
       if (deadline.aborted && !signal?.aborted)
         throw new CompactionTimeoutError(this.requestTimeoutMs);
       return text;
     } catch (err) {
       if (deadline.aborted && !signal?.aborted)
         throw new CompactionTimeoutError(this.requestTimeoutMs);
-      throw err;
-    }
-  }
-
-  private async streamCompactionResponse(params: StreamChatParams): Promise<string> {
-    try {
-      return await this.runCompactionStream(params);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      // Some providers reject `reasoning_effort` for non-reasoning models
-      // (e.g. Airia returning 400 for gpt-5-nano). Retry once with the
-      // thinking flag dropped so the adapter omits `reasoning_effort`.
-      if (params.think === false && /400|reasoning|unsupported/i.test(message)) {
-        this.recordDebugLine(
-          `Web content compaction: provider rejected reasoning_effort (${message}); retrying without it.`
-        );
-        const fallbackParams: StreamChatParams = { ...params };
-        delete (fallbackParams as { think?: boolean }).think;
-        return await this.runCompactionStream(fallbackParams);
-      }
       throw err;
     }
   }

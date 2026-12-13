@@ -7,7 +7,9 @@ import { resolveTpsDisplay } from '@/app/lib/tpsDisplay';
 import CompletionModeSelector from '@/components/CompletionModeSelector';
 import ModelSelector from '@/components/ModelSelector';
 import ReasoningEffortSelector from '@/components/ReasoningEffortSelector';
+import { displayedEffort } from '@/services/reasoningLevels';
 import { compactionSelectionToPair } from '@/services/sessionSelection';
+import { REASONING_EFFORT_LABELS } from '@/types/chatConfig';
 
 import './StatusBar.scss';
 
@@ -203,8 +205,7 @@ export default function StatusBar() {
   // store keeps the PIN (null = inherit) so a legacy row keeps following the
   // default; the display resolves it here.
   const effectiveReasoningEffort = reasoningEffort ?? defaultReasoningEffort;
-  const reasoningLabel =
-    effectiveReasoningEffort.charAt(0).toUpperCase() + effectiveReasoningEffort.slice(1);
+  const reasoningLabel = REASONING_EFFORT_LABELS[displayedEffort(effectiveReasoningEffort)];
 
   return (
     <div className="statusbar">

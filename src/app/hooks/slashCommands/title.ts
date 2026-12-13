@@ -66,7 +66,6 @@ export const titleCommand: SlashCommandHandler = async (_args, ctx) => {
         // same selection a chat turn would.
         compaction: refs.compactionRef.current,
         sessionId: refs.sessionIdRef.current,
-        think: refs.thinkingEnabledRef.current,
         // Title generation runs the COMPACTION model, so it uses
         // that model's level. Omitted when the conversation inherits
         // the default, which the server then resolves.

@@ -4,7 +4,7 @@
  * Ollama answers 400 `"<model>" does not support thinking` to a request whose
  * `think` is true or a level name. The adapter retries without the field and
  * records the model here, so later calls leave it out at once. In memory with a
- * 5-minute TTL, like `reasoningRequiredCache.ts`.
+ * 5-minute TTL.
  */
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const cache = new Map<string, number>();

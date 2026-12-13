@@ -341,7 +341,6 @@ The `config.json` format (auto-generated):
   "numCtx": 4096,
   "chatTimeoutMs": 720000,
   "yolo": false,
-  "thinkingEnabled": true,
   "webSearch": {
     "maxQueries": 3,
     "resultsPerQuery": 5,

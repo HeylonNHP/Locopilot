@@ -68,8 +68,8 @@ describe('the think field', () => {
   });
 
   test.each([
-    ['off with the toggle on', { reasoningEffort: 'off', think: true }, true],
-    ['the toggle off', { think: false }, false],
+    ['off, whatever the caller flag says', { reasoningEffort: 'off', think: true }, false],
+    ['only the flag', { think: false }, false],
     ['neither', {}, undefined],
   ])('%s', async (_name, extra, expected) => {
     await send(extra);

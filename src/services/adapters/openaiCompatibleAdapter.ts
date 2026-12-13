@@ -28,12 +28,6 @@ import {
   parseUnsupportedParamFromError,
 } from '@/services/llmContextLimit';
 import {
-  isReasoningMandatoryMessage,
-  isReasoningRequired,
-  MINIMUM_REASONING_EFFORT,
-  recordReasoningRequired,
-} from '@/services/reasoningRequiredCache';
-import {
   getRetryAfterDelayMs,
   hasRetryableMessage,
   isRetryableNetworkCode,
@@ -1281,73 +1275,6 @@ async function retryWithoutSamplingParams<T>(
   return { result };
 }
 
-/**
- * Re-issue a request that a provider rejected because it REQUIRES reasoning
- * ("Reasoning is mandatory for this endpoint and cannot be disabled") with the
- * lowest real effort, and remember the model so later calls skip the failure.
- * Locopilot sends `effort: 'none'` for every call whose level is `off`, which
- * is the default for compaction. Without this, auto-compaction failed on such
- * models and a sub-agent over its window was stopped. One retry; a failed
- * retry returns `null` and the caller throws the ORIGINAL error.
- */
-async function retryWithReasoningEnabled<T>(
-  ctx: LlmRequestContext,
-  model: string,
-  payload: ResponseCreateParamsBase,
-  err: unknown,
-  signal: AbortSignal | undefined,
-  send: (payload: ResponseCreateParamsBase) => Promise<T>
-): Promise<SamplingRetryResult<T> | null> {
-  if (!(err instanceof OpenAI.APIError) || err.status !== 400 || signal?.aborted) {
-    return null;
-  }
-  if (payload.reasoning?.effort !== 'none') {
-    return null;
-  }
-  const upstream = pickUpstreamError(err);
-  const message = `${upstream.upstreamMessage ?? ''} ${err.message ?? ''}`;
-  if (!isReasoningMandatoryMessage(message)) {
-    return null;
-  }
-  let result: T;
-  try {
-    result = await send({
-      ...payload,
-      reasoning: { effort: MINIMUM_REASONING_EFFORT, summary: 'auto' },
-    } as ResponseCreateParamsBase);
-  } catch {
-    return null;
-  }
-  recordReasoningRequired(ctx.baseUrl, model, ctx.provider ?? 'openai-compatible');
-  debugLog.diagnostic({
-    layer: 'adapter',
-    phase: 'reasoning_required_retry',
-    requestId: ctx.requestId,
-    model,
-    baseUrl: ctx.baseUrl,
-    effort: MINIMUM_REASONING_EFFORT,
-  });
-  return { result };
-}
-
-/**
- * Params with reasoning raised to the minimum for a model already known to
- * require it, so the failed first attempt is not repeated on every call.
- */
-function withKnownReasoningRequirement<P extends ChatParams>(ctx: LlmRequestContext, params: P): P {
-  const off =
-    params.reasoningEffort === 'off' ||
-    (params.reasoningEffort === undefined && params.think === false);
-  if (
-    !off ||
-    !isReasoningRequired(ctx.baseUrl, params.model, ctx.provider ?? 'openai-compatible')
-  ) {
-    return params;
-  }
-  const { think: _think, ...rest } = params;
-  return { ...rest, reasoningEffort: MINIMUM_REASONING_EFFORT } as unknown as P;
-}
-
 export function buildResponseParams(
   params: ChatParams,
   stream: boolean,
@@ -1404,7 +1331,7 @@ export function buildResponseParams(
       ...(effort === 'none' ? {} : { summary: 'auto' as const }),
     };
   } else if (params.think !== undefined) {
-    // Fallback for the boolean Ollama-style Thinking toggle.
+    // Fallback for a caller's own `think` flag (web-page compaction).
     // Unlike the previous Chat Completions path, the Responses API supports
     // reasoning alongside function tools, so we do not suppress it when tools
     // are present. `false` explicitly disables reasoning with `effort: 'none'`.
@@ -1491,7 +1418,7 @@ async function sendOpenAICompatibleChat(
 
   // Non-streaming path.
   const effectiveParams: ChatParams = {
-    ...withKnownReasoningRequirement(ctx, params),
+    ...params,
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
   const payload = buildResponseParams(effectiveParams, false, {
@@ -1524,9 +1451,14 @@ async function sendOpenAICompatibleChat(
           requestOptions as Parameters<typeof client.responses.create>[1]
         )
       );
-    const retried =
-      (await retryWithReasoningEnabled(ctx, params.model, payload, err, signal, sendOnce)) ??
-      (await retryWithoutSamplingParams(ctx, params.model, payload, err, signal, sendOnce));
+    const retried = await retryWithoutSamplingParams(
+      ctx,
+      params.model,
+      payload,
+      err,
+      signal,
+      sendOnce
+    );
     if (retried) {
       return toChatApiResponse(retried.result as Response);
     }
@@ -1542,7 +1474,7 @@ async function* sendOpenAICompatibleChatStream(
 ): AsyncGenerator<ChatApiResponse> {
   const client = buildClient(ctx);
   const effectiveParams: StreamChatParams = {
-    ...withKnownReasoningRequirement(ctx, params),
+    ...params,
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
   const payload = buildResponseParams(effectiveParams, true, {
@@ -1589,9 +1521,14 @@ async function* sendOpenAICompatibleChatStream(
           ) as unknown as Promise<Stream<ResponseStreamEvent>>
       );
     };
-    const retried =
-      (await retryWithReasoningEnabled(ctx, params.model, payload, err, params.signal, sendOnce)) ??
-      (await retryWithoutSamplingParams(ctx, params.model, payload, err, params.signal, sendOnce));
+    const retried = await retryWithoutSamplingParams(
+      ctx,
+      params.model,
+      payload,
+      err,
+      params.signal,
+      sendOnce
+    );
     if (!retried) {
       // Final-failure debug dump only — retry already logged each attempt.
       await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);

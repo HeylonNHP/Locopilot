@@ -96,7 +96,6 @@ import {
   toolRegistry,
 } from '@/tools/toolRegistry';
 import { WorkingDirectoryScope } from '@/tools/workingDirectory';
-import { forwardableReasoningEffort } from '@/types/chatConfig';
 
 function isInterruptOrAbort(signal?: AbortSignal): boolean {
   return signal?.aborted === true;
@@ -545,8 +544,10 @@ async function autoCompactSubAgentIfNeeded(
           signal,
           // The compaction model's own reasoning effort, inherited from the
           // parent's compaction setting (NOT the sub-agent's `reasoningEffort`,
-          // which is the main model's level). 'off' is normalised away here.
-          reasoningEffort: forwardableReasoningEffort(config.compactionReasoningEffort),
+          // which is the main model's level).
+          ...(config.compactionReasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: config.compactionReasoningEffort }),
           // Live compaction speed — the route forwards reportTps to the client,
           // so the t/s badge keeps updating while the sub-agent compacts.
           onTps: (tps: number) => {

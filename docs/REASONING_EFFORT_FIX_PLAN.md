@@ -1,7 +1,7 @@
 # Reasoning effort fixes — plan
 
-Status: **phase 1 built** (2026-12-13), data checked live, dropdowns not yet seen in a browser; phases 2 to 5
-proposed. Branch: `dev`.
+Status (2026-12-13): **phases 1 to 4 built** on `dev`. Phases 1 and 3 were
+checked live, 2 and 4 were not. Phase 5 is proposed.
 
 The evidence for every defect below is in `CONFIRMATIONS.md`, entries C-054
 (open) and C-055 (confirmed).
@@ -16,9 +16,9 @@ The evidence for every defect below is in `CONFIRMATIONS.md`, entries C-054
 | Phase | Fixes                                                      | Main files                                                                             | Needs a decision |
 | ----- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------- |
 | 1     | Dropdowns offer levels a model does not take               | new level-discovery service, `/api/models`, `ReasoningEffortSelector`, `SettingsModal` | No               |
-| 2     | Unsupported levels: fail with the error (owner's decision) | `openaiCompatibleAdapter.ts`, `reasoningRequiredCache.ts`                              | Yes              |
+| 2     | Unsupported levels: fail with the error (owner's decision) | `openaiCompatibleAdapter.ts`, `reasoningRequiredCache.ts`                              | No               |
 | 3     | Ollama ignores every level                                 | `ollamaAdapter.ts`                                                                     | No               |
-| 4     | "Off" means different things on different calls            | `chatConfig.ts`, chat / compact / title routes, `subAgentTool.ts`                      | **Yes**          |
+| 4     | "Off" means different things on different calls            | `chatConfig.ts`, chat / compact / title routes, `subAgentTool.ts`                      | No               |
 | 5     | Prompt-loop judge and critic get no level (optional)       | `promptLoop.ts`, chat route                                                            | **Yes**          |
 
 Each phase can ship without the others. Phase 3 uses Phase 1's lists when
@@ -44,11 +44,10 @@ that, so it can be removed.
   (XHigh hidden for Ollama). This covers a failed request, a provider or older
   server without the field, and an unloaded llama.cpp model. A failure never
   empties or disables a dropdown.
-- When the list is known, show only those levels, plus Off.
-- Offer `none` unless the model cannot turn reasoning off (`mandatory: true`, or
-  an Ollama list without `false`). llama.cpp's list omits `off`, but `none` was
-  accepted, so it stays. A model that is `mandatory` but publishes no list gets
-  the placeholder.
+- When the list is known, show only those levels, plus Off if reasoning can be
+  switched off. `none` is not offered: it is the same as Off.
+- Reasoning cannot be switched off when `mandatory: true`, or an Ollama list is
+  without `false`. llama.cpp can.
 - Ollama: XHigh is shown when the list has it (`beam`, `minimax-m3.1-flash`).
 - A list that names no level (on/off only) gets the placeholder.
 - A saved level that is not in the list stays selectable, marked "(not supported
@@ -59,8 +58,8 @@ that, so it can be removed.
 **Tests:** `tests/reasoning-levels.test.mjs`: one parser case per source shape;
 no list and failed requests; the mandatory and Ollama cases.
 
-**Done when (live):** the dropdown for a loaded `Qwen4` shows Off, None, Low,
-High and XHigh, and an NVIDIA model shows the full list.
+**Done when (live):** the dropdown for a loaded `Qwen4` shows Off, Low, High and
+XHigh, and an NVIDIA model shows the full list.
 
 ## Phase 2 — Unsupported levels fail with an error
 
@@ -70,11 +69,10 @@ before sending or on retry. The level-mapping work planned here is dropped, so
 llama.cpp keeps answering 400 to Minimal, Medium and Max on `Qwen4`; its message
 names the supported levels.
 
-**Still open:** the existing mandatory-reasoning retry
-(`retryWithReasoningEnabled`, built 2026-12-09) swaps `none` for `low`. Keep it,
-so compaction works on such models, or remove it so they fail too? If it stays,
-`withKnownReasoningRequirement` should treat `none` like `off`, which saves a
-rejected request each time.
+**Done 2026-12-13.** The mandatory-reasoning retry (`low` in place of `none`,
+built 2026-12-09) is removed too, as is web-page summarising's retry without
+the reasoning flag. A model that requires reasoning now fails on
+Off with the provider's error, including during auto-compaction.
 
 ## Phase 3 — Ollama top-level `think`
 
@@ -98,36 +96,19 @@ Ollama. Live, Ollama Cloud rejected `minimal` and `xhigh` on `gpt-oss:20b` with
 output tokens at `low` than at `high`, and a non-thinking model still answers
 with a level selected.
 
-## Phase 4 — One meaning for "Off" (decision needed)
+## Phase 4 — One meaning for "Off"
 
-Today "Off" sends `medium` or `think: true` on the main chat (through the
-Thinking toggle), `none` or nothing from sub-agents, and nothing from
-compaction. `chatConfig.ts` says Off is forced off;
-`docs/PER_CONVERSATION_REASONING_PLAN.md` says it is normalised away at the
-adapter boundary.
+**Built 2026-12-13.** The owner chose: off is off, and the Thinking checkbox is
+removed.
 
-**Question for the owner:** which should Off mean?
+- Both adapters treat `off` as off: `reasoning.effort: "none"` or `think: false`.
+  Every call passes its level straight through; `forwardableReasoningEffort` is
+  gone.
+- A compaction or title with no saved level is off, not the model's default.
+- The dropdowns do not offer Off for a model that cannot switch reasoning off. A saved Off stays selected, marked.
+- `thinkingEnabled` is still accepted by `PUT /api/config` and ignored.
 
-- **A (recommended): explicit off on every call.** Off does what its label says.
-  The Thinking toggle then has no effect and is removed. Users on default
-  settings lose the `medium` / `think: true` they get on the main chat today,
-  and request bytes change once, which resets the prompt cache.
-- **B: "follow the Thinking toggle" on every call,** including sub-agents,
-  compaction and titles. Nothing changes for the main chat, but the label should
-  say something other than "Off", and only None is a true off.
-
-Work for A: `forwardableReasoningEffort` maps `off` to `none`; sub-agents and
-both title paths use it too; remove the toggle; change the assertion in
-`tests/compact-budget.test.mjs` that expects `off` → `undefined`.
-
-Work for B: one shared helper resolves (level, toggle) and every call site uses
-it; sub-agents, compaction and titles receive the toggle.
-
-Either way, fix the comment in `contentCompactor.ts` that says `think: false`
-sends `low` (it sends `none`).
-
-**Done when:** a test captures the request from the main chat, a sub-agent,
-compaction and both title paths, and all agree for every level.
+Covered by `tests/reasoning-off.test.mjs`. Not checked live.
 
 ## Phase 5 (optional) — Prompt-loop judge and critic
 

@@ -59,8 +59,8 @@ function stripImagesFromMessages(messages: ChatMessage[]): ChatMessage[] {
  * The value of Ollama's top-level `think` field, the only place it reads a
  * level from (`options` has no such key and drops it).
  *
- * A level is sent as picked; `none` is `false`. With no level, or `off`, the
- * Thinking toggle decides. A level the model does not take is Ollama's to
+ * A level is sent as picked; `off` and `none` are `false`. With no level, a
+ * caller's own `think` flag applies. A level the model does not take is Ollama's to
  * reject: Ollama Cloud answers 400 `invalid think value` (seen 2026-12-13 with
  * `minimal` and `xhigh` on `gpt-oss:20b`).
  */
@@ -68,8 +68,8 @@ export function ollamaThinkValue(
   reasoningEffort: ReasoningEffort | undefined,
   think: boolean | undefined
 ): ReasoningEffort | boolean | undefined {
-  if (reasoningEffort === undefined || reasoningEffort === 'off') return think;
-  return reasoningEffort === 'none' ? false : reasoningEffort;
+  if (reasoningEffort === undefined) return think;
+  return reasoningEffort === 'off' || reasoningEffort === 'none' ? false : reasoningEffort;
 }
 
 function buildChatPayload(params: ChatParams, stream: boolean) {

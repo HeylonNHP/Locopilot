@@ -492,7 +492,6 @@ export function useDataLoaders(refs: StableRefs) {
             // already exists keeps the model of its own.
             defaultModel: config.model || config.lastModel || '',
             yolo: config.yolo ?? state.yolo,
-            thinkingEnabled: config.thinkingEnabled ?? state.thinkingEnabled,
             // The global DEFAULTS a new conversation starts with. A
             // conversation's own level belongs to its row, so it is
             // deliberately not set here.

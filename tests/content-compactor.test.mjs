@@ -148,21 +148,21 @@ describe('compact: retrying a transient failure', () => {
     expect(result.reason).toMatch(/429/);
   });
 
-  test('a 400 is not backed off and retried (only the existing reasoning-flag re-send happens)', async () => {
+  test('a 400 is sent once, with reasoning off, and the page names the error', async () => {
     const delays = [];
     const { calls, streamChat } = scripted([failing(statusError(400))]);
-    await compactor(streamChat, {
+    const result = await compactor(streamChat, {
       sleep: async (ms) => {
         delays.push(ms);
         return false;
       },
     }).compact(PAGE);
-    // `think: false` is dropped and the request re-sent once, whatever the
-    // 400 says (streamCompactionResponse); the backoff retry never fires.
-    expect(calls).toHaveLength(2);
+    // No re-send without the reasoning flag: the model's default would apply.
+    expect(calls).toHaveLength(1);
     expect(calls[0].think).toBe(false);
-    expect(calls[1].think).toBeUndefined();
     expect(delays).toEqual([]);
+    expect(result.outcome).toBe('truncated');
+    expect(result.reason).toMatch(/400/);
   });
 
   test('an OpenAI-compatible provider is not retried here: its adapter already retried', async () => {

@@ -37,7 +37,6 @@ export interface StableRefs {
   providersRef: WritableRef<ProviderConfig[]>;
   activeProviderIdRef: WritableRef<string | null>;
   yoloRef: WritableRef<boolean>;
-  thinkingEnabledRef: WritableRef<boolean>;
   reasoningEffortRef: WritableRef<ReasoningEffort | null>;
   compactionReasoningEffortRef: WritableRef<ReasoningEffort | null>;
   /**
@@ -88,7 +87,6 @@ interface StableRefsInput {
   providers: ProviderConfig[];
   activeProviderId: string | null;
   yolo: boolean;
-  thinkingEnabled: boolean;
   reasoningEffort: ReasoningEffort | null;
   compactionReasoningEffort: ReasoningEffort | null;
   compaction: CompactionSelection;
@@ -119,7 +117,6 @@ export function useStableRefs(state: StableRefsInput): StableRefs {
   const providersRef = useRef(state.providers);
   const activeProviderIdRef = useRef(state.activeProviderId);
   const yoloRef = useRef(state.yolo);
-  const thinkingEnabledRef = useRef(state.thinkingEnabled);
   const reasoningEffortRef = useRef(state.reasoningEffort);
   const compactionReasoningEffortRef = useRef(state.compactionReasoningEffort);
   const compactionRef = useRef(state.compaction);
@@ -177,9 +174,6 @@ export function useStableRefs(state: StableRefsInput): StableRefs {
     yoloRef.current = state.yolo;
   }, [state.yolo]);
   useEffect(() => {
-    thinkingEnabledRef.current = state.thinkingEnabled;
-  }, [state.thinkingEnabled]);
-  useEffect(() => {
     chatTimeoutMsRef.current = state.chatTimeoutMs;
   }, [state.chatTimeoutMs]);
   useEffect(() => {
@@ -211,7 +205,6 @@ export function useStableRefs(state: StableRefsInput): StableRefs {
       providersRef,
       activeProviderIdRef,
       yoloRef,
-      thinkingEnabledRef,
       reasoningEffortRef,
       compactionReasoningEffortRef,
       compactionRef,

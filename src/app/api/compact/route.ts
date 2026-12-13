@@ -32,11 +32,7 @@ import {
   legacyCompactionFallbackModel,
 } from '@/services/sessionSelection';
 import { getAgentWorkingDirectory } from '@/tools/workingDirectory';
-import {
-  forwardableReasoningEffort,
-  isReasoningEffort,
-  type ReasoningEffort,
-} from '@/types/chatConfig';
+import { isReasoningEffort, type ReasoningEffort } from '@/types/chatConfig';
 
 export const dynamic = 'force-dynamic';
 
@@ -317,14 +313,9 @@ export async function POST(request: NextRequest): Promise<Response> {
             sendEvent('compact_progress', { message });
           },
           signal: request.signal,
-          // 'off' is the UI default and means "no explicit level"; only
-          // forward an explicit reasoning level so the adapter applies its
-          // own default mapping. Mirrors the chat route's convention. The
-          // body's pin wins; a conversation that inherits falls back to the
-          // saved default.
-          reasoningEffort: forwardableReasoningEffort(
-            compactionReasoningEffort ?? config?.compactionReasoningEffort
-          ),
+          // The body's pin wins; a conversation that inherits falls back to
+          // the saved default, and with neither, reasoning is off.
+          reasoningEffort: compactionReasoningEffort ?? config?.compactionReasoningEffort ?? 'off',
           // Live compaction speed for the t/s badge.
           onTps: (tps: number) => {
             sendEvent('status', { phase: 'compacting', tps });

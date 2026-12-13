@@ -695,7 +695,6 @@ export function useChatStream(
         baseUrl: refs.baseUrlRef.current,
         sessionId: originSessionId,
         yolo: refs.yoloRef.current,
-        think: refs.thinkingEnabledRef.current,
         // The conversation's OWN level. When it is null (it inherits the
         // global default) the field is OMITTED, so the server's own
         // body -> config resolution decides — the client does not repeat

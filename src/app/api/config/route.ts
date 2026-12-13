@@ -41,6 +41,8 @@ const KNOWN_TOP_KEYS: Set<string> = new Set([
   'numCtx',
   'chatTimeoutMs',
   'yolo',
+  // The removed Thinking checkbox. Accepted and ignored, so a tab opened
+  // before the change can still save.
   'thinkingEnabled',
   'reasoningEffort',
   'compactionReasoningEffort',
@@ -194,13 +196,6 @@ function validateConfig(
       return { ok: false, error: "Invalid config: 'yolo' must be a boolean" };
     }
     out.yolo = input.yolo;
-  }
-
-  if ('thinkingEnabled' in input) {
-    if (typeof input.thinkingEnabled !== 'boolean') {
-      return { ok: false, error: "Invalid config: 'thinkingEnabled' must be a boolean" };
-    }
-    out.thinkingEnabled = input.thinkingEnabled;
   }
 
   if ('reasoningEffort' in input) {

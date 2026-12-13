@@ -18,13 +18,10 @@ export type LlmProvider = 'ollama' | 'openai-compatible';
  *   - 'max'   → 'max'     (Ollama-only highest level; OpenAI-compatible
  *                        providers cap at 'xhigh')
  *
- * Distinct from `thinkingEnabled` (a boolean) which maps to Ollama's
- * `think` field. The two coexist. For OpenAI-compatible providers the
- * level maps to `reasoning_effort`; for Ollama it is sent as picked in the
- * top-level `think` field (see `ollamaThinkValue`).
- * Defaults to 'off' (which resolves to 'none') so models with reasoning
- * on by default (e.g. gpt-5.6-luna on the Airia gateway) are not silently
- * forced into reasoning when called with tools.
+ * The level is the only reasoning control: `off` and `none` both switch
+ * reasoning off, on every call. OpenAI-compatible providers receive the level
+ * as `reasoning.effort`, Ollama in its top-level `think` field. 'off' is the
+ * default.
  */
 export const REASONING_EFFORTS = [
   'off',
@@ -54,27 +51,6 @@ export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
 /** Type guard: is `value` a valid reasoning-effort level? */
 export function isReasoningEffort(value: unknown): value is ReasoningEffort {
   return typeof value === 'string' && (REASONING_EFFORTS as readonly string[]).includes(value);
-}
-
-/**
- * Normalises a configured reasoning effort into the value that may be
- * forwarded to a provider adapter.
- *
- * WHY: 'off' is the UI default and means "no explicit level" — the adapter
- * should apply its own default mapping rather than being told 'none'. Sending
- * an explicit level for a default would also change the request bytes (and
- * with them the prompt cache) for every user who never touched the setting.
- * `undefined` and 'off' both collapse to `undefined`; every other level is
- * forwarded unchanged.
- *
- * This is a function rather than an inline ternary because the same
- * normalisation is repeated at every compaction call site, and three copies of
- * a rule are three chances for one of them to drift.
- */
-export function forwardableReasoningEffort(
-  value: ReasoningEffort | undefined
-): ReasoningEffort | undefined {
-  return value === undefined || value === 'off' ? undefined : value;
 }
 
 /**
@@ -181,7 +157,6 @@ export interface Config {
   numCtx?: number;
   chatTimeoutMs?: number;
   yolo?: boolean;
-  thinkingEnabled?: boolean;
   /**
    * The reasoning effort a NEW conversation starts with, and the level a
    * conversation that has not pinned its own inherits. The conversation on
@@ -198,14 +173,9 @@ export interface Config {
    *   - 'low'    → 'low'
    *   - 'medium' → 'medium'
    *   - 'high'   → 'high'
-   *   - 'xhigh'  → 'xhigh'  (OpenAI-compatible cap; Ollama treats as 'max')
+   *   - 'xhigh'  → 'xhigh'
    *   - 'max'    → 'max'    (Ollama-only highest level)
-   *
-   * Distinct from `thinkingEnabled` (a boolean) which maps to Ollama's
-   * `think` field. The two coexist.
-   * Defaults to 'off' (which resolves to 'none') so models with reasoning
-   * on by default (e.g. gpt-5.6-luna on the Airia gateway) are not silently
-   * forced into reasoning when called with tools.
+   * Defaults to 'off', which switches reasoning off.
    */
   reasoningEffort?: ReasoningEffort;
   /**

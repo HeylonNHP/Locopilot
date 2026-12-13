@@ -41,7 +41,6 @@ export function buildFreshConfig(): Config {
     numCtx: FRESH_CONFIG_NUM_CTX,
     chatTimeoutMs: DEFAULT_OLLAMA_CHAT_TIMEOUT_MS,
     yolo: false,
-    thinkingEnabled: true,
     promptTimestamps: true,
     citeSources: true,
     redactSecrets: true,

@@ -1,9 +1,7 @@
 /**
- * A provider that REQUIRES reasoning answers 400 "Reasoning is mandatory for
- * this endpoint and cannot be disabled" to `reasoning.effort: 'none'`. Locopilot
- * sends that for every call whose level is `off` (the compaction default), so
- * auto-compaction failed and a sub-agent over its window was stopped. The
- * adapter re-issues the request once at the lowest real effort and remembers.
+ * A provider that REQUIRES reasoning answers 400 to `reasoning.effort: 'none'`.
+ * Off is off (owner's decision): the request is not re-issued at another level,
+ * and the provider's error reaches the caller.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from '@jest/globals';
@@ -12,10 +10,6 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 
 import { openaiCompatibleAdapter } from '../src/services/adapters/openaiCompatibleAdapter.ts';
-import {
-  clearReasoningRequiredCache,
-  isReasoningMandatoryMessage,
-} from '../src/services/reasoningRequiredCache.ts';
 
 const MODEL = 'reasoning-only';
 const DUMP_DIR = path.join(process.cwd(), 'logs', 'debug-dumps');
@@ -67,7 +61,6 @@ beforeAll(async () => {
 
 afterEach(() => {
   bodies.length = 0;
-  clearReasoningRequiredCache();
 });
 
 afterAll(async () => {
@@ -97,53 +90,21 @@ async function quietly(fn) {
   }
 }
 
-describe('isReasoningMandatoryMessage', () => {
-  test.each([
-    ['400 Reasoning is mandatory for this endpoint and cannot be disabled', true],
-    ['reasoning is required', true],
-    ['Reasoning cannot be disabled for this model', true],
-    ['The upstream provider rejected the request as invalid.', false],
-    ['temperature is not supported', false],
-  ])('%s', (message, expected) => {
-    expect(isReasoningMandatoryMessage(message)).toBe(expected);
-  });
-});
-
 describe('a model that requires reasoning', () => {
-  test('an `off` request is re-issued once at effort low and that answer is returned', async () => {
-    const response = await quietly(() => openaiCompatibleAdapter.sendChat(ctx(), params('off')));
-    expect(response.message.content).toBe('ok');
-    expect(bodies).toHaveLength(2);
-    expect(bodies[0].reasoning.effort).toBe('none');
-    expect(bodies[1].reasoning.effort).toBe('low');
+  test('an `off` request fails with the provider message, sent once', async () => {
+    await quietly(() =>
+      expect(openaiCompatibleAdapter.sendChat(ctx(), params('off'))).rejects.toThrow(MESSAGE)
+    );
+    expect(bodies.map((body) => body.reasoning.effort)).toEqual(['none']);
   });
 
-  test('the next call goes straight to effort low', async () => {
-    await quietly(() => openaiCompatibleAdapter.sendChat(ctx(), params('off')));
-    bodies.length = 0;
-    await quietly(() => openaiCompatibleAdapter.sendChat(ctx(), params('off')));
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0].reasoning.effort).toBe('low');
-  });
-
-  test('a request that already asks for reasoning is not touched', async () => {
-    await quietly(() => openaiCompatibleAdapter.sendChat(ctx(), params('high')));
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0].reasoning.effort).toBe('high');
-  });
-
-  test('the streaming path re-issues too', async () => {
-    await quietly(async () => {
-      try {
-        for await (const _chunk of openaiCompatibleAdapter.sendChatStream(ctx(), params('off'))) {
-          // drain
-        }
-      } catch {
-        // the fake provider does not speak SSE
+  test('the streaming path fails the same way', async () => {
+    const drain = async () => {
+      for await (const _chunk of openaiCompatibleAdapter.sendChatStream(ctx(), params('off'))) {
+        // drain
       }
-    });
-    expect(bodies).toHaveLength(2);
-    expect(bodies[1].reasoning.effort).toBe('low');
-    expect(bodies[1].stream).toBe(true);
+    };
+    await quietly(() => expect(drain()).rejects.toThrow(MESSAGE));
+    expect(bodies).toHaveLength(1);
   });
 });

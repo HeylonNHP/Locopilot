@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  displayedEffort,
   levelsFromLlamaCppCaps,
   levelsFromOllamaThinking,
   levelsFromOpenRouterReasoning,
@@ -17,7 +18,7 @@ import {
 } from '../src/services/reasoningLevels.ts';
 
 const values = (options) => options.map((o) => o.value);
-const ALL = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const ALL = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 describe('parsers', () => {
   test.each([
@@ -66,13 +67,32 @@ describe('dropdown options', () => {
     );
   });
 
-  test('with a list, Off plus what the model takes, in canonical order', () => {
+  test('with a list, what the model takes, in canonical order', () => {
     const options = reasoningEffortOptions({
       levels: { efforts: ['xhigh', 'low'], canDisable: false },
       provider: 'ollama',
       selected: 'low',
     });
-    expect(values(options)).toEqual(['off', 'low', 'xhigh']);
+    expect(values(options)).toEqual(['low', 'xhigh']);
+  });
+
+  test('a model that cannot switch reasoning off marks a saved Off', () => {
+    const options = reasoningEffortOptions({
+      levels: { efforts: ['low'], canDisable: false },
+      provider: 'ollama',
+      selected: 'off',
+    });
+    expect(options[0]).toEqual({ value: 'off', label: 'Off (not supported by this model)' });
+  });
+
+  test('a saved None is shown as Off, which is the only way to switch off', () => {
+    const options = reasoningEffortOptions({
+      levels: undefined,
+      provider: 'openai-compatible',
+      selected: 'none',
+    });
+    expect(values(options)).not.toContain('none');
+    expect(displayedEffort('none')).toBe('off');
   });
 
   test('a saved level the model does not take stays selectable and says so', () => {
@@ -81,7 +101,7 @@ describe('dropdown options', () => {
       provider: 'openai-compatible',
       selected: 'medium',
     });
-    expect(values(options)).toEqual(['off', 'none', 'low', 'medium', 'high']);
+    expect(values(options)).toEqual(['off', 'low', 'medium', 'high']);
     expect(options.find((o) => o.value === 'medium').label).toBe(
       'Medium (not supported by this model)'
     );

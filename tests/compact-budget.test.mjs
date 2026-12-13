@@ -97,7 +97,6 @@ import {
   countSummarisationPromptTokens,
 } from '../src/services/compact/summarize.ts';
 import { countMessageTokens, countTextTokens } from '../src/services/tokenizer.ts';
-import { forwardableReasoningEffort } from '../src/types/chatConfig.ts';
 import { computeRecentFilesBudget } from './helpers/recentFilesBudget.mjs';
 
 const MODEL = 'gpt-4o';
@@ -1396,16 +1395,6 @@ describe('the retry pass knows the system prompt', () => {
   // holds the returned stats to the returned messages plus the system prompt. A
   // retry that forgot to forward the number, or a count that left it out, fails
   // those.
-});
-
-describe('the reasoning effort forwarded to the summariser', () => {
-  test("the UI default 'off' is never forwarded", () => {
-    expect(forwardableReasoningEffort(undefined)).toBeUndefined();
-    expect(forwardableReasoningEffort('off')).toBeUndefined();
-    expect(forwardableReasoningEffort('high')).toBe('high');
-    expect(forwardableReasoningEffort('none')).toBe('none');
-    expect(forwardableReasoningEffort('max')).toBe('max');
-  });
 });
 
 describe('the retired 92 % gate and the measurement cost', () => {
