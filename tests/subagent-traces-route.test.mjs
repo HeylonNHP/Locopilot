@@ -30,6 +30,9 @@ const replyTextOf = (trace) =>
 
 const MODEL = 'test-model';
 const SUBAGENT_TEXT = 'SUBAGENT-FOUND-IT';
+/** What the sub-agent's `read_file` call reads, so its tool card has a real result. */
+const NOTE_TEXT = 'NOTE-CONTENT-FOR-THE-CARD';
+let notePath;
 const FINAL_TEXT = 'ALL-DONE';
 
 let scratch;
@@ -38,6 +41,8 @@ let baseUrl;
 let POST;
 let POST_COMPACT;
 let loadSessionMessages;
+let applySubagentStepEvent;
+let withoutSubagentTraces;
 let requests;
 
 /** The scripted provider: told apart by what the request carries. */
@@ -64,15 +69,26 @@ function reply(body) {
       ],
     };
   }
-  if (last?.role === 'tool') return { content: FINAL_TEXT };
-  if (!toolNames.includes('run_subagents') && toolNames.length > 0) {
-    return { content: SUBAGENT_TEXT };
+  // A sub-agent (its request carries tools, but not run_subagents) first reads
+  // a file — a real, read-only tool, so its trace has a tool card — and then
+  // answers.
+  const isSubagent = !toolNames.includes('run_subagents') && toolNames.length > 0;
+  if (isSubagent && last?.role === 'user') {
+    return {
+      tool_calls: [
+        { id: 'call_read_1', function: { name: 'read_file', arguments: { path: notePath } } },
+      ],
+    };
   }
+  if (isSubagent) return { content: SUBAGENT_TEXT };
+  if (last?.role === 'tool') return { content: FINAL_TEXT };
   return { content: 'T' };
 }
 
 beforeAll(async () => {
   scratch = enterScratchCwd('locopilot-traces-route');
+  notePath = path.join(scratch.dir, 'note.txt');
+  fs.writeFileSync(notePath, NOTE_TEXT);
   requests = [];
   server = createServer((req, res) => {
     const chunks = [];
@@ -119,6 +135,8 @@ beforeAll(async () => {
   ({ POST } = await import('../src/app/api/chat/route.ts'));
   ({ POST: POST_COMPACT } = await import('../src/app/api/compact/route.ts'));
   ({ loadSessionMessages } = await import('../src/services/history.ts'));
+  ({ applySubagentStepEvent } = await import('../src/services/subagentSteps.ts'));
+  ({ withoutSubagentTraces } = await import('../src/app/lib/requestMessages.ts'));
 });
 
 afterAll(async () => {
@@ -199,6 +217,70 @@ describe('a turn that calls run_subagents', () => {
     expect(tool.tool_call_id).toBe(callId);
   });
 
+  test('the sub-agent’s tool call is saved as a card with its full result', () => {
+    const tool = saved.find((message) => message.role === 'tool');
+    const card = tool.subagentTraces[0].steps.find((step) => step.kind === 'tool');
+    expect(card).toMatchObject({ kind: 'tool', turn: 1, callId: '1.0', name: 'read_file' });
+    expect(JSON.parse(card.arguments)).toStrictEqual({ path: notePath });
+    expect(card.result.isError).toBe(false);
+    expect(card.result.text).toContain(NOTE_TEXT);
+  });
+
+  test('the trace the page built from the live events equals the saved trace', () => {
+    // The page applies every sub-agent event with the same rule the server
+    // used for the saved trace; rebuilding it here must give the same steps.
+    const callId = events.find(([event]) => event === 'tool_call')?.[1]?.toolCallId;
+    let live = [];
+    for (const [event, data] of events) {
+      if (data?.toolCallId !== callId || data?.agentId !== 'researcher') continue;
+      let step;
+      switch (event) {
+        case 'subagent_chunk': {
+          step = { kind: 'chunk', type: data.type, text: data.text, turn: data.turn };
+
+          break;
+        }
+        case 'subagent_output': {
+          step = {
+            kind: 'line',
+            text: data.message,
+            turn: data.turn,
+            ...(data.tone ? { tone: data.tone } : {}),
+            ...(data.nestedCallId === undefined ? {} : { callId: data.nestedCallId }),
+          };
+
+          break;
+        }
+        case 'subagent_tool_call': {
+          step = {
+            kind: 'toolStart',
+            callId: data.nestedCallId,
+            name: data.name,
+            arguments: data.arguments,
+            turn: data.turn,
+          };
+
+          break;
+        }
+        case 'subagent_tool_result': {
+          step = { kind: 'toolResult', callId: data.nestedCallId, result: data.result };
+
+          break;
+        }
+        case 'clear_subagent': {
+          step = { kind: 'dropTurn', turn: data.dropTurn };
+
+          break;
+        }
+        // No default
+      }
+      if (step) live = applySubagentStepEvent(live, step);
+    }
+    const tool = saved.find((message) => message.role === 'tool');
+    expect(live.some((step) => step.kind === 'tool')).toBe(true);
+    expect(tool.subagentTraces[0].steps).toStrictEqual(live);
+  });
+
   test('the saved order is user, call, result, answer — no separate log row', () => {
     expect(saved.map((message) => message.role)).toStrictEqual([
       'user',
@@ -213,6 +295,32 @@ describe('a turn that calls run_subagents', () => {
     const sent = JSON.stringify(requests);
     expect(sent).not.toContain('subagentTraces');
   });
+});
+
+describe('a later turn posted WITHOUT the traces (what the page sends)', () => {
+  // The page no longer sends sub-agent traces back (`withoutSubagentTraces`):
+  // they can hold whole web pages, and the route keeps its own saved copy of
+  // every message it already has. This pins that the saved trace survives.
+  test('the saved trace, tool card included, is still on its call', async () => {
+    const first = await runTurn();
+    const sessionId = first.find(([event]) => event === 'session_created')?.[1]?.sessionId;
+    const turn = loadSessionMessages(sessionId);
+    const before = turn.find((message) => message.role === 'tool').subagentTraces;
+    expect(before[0].steps.some((step) => step.kind === 'tool')).toBe(true);
+
+    const posted = withoutSubagentTraces(turn);
+    expect(posted.some((message) => message.subagentTraces !== undefined)).toBe(false);
+    const events = await runTurn({
+      sessionId,
+      messages: [...posted, { role: 'user', content: 'JUST-ANSWER: thanks' }],
+    });
+    expect(events.some(([event]) => event === 'error')).toBe(false);
+
+    const after = loadSessionMessages(sessionId);
+    expect(after.filter((message) => message.role === 'tool')).toHaveLength(1);
+    expect(after.find((message) => message.role === 'tool').subagentTraces).toStrictEqual(before);
+    expect(after.at(-1)).toMatchObject({ role: 'assistant', content: FINAL_TEXT });
+  }, 60_000);
 });
 
 describe('a manual /compact after that turn', () => {

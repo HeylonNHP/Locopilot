@@ -162,6 +162,86 @@ describe('sub-agent events', () => {
     }
   );
 
+  test('subagent_output carries a tone and a tool card when the server names them', () => {
+    const [action] = actionsFor('subagent_output', {
+      toolCallId: 'call-1',
+      agentId: 'research',
+      message: 'fetching',
+      turn: 2,
+      tone: 'warning',
+      nestedCallId: '2.0',
+    });
+    expect(action).toMatchObject({ tone: 'warning', nestedCallId: '2.0' });
+  });
+
+  test.each([['loud'], [3], [null]])('an unknown tone (%p) is left out', (tone) => {
+    const [action] = actionsFor('subagent_output', {
+      toolCallId: 'call-1',
+      agentId: 'research',
+      message: 'x',
+      tone,
+    });
+    expect(action).not.toHaveProperty('tone');
+  });
+
+  test('subagent_tool_call adds a card and marks the agent active', () => {
+    expect(
+      actionsFor('subagent_tool_call', {
+        toolCallId: 'call-1',
+        agentId: 'research',
+        turn: 2,
+        nestedCallId: '2.0',
+        name: 'web_search',
+        arguments: '{"q":1}',
+      })
+    ).toStrictEqual([
+      {
+        type: 'SUBAGENT_TOOL_CALL',
+        toolCallId: 'call-1',
+        agentId: 'research',
+        nestedCallId: '2.0',
+        name: 'web_search',
+        arguments: '{"q":1}',
+        turn: 2,
+        targetSessionId: 7,
+      },
+      { type: 'SET_ACTIVE_SUBAGENT', agentId: 'research', targetSessionId: 7 },
+    ]);
+  });
+
+  test('subagent_tool_call with no card key adds no card', () => {
+    const actions = actionsFor('subagent_tool_call', {
+      toolCallId: 'call-1',
+      agentId: 'research',
+      name: 'web_search',
+    });
+    expect(actions.map((action) => action.type)).toStrictEqual(['SET_ACTIVE_SUBAGENT']);
+  });
+
+  test('subagent_tool_result sets the result; a malformed one is ignored', () => {
+    const [good] = actionsFor('subagent_tool_result', {
+      toolCallId: 'call-1',
+      agentId: 'research',
+      nestedCallId: '2.0',
+      result: { text: 'found', isError: true, images: 2 },
+    });
+    expect(good).toStrictEqual({
+      type: 'SUBAGENT_TOOL_RESULT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      nestedCallId: '2.0',
+      result: { text: 'found', isError: true, images: 2 },
+      targetSessionId: 7,
+    });
+    const bad = actionsFor('subagent_tool_result', {
+      toolCallId: 'call-1',
+      agentId: 'research',
+      nestedCallId: '2.0',
+      result: { isError: true },
+    });
+    expect(bad.map((action) => action.type)).toStrictEqual(['SET_ACTIVE_SUBAGENT']);
+  });
+
   test('subagent_context is dispatched at once to the owning session', () => {
     const outcome = routeSseEvent(
       'subagent_context',

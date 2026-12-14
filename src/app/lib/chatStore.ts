@@ -9,7 +9,13 @@ import React, {
   useState,
 } from 'react';
 
-import type { SubagentContextUsage, SubagentTrace, ToolCall } from '@/services/llm';
+import type {
+  SubagentContextUsage,
+  SubagentNoticeTone,
+  SubagentToolResult,
+  SubagentTrace,
+  ToolCall,
+} from '@/services/llm';
 import type { ReasoningLevels } from '@/services/reasoningLevels';
 import type { VisionSupportState } from '@/services/visionCache';
 import type { ToolCallArguments } from '@/tools/tools';
@@ -494,6 +500,29 @@ export type ChatAction =
       message: string;
       /** The turn the server filed the line under; absent = the agent's latest. */
       turn?: number;
+      /** A notice's tone; absent = info. */
+      tone?: SubagentNoticeTone;
+      /** The tool card this line is progress of; absent = a notice. */
+      nestedCallId?: string;
+      targetSessionId?: number;
+    }
+  | {
+      type: 'SUBAGENT_TOOL_CALL';
+      toolCallId: string;
+      agentId: string;
+      /** The card's key within the agent (`<turn>.<index>`). */
+      nestedCallId: string;
+      name: string;
+      arguments: string;
+      turn?: number;
+      targetSessionId?: number;
+    }
+  | {
+      type: 'SUBAGENT_TOOL_RESULT';
+      toolCallId: string;
+      agentId: string;
+      nestedCallId: string;
+      result: SubagentToolResult;
       targetSessionId?: number;
     }
   | {
@@ -1402,7 +1431,37 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           kind: 'line',
           text: action.message,
           ...(action.turn === undefined ? {} : { turn: action.turn }),
+          ...(action.tone === undefined ? {} : { tone: action.tone }),
+          ...(action.nestedCallId === undefined ? {} : { callId: action.nestedCallId }),
         })
+      );
+    }
+    case 'SUBAGENT_TOOL_CALL': {
+      // A tool the agent started: a new card, with the same rule the server
+      // used for the saved trace.
+      return withSubagentTrace(
+        state,
+        action.targetSessionId,
+        action.toolCallId,
+        action.agentId,
+        traceStep({
+          kind: 'toolStart',
+          callId: action.nestedCallId,
+          name: action.name,
+          arguments: action.arguments,
+          ...(action.turn === undefined ? {} : { turn: action.turn }),
+        })
+      );
+    }
+    case 'SUBAGENT_TOOL_RESULT': {
+      // The tool finished: its result goes on its card. No card, no change.
+      return withSubagentTrace(
+        state,
+        action.targetSessionId,
+        action.toolCallId,
+        action.agentId,
+        traceStep({ kind: 'toolResult', callId: action.nestedCallId, result: action.result }),
+        false
       );
     }
     case 'SUBAGENT_CONTEXT': {

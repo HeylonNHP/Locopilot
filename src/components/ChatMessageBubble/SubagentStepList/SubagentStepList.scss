@@ -47,3 +47,101 @@
     }
   }
 }
+
+// ── A tool the agent ran (Phase 2) ─────────────────────────────────────
+
+.subagent-tool-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subagent-toggle);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--bg-tool-bubble);
+
+  &-running {
+    border-left-color: var(--color-sky-core);
+  }
+
+  &-done {
+    border-left-color: var(--color-success);
+  }
+
+  &-error {
+    border-left-color: var(--color-error);
+  }
+
+  &-interrupted {
+    border-left-color: var(--color-warning);
+  }
+
+  &-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  &-name {
+    font-family: var(--font-mono);
+    font-weight: 600;
+  }
+
+  &-status,
+  &-images {
+    color: var(--text-secondary);
+  }
+
+  &-error &-status {
+    color: var(--color-error);
+  }
+
+  &-interrupted &-status {
+    color: var(--color-warning);
+  }
+
+  &-toggle {
+    margin-left: auto;
+  }
+
+  &-result-error {
+    color: var(--color-error);
+  }
+}
+
+// A text shown in part until "Show all" (decision D5).
+.subagent-clip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.subagent-clip-text {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.subagent-clip-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.subagent-clip-button,
+.subagent-tool-card-toggle {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-link);
+  font-size: 11px;
+  cursor: pointer;
+  text-decoration: underline;
+}

@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@/app/lib/chatStore';
+import type { SubagentNoticeTone, SubagentToolResult } from '@/services/adapters/llmAdapter';
 import type { CompactStats } from '@/services/compact';
 import type { CompactionSelection } from '@/services/sessionSelection';
 import type { ChatPhase, DoneReason, SubagentChunkType } from '@/services/sseNames';
@@ -85,7 +86,36 @@ export interface SseEventPayloadMap {
    * under (docs/SUBAGENT_BUBBLES_PLAN.md); the page applies the same step rule
    * (`applySubagentStepEvent`), so its trace matches the saved one.
    */
-  subagent_output: { toolCallId: string; agentId: string; message: string; turn: number };
+  subagent_output: {
+    toolCallId: string;
+    agentId: string;
+    message: string;
+    turn: number;
+    /** A notice's tone; absent = info. */
+    tone?: SubagentNoticeTone;
+    /** Present when the line is progress of a tool card (`subagent_tool_call`). */
+    nestedCallId?: string;
+  };
+  /**
+   * A sub-agent started a tool: a new card in its trace. `nestedCallId` is the
+   * card's key within the agent (`<turn>.<index>`, made by the sub-agent
+   * loop), never the provider's call id.
+   */
+  subagent_tool_call: {
+    toolCallId: string;
+    agentId: string;
+    turn: number;
+    nestedCallId: string;
+    name: string;
+    arguments: string;
+  };
+  /** The tool of that card finished. `result.text` is the full text the agent's model read. */
+  subagent_tool_result: {
+    toolCallId: string;
+    agentId: string;
+    nestedCallId: string;
+    result: SubagentToolResult;
+  };
   subagent_chunk: {
     toolCallId: string;
     agentId: string;

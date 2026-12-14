@@ -1,4 +1,5 @@
 import type { ChatAction, DoneReason } from '@/app/lib/chatStore';
+import type { SubagentNoticeTone, SubagentToolResult } from '@/services/adapters/llmAdapter';
 import type { SubagentChunkKind } from '@/services/subagentSteps';
 import type { SseEventPayloadMap } from '@/types/sse';
 
@@ -83,6 +84,21 @@ export interface SseRouteContext {
  */
 function turnOf(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** A notice tone from an event; anything else reads as none (info). */
+function toneOf(value: unknown): SubagentNoticeTone | undefined {
+  return value === 'info' || value === 'warning' || value === 'error' ? value : undefined;
+}
+
+/** A tool result from an event, or `undefined` when it is malformed. */
+function toolResultOf(value: unknown): SubagentToolResult | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { text, isError, images } = value as Record<string, unknown>;
+  if (typeof text !== 'string') return undefined;
+  const result: SubagentToolResult = { text, isError: isError === true };
+  if (typeof images === 'number' && Number.isInteger(images) && images > 0) result.images = images;
+  return result;
 }
 
 /** What the caller has to do after routing an event. */
@@ -259,6 +275,7 @@ export function routeSseEvent(
     case 'subagent_output': {
       const outputAgentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
       const outputTurn = turnOf(data.turn);
+      const outputTone = toneOf(data.tone);
       actions.push(
         {
           type: 'SUBAGENT_OUTPUT',
@@ -266,6 +283,8 @@ export function routeSseEvent(
           agentId: outputAgentId,
           message: typeof data.message === 'string' ? data.message : String(data.message ?? ''),
           ...(outputTurn === undefined ? {} : { turn: outputTurn }),
+          ...(outputTone === undefined ? {} : { tone: outputTone }),
+          ...(typeof data.nestedCallId === 'string' ? { nestedCallId: data.nestedCallId } : {}),
           ...(targetSessionId === undefined ? {} : { targetSessionId }),
         },
         {
@@ -274,6 +293,53 @@ export function routeSseEvent(
           ...(targetSessionId === undefined ? {} : { targetSessionId }),
         }
       );
+      break;
+    }
+
+    case 'subagent_tool_call': {
+      // A sub-agent started a tool: a new card. Malformed fields degrade to
+      // safe values; an event with no card key cannot be matched by its
+      // progress or result, so it is ignored.
+      const agentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
+      if (typeof data.nestedCallId === 'string') {
+        const toolTurn = turnOf(data.turn);
+        actions.push({
+          type: 'SUBAGENT_TOOL_CALL',
+          toolCallId: typeof data.toolCallId === 'string' ? data.toolCallId : '',
+          agentId,
+          nestedCallId: data.nestedCallId,
+          name: typeof data.name === 'string' ? data.name : '',
+          arguments: typeof data.arguments === 'string' ? data.arguments : '',
+          ...(toolTurn === undefined ? {} : { turn: toolTurn }),
+          ...(targetSessionId === undefined ? {} : { targetSessionId }),
+        });
+      }
+      actions.push({
+        type: 'SET_ACTIVE_SUBAGENT',
+        agentId,
+        ...(targetSessionId === undefined ? {} : { targetSessionId }),
+      });
+      break;
+    }
+
+    case 'subagent_tool_result': {
+      const agentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
+      const result = toolResultOf(data.result);
+      if (typeof data.nestedCallId === 'string' && result) {
+        actions.push({
+          type: 'SUBAGENT_TOOL_RESULT',
+          toolCallId: typeof data.toolCallId === 'string' ? data.toolCallId : '',
+          agentId,
+          nestedCallId: data.nestedCallId,
+          result,
+          ...(targetSessionId === undefined ? {} : { targetSessionId }),
+        });
+      }
+      actions.push({
+        type: 'SET_ACTIVE_SUBAGENT',
+        agentId,
+        ...(targetSessionId === undefined ? {} : { targetSessionId }),
+      });
       break;
     }
 

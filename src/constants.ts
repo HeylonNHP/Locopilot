@@ -118,6 +118,19 @@ export const BACKGROUND_UPDATE_INTERVAL_MS = 1000;
  */
 export const SUBAGENT_TEXT_WINDOW_MS = 50;
 
+// ── Sub-agent tool cards (docs/SUBAGENT_BUBBLES_PLAN.md, Phase 2) ─────────
+//
+// DISPLAY limits only (the owner's decision D5, 2026-12-14): a card shows this
+// much until the user clicks "Show all", and the full text is always saved in
+// the trace. They are proposals, not measurements.
+
+/** The first characters of a tool result a card shows. */
+export const SUBAGENT_TOOL_RESULT_PREVIEW_CHARS = 2000;
+/** The first characters of a tool's arguments a card shows. */
+export const SUBAGENT_TOOL_ARGS_PREVIEW_CHARS = 4000;
+/** The LAST characters of a tool's progress a card shows (the newest lines matter most). */
+export const SUBAGENT_TOOL_PROGRESS_TAIL_CHARS = 8000;
+
 // ── Stream & keepalive timeouts ────────────────────────────────────────────
 
 /** SSE keepalive interval for the chat stream. Emits a `: \n\n` comment. */

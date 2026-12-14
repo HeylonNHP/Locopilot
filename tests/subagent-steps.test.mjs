@@ -109,6 +109,147 @@ describe('applySubagentStepEvent', () => {
   });
 });
 
+describe('tool cards (Phase 2)', () => {
+  const start = (callId, turn, name = 'web_search') => ({
+    kind: 'toolStart',
+    turn,
+    callId,
+    name,
+    arguments: '{"q":"x"}',
+  });
+  const progress = (callId, text) => ({ kind: 'line', callId, text });
+  const result = (callId, text, isError = false) => ({
+    kind: 'toolResult',
+    callId,
+    result: { text, isError },
+  });
+  const card = (callId, turn, extra = {}) => ({
+    kind: 'tool',
+    turn,
+    callId,
+    name: 'web_search',
+    arguments: '{"q":"x"}',
+    progress: '',
+    ...extra,
+  });
+
+  test('a start adds a card; progress and the result go on it', () => {
+    expect(
+      apply([start('1.0', 1), progress('1.0', 'searching'), result('1.0', 'found')])
+    ).toStrictEqual([
+      card('1.0', 1, { progress: 'searching', result: { text: 'found', isError: false } }),
+    ]);
+  });
+
+  test('progress lines are joined by newlines, and a repeat of the last line is skipped', () => {
+    const steps = apply([
+      start('1.0', 1, 'run_command'),
+      progress('1.0', 'receiving stdout...'),
+      progress('1.0', 'receiving stdout...'),
+      progress('1.0', 'receiving stderr...'),
+      progress('1.0', 'receiving stdout...'),
+    ]);
+    expect(steps[0].progress).toBe('receiving stdout...\nreceiving stderr...\nreceiving stdout...');
+  });
+
+  test('a repeated progress line changes nothing at all (the same array comes back)', () => {
+    const before = apply([start('1.0', 1), progress('1.0', 'same')]);
+    expect(applySubagentStepEvent(before, progress('1.0', 'same'))).toBe(before);
+  });
+
+  test('two calls of one turn get their own progress and result', () => {
+    const steps = apply([
+      start('1.0', 1),
+      start('1.1', 1),
+      progress('1.0', 'first'),
+      progress('1.1', 'second'),
+      result('1.1', 'B'),
+      result('1.0', 'A'),
+    ]);
+    expect(steps.map((step) => [step.callId, step.progress, step.result.text])).toStrictEqual([
+      ['1.0', 'first', 'A'],
+      ['1.1', 'second', 'B'],
+    ]);
+  });
+
+  test('a key used again reaches the LATEST card with it, never an earlier one', () => {
+    const steps = apply([start('k', 1), result('k', 'old'), start('k', 2), result('k', 'new')]);
+    expect(steps[0].result.text).toBe('old');
+    expect(steps[1].result.text).toBe('new');
+  });
+
+  test('progress for a card that does not exist becomes a notice, so it is not lost', () => {
+    expect(apply([progress('nope', 'stray line')], [])).toStrictEqual([
+      { kind: 'notice', turn: 0, text: 'stray line', tone: 'info' },
+    ]);
+  });
+
+  test('a result for a card that does not exist changes nothing', () => {
+    const before = apply([start('1.0', 1)]);
+    expect(applySubagentStepEvent(before, result('9.9', 'x'))).toBe(before);
+  });
+
+  test('a card keeps the other steps’ identity (memo)', () => {
+    const before = apply([chunk('content', 'text', 1), start('1.0', 1)]);
+    const after = applySubagentStepEvent(before, result('1.0', 'done'));
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+  });
+
+  test('dropping a turn keeps its tool cards', () => {
+    // Tools run only after a turn's call finished, so a failed turn has none;
+    // if one were there, the drop must not take it.
+    const steps = apply([start('1.0', 1), chunk('content', 'x', 1), { kind: 'dropTurn', turn: 1 }]);
+    expect(steps).toStrictEqual([card('1.0', 1)]);
+  });
+
+  test('a card without a turn joins the latest one', () => {
+    const { turn: _ignored, ...noTurn } = start('x', 1);
+    expect(apply([chunk('content', 'a', 3), noTurn])[1].turn).toBe(3);
+  });
+
+  test('the book builds the same cards as the page', () => {
+    const book = new SubagentTraceBook();
+    expect(
+      book.startTool(
+        'call',
+        'a',
+        { nestedCallId: '1.0', name: 'web_search', arguments: '{"q":"x"}' },
+        1
+      )
+    ).toBe(1);
+    book.appendLine('call', 'a', 'searching', 1, { nestedCallId: '1.0' });
+    book.appendLine('call', 'a', '⚠ slow', 1, { tone: 'warning' });
+    expect(book.finishTool('call', 'a', '1.0', { text: 'found', isError: false })).toBe(true);
+    expect(book.finishTool('call', 'a', 'missing', { text: 'x', isError: false })).toBe(false);
+    expect(book.finishTool('other-call', 'a', '1.0', { text: 'x', isError: false })).toBe(false);
+    expect(book.take('call')[0].steps).toStrictEqual(
+      apply([
+        start('1.0', 1),
+        { ...progress('1.0', 'searching'), turn: 1 },
+        line('⚠ slow', 1, 'warning'),
+        result('1.0', 'found'),
+      ])
+    );
+  });
+
+  test('a saved card keeps its full result text through the round trip', () => {
+    const long = 'x'.repeat(50_000);
+    const message = {
+      role: 'tool',
+      content: 'done',
+      tool_call_id: 'call-1',
+      subagentTraces: [
+        { agentId: 'a', steps: [card('1.0', 1, { result: { text: long, isError: false } })] },
+      ],
+    };
+    const saved = JSON.stringify(sanitizeChatMessage(message).subagentTraces);
+    const loaded = JSON.parse(saved).map((item) => normaliseSubagentTrace(item));
+    expect(loaded[0].steps[0].result.text).toHaveLength(50_000);
+    expect(isChatMessage({ ...message, subagentTraces: loaded })).toBe(true);
+  });
+});
+
 describe('reading steps from untrusted input', () => {
   test('unknown kinds and malformed steps are dropped; the rest is kept in order', () => {
     expect(
@@ -139,9 +280,14 @@ describe('reading steps from untrusted input', () => {
       progress: '',
     };
     expect(
-      normaliseSubagentSteps([{ ...base, result: { preview: 'p', totalChars: 9, isError: false } }])
-    ).toStrictEqual([{ ...base, result: { preview: 'p', totalChars: 9, isError: false } }]);
-    expect(normaliseSubagentSteps([{ ...base, result: { preview: 'p' } }])).toStrictEqual([base]);
+      normaliseSubagentSteps([{ ...base, result: { text: 'r', isError: false, images: 2 } }])
+    ).toStrictEqual([{ ...base, result: { text: 'r', isError: false, images: 2 } }]);
+    // A malformed result is dropped (the card then reads as interrupted), not the step.
+    expect(normaliseSubagentSteps([{ ...base, result: { text: 'r' } }])).toStrictEqual([base]);
+    // An image count that is not a positive whole number is left out.
+    expect(
+      normaliseSubagentSteps([{ ...base, result: { text: 'r', isError: true, images: -1 } }])
+    ).toStrictEqual([{ ...base, result: { text: 'r', isError: true } }]);
   });
 
   test.each([

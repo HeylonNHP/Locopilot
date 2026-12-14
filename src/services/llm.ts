@@ -234,6 +234,7 @@ export {
   type SubagentContextUsage,
   type SubagentNoticeTone,
   type SubagentStep,
+  type SubagentToolResult,
   type SubagentTrace,
   type ToolCall,
   type ToolDefinition,

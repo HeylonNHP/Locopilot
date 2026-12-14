@@ -28,7 +28,11 @@ import { type NextRequest } from 'next/server';
 import { randomUUID } from 'node:crypto';
 
 import type { DoneReason } from '@/app/lib/chatStore';
-import type { SubagentContextUsage, ToolDefinition } from '@/services/adapters/llmAdapter';
+import type {
+  SubagentContextUsage,
+  SubagentToolResult,
+  ToolDefinition,
+} from '@/services/adapters/llmAdapter';
 
 import {
   type ApprovalDecision,
@@ -163,7 +167,7 @@ import { maybeInjectPromptTimestamp } from '@/services/userMessageStamp';
 import { recordDiscoveredNonVision } from '@/services/visionCache';
 import { filterGrantedMCPTools, isAutoApprovedMCPTarget } from '@/tools/impl/mcpTool';
 import { enterRequestScope, withRunCommandRedactionState } from '@/tools/impl/runCommandTool';
-import { canonicalSubagentId } from '@/tools/toolOutput';
+import { type AgentLineOptions, canonicalSubagentId } from '@/tools/toolOutput';
 import {
   handleToolCall,
   type RequestContext,
@@ -1876,7 +1880,10 @@ export async function POST(req: NextRequest): Promise<Response> {
                 // Prefixed with SYNTHETIC_NUDGE_MARKER so the compaction
                 // pipeline's latest-user-message anchor never latches onto it.
                 compactionsSinceLastPrompt += 1;
-                const adaptiveDirective = pickCompactionDirective(compactionsSinceLastPrompt, 'main');
+                const adaptiveDirective = pickCompactionDirective(
+                  compactionsSinceLastPrompt,
+                  'main'
+                );
                 currentMessages.push({
                   role: 'user',
                   content:
@@ -2614,20 +2621,36 @@ export async function POST(req: NextRequest): Promise<Response> {
               // (or a later turn) starts a trace of its own instead of
               // continuing the old one.
               const traceAgentId = (agentId: string): string => canonicalSubagentId(agentId);
-              const appendSubagentLine = (agentId: string, message: string, turn?: number): void => {
+              const appendSubagentLine = (
+                agentId: string,
+                message: string,
+                turn?: number,
+                options: AgentLineOptions = {}
+              ): void => {
                 const cleanAgentId = traceAgentId(agentId);
                 const text = sanitize(message).trimEnd();
                 if (text.trim()) {
-                  // A notice step. The book resolves the turn (the line's own,
-                  // or the agent's latest), and the event carries THAT turn,
-                  // so the page files the line exactly where the saved trace
-                  // has it.
-                  const filedTurn = subagentTraces.appendLine(tc.id, cleanAgentId, text, turn);
+                  // A notice step, or a progress line of the tool card
+                  // `options.nestedCallId` names. The book resolves the turn
+                  // (the line's own, or the agent's latest), and the event
+                  // carries THAT turn, the tone and the card, so the page files
+                  // the line exactly where the saved trace has it.
+                  const filedTurn = subagentTraces.appendLine(
+                    tc.id,
+                    cleanAgentId,
+                    text,
+                    turn,
+                    options
+                  );
                   sendEvent('subagent_output', {
                     toolCallId: tc.id,
                     agentId: cleanAgentId,
                     message: text,
                     turn: filedTurn,
+                    ...(options.tone ? { tone: options.tone } : {}),
+                    ...(options.nestedCallId === undefined
+                      ? {}
+                      : { nestedCallId: options.nestedCallId }),
                   });
                 }
               };
@@ -2635,8 +2658,51 @@ export async function POST(req: NextRequest): Promise<Response> {
                 writeLine(message: string): void {
                   appendSubagentLine('__subagent__', message);
                 },
-                writeAgentLine(agentId: string, message: string, turn?: number): void {
-                  appendSubagentLine(agentId, message, turn);
+                writeAgentLine(
+                  agentId: string,
+                  message: string,
+                  turn?: number,
+                  options?: AgentLineOptions
+                ): void {
+                  appendSubagentLine(agentId, message, turn, options);
+                },
+                startAgentTool(
+                  agentId: string,
+                  nestedCallId: string,
+                  name: string,
+                  args: string,
+                  turn?: number
+                ): void {
+                  // A new card. The arguments are cleaned like a line (ANSI,
+                  // carriage returns) so the live card equals the saved one.
+                  const cleanAgentId = traceAgentId(agentId);
+                  const tool = { nestedCallId, name, arguments: sanitize(args) };
+                  const filedTurn = subagentTraces.startTool(tc.id, cleanAgentId, tool, turn);
+                  sendEvent('subagent_tool_call', {
+                    toolCallId: tc.id,
+                    agentId: cleanAgentId,
+                    turn: filedTurn,
+                    ...tool,
+                  });
+                },
+                finishAgentTool(
+                  agentId: string,
+                  nestedCallId: string,
+                  result: SubagentToolResult
+                ): void {
+                  // The FULL result goes on the card and in the saved trace
+                  // (the owner's decision D5); the page shows part of it until
+                  // "Show all" is clicked.
+                  const cleanAgentId = traceAgentId(agentId);
+                  const cleanResult = { ...result, text: sanitize(result.text) };
+                  if (subagentTraces.finishTool(tc.id, cleanAgentId, nestedCallId, cleanResult)) {
+                    sendEvent('subagent_tool_result', {
+                      toolCallId: tc.id,
+                      agentId: cleanAgentId,
+                      nestedCallId,
+                      result: cleanResult,
+                    });
+                  }
                 },
                 writeInline(_message: string): void {},
                 clearInline(): void {},
@@ -2856,7 +2922,8 @@ export async function POST(req: NextRequest): Promise<Response> {
                   : countMessagesTokens(
                       [...currentMessages, assistantMessage, ...toolResults],
                       model as string
-                    ) + countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string);
+                    ) +
+                    countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string);
               attachBudgetNote(
                 toolResults,
                 formatBudgetNote({

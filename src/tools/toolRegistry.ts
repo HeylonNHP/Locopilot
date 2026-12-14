@@ -336,6 +336,12 @@ export interface ToolCallArguments {
 export interface ToolCallResult {
   content: string;
   images?: string[];
+  /**
+   * Set where a failure is KNOWN (an unknown tool, unreadable arguments, a
+   * rejection, a throw); never guessed from the text. Shown as an error on a
+   * sub-agent's tool card; the main chat does not read it.
+   */
+  isError?: boolean;
 }
 
 // --- Command interface ---

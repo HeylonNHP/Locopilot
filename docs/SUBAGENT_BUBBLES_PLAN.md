@@ -4,8 +4,10 @@ Status (2026-12-14):
 
 - **Phase 0 done.** See its "Outcome" note below and the CHANGELOG entry of the same date.
 - **Phase 1 done** (not yet checked in a browser: CONFIRMATIONS C-060). See its "Outcome" note below.
-- **Phases 2–5 not started.**
+- **Phase 2 done** (not yet checked in a browser, size not measured: C-061). See its "Outcome" note below.
+- **Phases 3–5 not started.**
 - **D1 decided (2026-12-14): steps only**, no flat `content` saved alongside.
+- **D5 decided (2026-12-14): the limits are DISPLAY limits, and the full text is saved in the trace.** A tool card shows the first 2,000 characters of a result, the first 4,000 of its arguments and the last 8,000 of its progress, each with a "Show all (N characters)" control that expands it in place. Nothing is cut when the trace is saved, so the full text is always there to show. The owner chose this over a separate table loaded on click, accepting that a conversation's saved traces (and what the page loads when it opens) grow with everything its sub-agents read. This replaces the preview-only saving in 3.5.
 
 ## 1. Goal
 
@@ -284,6 +286,8 @@ confirmed, not measured:
 
 Every cut must SAY it was cut (same principle as `search_files`: no silent limits).
 
+**Superseded for the three tool limits by D5 (2026-12-14):** they limit what a card SHOWS until "Show all" is clicked, not what is saved. `SUBAGENT_TRACE_MAX_STEPS` (D3) is still open.
+
 ### 3.6 Rendering
 
 - **Extract shared pieces** from `ChatMessageBubble.tsx` instead of nesting the
@@ -487,6 +491,20 @@ and the turns are visible.
   - caps say they cut;
   - route test: events in order, saved trace equals the live trace.
 
+**Outcome (2026-12-14):**
+
+1. **Done, with these deviations:**
+   - **The full text is saved (D5)**, so the tool step's result is `{ text, isError, images? }`, not a preview plus a count; the limits of 3.5 are display limits with "Show all".
+   - **The card's key is `<turn>.<index>`, made by the loop**, not the provider's call id (Ollama may send none, and ids repeat across turns). Lookup is the LATEST card with that key, scoped to the call and agent as planned.
+   - **Start and finish are in the loop, not in `executeNestedToolCall`,** so one place covers every path (a refused repeat, a throw, the early returns), and every card is finished.
+   - **`isError` comes from a new optional `ToolCallResult.isError`,** set at the sites that know (an unknown tool, unreadable arguments, a rejection, a throw, a refused repeat), never parsed from text.
+   - **`run_command` progress:** the tool sends a status phrase per piece of output, not the output (which is in the result). The card shows each phrase once: a line that repeats the card's last line is skipped by the shared rule.
+   - **No separate tone parser:** `makeAgentSink` gained `notice(text, tone)`, and the warning and error lines call it.
+   - **The "Sub-agent tool error: …" line is gone**: the error is the card's result, in red.
+   - **Chat requests no longer send traces back** (owner's decision, after D5's cost was spelled out): the route keeps its saved copies, so posting them only made each request carry every tool output. `/compact` still sends them.
+2. **Not done, on purpose:** `subagent_final` / `finalTurn` (Phase 3); `/dump` (D2); a step cap (D3); showing a steer in the agent's trace (Phase 0 finding A): it also needs the main transcript's steer echo changed, which touches the steer hold-until-ack rule.
+3. **Test added for drift:** the route test rebuilds the trace from the live events with the shared rule and checks it equals the saved trace, tool cards included.
+
 ### Phase 3: the final report
 
 1. At the end of `runSingleAgent`, determine which turn produced
@@ -540,9 +558,11 @@ and the turns are visible.
 
 ## 6. Risks
 
-- **Database growth.** Steps with tool previews are larger than today's
-  text. Caps (3.5) and D1 bound this. Check the size of a real saved
-  sweep before and after.
+- **Database growth.** Steps with tool results are larger than today's
+  text, and since D5 the full results are saved, so nothing bounds them but
+  D3. A web page can be about 135,000 characters. Check the size of a real
+  saved sweep before and after Phase 2, and how long such a conversation
+  takes to open.
 - **Drift between the live view and the saved trace.** Mitigated by the
   single shared `applySubagentStepEvent`, and by a route test asserting
   saved == live.

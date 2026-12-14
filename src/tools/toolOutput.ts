@@ -1,6 +1,16 @@
-import type { SubagentContextUsage } from '@/services/adapters/llmAdapter';
+import type {
+  SubagentContextUsage,
+  SubagentNoticeTone,
+  SubagentToolResult,
+} from '@/services/adapters/llmAdapter';
 
 import { stripControlSequences } from './textSanitizer';
+
+/** How a sub-agent's line is filed: as a notice in a tone, or as a tool card's progress. */
+export interface AgentLineOptions {
+  tone?: SubagentNoticeTone;
+  nestedCallId?: string;
+}
 
 export interface ToolOutputSink {
   writeLine(message: string): void;
@@ -15,8 +25,32 @@ export interface ToolOutputSink {
    * `turn` is the agent's model-call number (see `withAgentTurn` in
    * src/tools/impl/subAgentTool.ts); absent for a line written outside an
    * agent's loop, which then joins the agent's latest turn.
+   *
+   * `options.nestedCallId` files the line as PROGRESS of that tool card
+   * (`startAgentTool`); without it the line is a notice, shown in
+   * `options.tone` (default `info`). The tone is chosen where the line is
+   * written, never parsed from its text.
    */
-  writeAgentLine?(agentId: string, message: string, turn?: number): void;
+  writeAgentLine?(
+    agentId: string,
+    message: string,
+    turn?: number,
+    options?: AgentLineOptions
+  ): void;
+  /**
+   * Optional: a sub-agent started a tool. `nestedCallId` is the card's key
+   * within the agent (`<turn>.<index>`, made by the sub-agent loop);
+   * `args` is the JSON text the model sent.
+   */
+  startAgentTool?(
+    agentId: string,
+    nestedCallId: string,
+    name: string,
+    args: string,
+    turn?: number
+  ): void;
+  /** Optional: the tool of that card finished; `result.text` is what the agent's model read. */
+  finishAgentTool?(agentId: string, nestedCallId: string, result: SubagentToolResult): void;
   /**
    * Optional: called with raw LLM token chunks during a sub-agent turn so
    * callers (e.g. the web SSE route) can stream thinking/content live.

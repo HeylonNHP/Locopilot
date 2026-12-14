@@ -19,7 +19,16 @@
  * - A dropped turn loses its thinking and text steps ONLY. Its notices stay,
  *   as they did when the trace was flat text: the old drop counted only the
  *   streamed characters, and a notice such as "↻ Retrying this turn" is the
- *   user's explanation of the drop.
+ *   user's explanation of the drop. A dropped turn has no tool steps: tools
+ *   run only after a turn's model call has finished, and a turn is dropped
+ *   only when its call failed.
+ * - A tool start adds a tool step (a card). Its progress lines and its result
+ *   go to the LATEST tool step with that key; the key is made by the
+ *   sub-agent loop (`<turn>.<index>`), so it names one card. A progress line
+ *   that repeats the card's previous line is skipped: `run_command` reports
+ *   "receiving stdout..." for every piece of output, and the full text is
+ *   saved (D5). A progress line for a card that does not exist becomes a
+ *   notice, so it is never lost.
  * - An update replaces only the step it changes; every other step keeps its
  *   identity, and an event that changes nothing returns the SAME array, so a
  *   memoised step is not redrawn (tests/message-memo.test.mjs).
@@ -28,6 +37,7 @@
 import type {
   SubagentNoticeTone,
   SubagentStep,
+  SubagentToolResult,
   SubagentTrace,
 } from '@/services/adapters/llmAdapter';
 
@@ -35,8 +45,12 @@ export type SubagentChunkKind = 'thinking' | 'content';
 
 export type SubagentStepEvent =
   | { kind: 'chunk'; type: SubagentChunkKind; turn?: number; text: string }
-  | { kind: 'line'; turn?: number; text: string; tone?: SubagentNoticeTone }
+  | { kind: 'line'; turn?: number; text: string; tone?: SubagentNoticeTone; callId?: string }
+  | { kind: 'toolStart'; turn?: number; callId: string; name: string; arguments: string }
+  | { kind: 'toolResult'; callId: string; result: SubagentToolResult }
   | { kind: 'dropTurn'; turn: number };
+
+type ToolStep = Extract<SubagentStep, { kind: 'tool' }>;
 
 /**
  * The turn a write with no turn of its own belongs to: the last step's, or 0
@@ -65,6 +79,10 @@ export function applySubagentStepEvent(
     }
     case 'line': {
       if (!event.text) return steps;
+      if (event.callId !== undefined) {
+        const index = lastToolIndex(steps, event.callId);
+        if (index >= 0) return appendProgress(steps, index, event.text);
+      }
       const tone = event.tone ?? 'info';
       const turn = event.turn ?? lastTurnOf(steps);
       const last = steps.at(-1);
@@ -72,6 +90,26 @@ export function applySubagentStepEvent(
         return replaceLast(steps, { ...last, text: `${last.text}\n${event.text}` });
       }
       return [...steps, { kind: 'notice', turn, text: event.text, tone }];
+    }
+    case 'toolStart': {
+      const turn = event.turn ?? lastTurnOf(steps);
+      return [
+        ...steps,
+        {
+          kind: 'tool',
+          turn,
+          callId: event.callId,
+          name: event.name,
+          arguments: event.arguments,
+          progress: '',
+        },
+      ];
+    }
+    case 'toolResult': {
+      const index = lastToolIndex(steps, event.callId);
+      if (index < 0) return steps;
+      const tool = steps[index] as ToolStep;
+      return replaceAt(steps, index, { ...tool, result: event.result });
     }
     case 'dropTurn': {
       const kept = steps.filter(
@@ -87,9 +125,31 @@ export function applySubagentStepEvent(
 }
 
 function replaceLast(steps: SubagentStep[], step: SubagentStep): SubagentStep[] {
+  return replaceAt(steps, steps.length - 1, step);
+}
+
+function replaceAt(steps: SubagentStep[], index: number, step: SubagentStep): SubagentStep[] {
   const next = [...steps];
-  next[next.length - 1] = step;
+  next[index] = step;
   return next;
+}
+
+/** The index of the LATEST tool step with this key, or -1. */
+function lastToolIndex(steps: readonly SubagentStep[], callId: string): number {
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index];
+    if (step?.kind === 'tool' && step.callId === callId) return index;
+  }
+  return -1;
+}
+
+/** Add a progress line to a card, unless it repeats the card's last line. */
+function appendProgress(steps: SubagentStep[], index: number, line: string): SubagentStep[] {
+  const tool = steps[index] as ToolStep;
+  const lastLine = tool.progress.slice(tool.progress.lastIndexOf('\n') + 1);
+  if (tool.progress !== '' && lastLine === line) return steps;
+  const progress = tool.progress === '' ? line : `${tool.progress}\n${line}`;
+  return replaceAt(steps, index, { ...tool, progress });
 }
 
 /** Apply an event to a trace's steps, keeping the trace itself when nothing changed. */
@@ -160,14 +220,13 @@ function normaliseStep(value: unknown): SubagentStep | null {
   }
 }
 
-function normaliseToolResult(
-  value: unknown
-): { preview: string; totalChars: number; isError: boolean } | null {
+function normaliseToolResult(value: unknown): SubagentToolResult | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { preview, totalChars, isError } = value as Record<string, unknown>;
-  if (typeof preview !== 'string' || typeof totalChars !== 'number') return null;
-  if (typeof isError !== 'boolean') return null;
-  return { preview, totalChars, isError };
+  const { text, isError, images } = value as Record<string, unknown>;
+  if (typeof text !== 'string' || typeof isError !== 'boolean') return null;
+  const result: SubagentToolResult = { text, isError };
+  if (isTurn(images) && images > 0) result.images = images;
+  return result;
 }
 
 /** The valid steps of an untrusted list, in order; anything that is not a list reads as none. */
@@ -204,7 +263,7 @@ export function mapStepText(
         name: cleanIdentifier(step.name),
         arguments: clean(step.arguments),
         progress: clean(step.progress),
-        ...(step.result ? { result: { ...step.result, preview: clean(step.result.preview) } } : {}),
+        ...(step.result ? { result: { ...step.result, text: clean(step.result.text) } } : {}),
       };
     }
     default: {

@@ -19,7 +19,12 @@
  * is the trace that is saved.
  */
 
-import type { SubagentStep, SubagentTrace } from '@/services/adapters/llmAdapter';
+import type {
+  SubagentNoticeTone,
+  SubagentStep,
+  SubagentToolResult,
+  SubagentTrace,
+} from '@/services/adapters/llmAdapter';
 
 import {
   applySubagentStepEvent,
@@ -32,19 +37,75 @@ export class SubagentTraceBook {
   private readonly calls = new Map<string, Map<string, SubagentStep[]>>();
 
   /**
-   * One logical line of an agent's own output, as a notice. Returns the turn it
-   * was filed under (the line's own, or the agent's latest when it has none),
-   * so the event the page receives names the same turn.
+   * One logical line of an agent's own output: a notice, or a progress line of
+   * the tool card `options.nestedCallId` names. Returns the turn it was filed
+   * under (the line's own, or the agent's latest when it has none), so the
+   * event the page receives names the same turn.
    */
-  appendLine(callId: string, agentId: string, line: string, turn?: number): number {
+  appendLine(
+    callId: string,
+    agentId: string,
+    line: string,
+    turn?: number,
+    options: { tone?: SubagentNoticeTone; nestedCallId?: string } = {}
+  ): number {
     const agents = this.agentsOf(callId);
     const steps = agents.get(agentId) ?? [];
     const resolved = turn ?? lastTurnOf(steps);
     agents.set(
       agentId,
-      applySubagentStepEvent(steps, { kind: 'line', turn: resolved, text: line })
+      applySubagentStepEvent(steps, {
+        kind: 'line',
+        turn: resolved,
+        text: line,
+        ...(options.tone ? { tone: options.tone } : {}),
+        ...(options.nestedCallId === undefined ? {} : { callId: options.nestedCallId }),
+      })
     );
     return resolved;
+  }
+
+  /** A tool the agent started: a new card. Returns the turn it was filed under. */
+  startTool(
+    callId: string,
+    agentId: string,
+    tool: { nestedCallId: string; name: string; arguments: string },
+    turn?: number
+  ): number {
+    const agents = this.agentsOf(callId);
+    const steps = agents.get(agentId) ?? [];
+    const resolved = turn ?? lastTurnOf(steps);
+    agents.set(
+      agentId,
+      applySubagentStepEvent(steps, {
+        kind: 'toolStart',
+        turn: resolved,
+        callId: tool.nestedCallId,
+        name: tool.name,
+        arguments: tool.arguments,
+      })
+    );
+    return resolved;
+  }
+
+  /** A tool finished: its full result goes on its card. False when there is no such card. */
+  finishTool(
+    callId: string,
+    agentId: string,
+    nestedCallId: string,
+    result: SubagentToolResult
+  ): boolean {
+    const agents = this.calls.get(callId);
+    const steps = agents?.get(agentId);
+    if (!agents || !steps) return false;
+    const next = applySubagentStepEvent(steps, {
+      kind: 'toolResult',
+      callId: nestedCallId,
+      result,
+    });
+    if (next === steps) return false;
+    agents.set(agentId, next);
+    return true;
   }
 
   /** Streamed model text (thinking or content). Returns the turn it was filed under. */

@@ -7,6 +7,8 @@ import type { SubagentStep } from '@/services/adapters/llmAdapter';
 import { MarkdownErrorBoundary } from '@/components/ChatMessageBubble/MarkdownErrorBoundary';
 import { ReasoningBlock } from '@/components/ChatMessageBubble/ReasoningBlock';
 
+import { SubagentToolCard } from './SubagentToolCard';
+
 import './SubagentStepList.scss';
 
 const MarkdownMessage = dynamic(() => import('@/components/MarkdownMessage'), {
@@ -16,6 +18,8 @@ const MarkdownMessage = dynamic(() => import('@/components/MarkdownMessage'), {
 
 interface Props {
   steps: SubagentStep[];
+  /** True while the call runs; a saved card with no result was interrupted. */
+  live: boolean;
 }
 
 /** One turn's steps, with where each sits in the whole list (its React key). */
@@ -46,8 +50,8 @@ function isBlank(step: SubagentStep): boolean {
 
 /**
  * A sub-agent's steps, turn by turn (docs/SUBAGENT_BUBBLES_PLAN.md, Phase 1):
- * reasoning behind the shared `ReasoningBlock`, reply text as markdown, and
- * the agent's own lines as notices.
+ * reasoning behind the shared `ReasoningBlock`, reply text as markdown, the
+ * agent's own lines as notices, and each tool it ran as a card (Phase 2).
  *
  * Turns are numbered by POSITION, not by their stored number: every model
  * call has its own number, a retried one included, so stored numbers can
@@ -58,7 +62,7 @@ function isBlank(step: SubagentStep): boolean {
  * newest turn only. Like everything under ChatMessageBubble/, nothing here
  * reads the chat context (tests/message-memo.test.mjs).
  */
-export function SubagentStepList({ steps }: Props) {
+export function SubagentStepList({ steps, live }: Props) {
   // Two-pass rendering, as in ChatMessageBubble: the server render and the
   // first client render show plain text, so hydration never mismatches.
   const [markdownReady, setMarkdownReady] = useState(false);
@@ -81,6 +85,7 @@ export function SubagentStepList({ steps }: Props) {
                 key={group.first + offset}
                 step={step}
                 markdownReady={markdownReady}
+                live={live}
               />
             ))}
           </section>
@@ -93,9 +98,10 @@ export function SubagentStepList({ steps }: Props) {
 interface StepProps {
   step: SubagentStep;
   markdownReady: boolean;
+  live: boolean;
 }
 
-function StepView({ step, markdownReady }: StepProps) {
+function StepView({ step, markdownReady, live }: StepProps) {
   switch (step.kind) {
     case 'thinking': {
       return step.text.trim() ? <ThinkingStep text={step.text} /> : null;
@@ -120,13 +126,7 @@ function StepView({ step, markdownReady }: StepProps) {
       );
     }
     case 'tool': {
-      // Not produced yet (Phase 2 draws a proper card); a saved row from a
-      // newer build still shows what it can.
-      return (
-        <div className="subagent-steps-notice subagent-steps-notice-info">
-          {`🔧 ${step.name}${step.progress ? `\n${step.progress}` : ''}`}
-        </div>
-      );
+      return <SubagentToolCard step={step} live={live} />;
     }
     default: {
       const unhandled: never = step;

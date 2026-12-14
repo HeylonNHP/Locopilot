@@ -91,6 +91,7 @@ import {
   getLlmApiErrorMessage,
   type LlmRequestContext,
   sendLlmChat,
+  type SubagentNoticeTone,
   type ToolCall,
   type ToolDefinition,
 } from '@/services/llm';
@@ -102,7 +103,12 @@ import { subAgentContextUsage } from '@/services/subagentContextUsage';
 import { maybeStripSpecialTokens, sanitizeChatMessage } from '@/services/textUtils';
 import { countMessagesTokens } from '@/services/tokenizer';
 import { LiveThroughputMeter } from '@/services/tokenThroughput';
-import { canonicalSubagentId, noopToolOutputSink, type ToolOutputSink } from '@/tools/toolOutput';
+import {
+  type AgentLineOptions,
+  canonicalSubagentId,
+  noopToolOutputSink,
+  type ToolOutputSink,
+} from '@/tools/toolOutput';
 import {
   type IToolCommand,
   type RequestContext,
@@ -387,8 +393,16 @@ export function withAgentTurn(base: ToolOutputSink, currentTurn: () => number): 
     clearInline: () => base.clearInline(),
   };
   if (base.writeAgentLine) {
-    sink.writeAgentLine = (agentId, message) =>
-      base.writeAgentLine?.(agentId, message, currentTurn());
+    sink.writeAgentLine = (agentId, message, _turn, options) =>
+      base.writeAgentLine?.(agentId, message, currentTurn(), options);
+  }
+  if (base.startAgentTool) {
+    sink.startAgentTool = (agentId, nestedCallId, name, args) =>
+      base.startAgentTool?.(agentId, nestedCallId, name, args, currentTurn());
+  }
+  if (base.finishAgentTool) {
+    sink.finishAgentTool = (agentId, nestedCallId, result) =>
+      base.finishAgentTool?.(agentId, nestedCallId, result);
   }
   if (base.writeAgentChunk) {
     sink.writeAgentChunk = (agentId, type, text) =>
@@ -407,20 +421,51 @@ export function withAgentTurn(base: ToolOutputSink, currentTurn: () => number): 
   return sink;
 }
 
+/** A tool call's arguments as the JSON text shown on its card. */
+function argumentsText(args: unknown): string {
+  if (typeof args === 'string') return args;
+  try {
+    return JSON.stringify(args ?? {});
+  } catch {
+    return String(args);
+  }
+}
+
+/** A sink for one sub-agent: `writeLine` writes info notices, `notice` picks the tone. */
+export interface AgentSink extends ToolOutputSink {
+  notice(message: string, tone: SubagentNoticeTone): void;
+}
+
+/**
+ * The sink one sub-agent writes through. Every line is filed under the agent.
+ * With `lineOptions.nestedCallId` it is the sink of ONE tool call: its lines
+ * are that card's progress (the approval lines, `run_command`'s header and
+ * exit lines, a web tool's progress).
+ */
 // Exported for the network-free sub-agent output regression checks.
-export function makeAgentSink(baseSink: ToolOutputSink, id: string): ToolOutputSink {
+export function makeAgentSink(
+  baseSink: ToolOutputSink,
+  id: string,
+  lineOptions: AgentLineOptions = {}
+): AgentSink {
+  const write = (message: string, options: AgentLineOptions): void => {
+    for (const line of message.split(/\r?\n/)) {
+      // Web sinks can retain the agent identity structurally. The fallback
+      // intentionally emits plain text as well: the old textual prefix was
+      // display-only framing, not part of the sub-agent protocol.
+      if (baseSink.writeAgentLine) {
+        baseSink.writeAgentLine(id, line, undefined, options);
+      } else {
+        baseSink.writeLine(line);
+      }
+    }
+  };
   return {
     writeLine(message: string): void {
-      for (const line of message.split(/\r?\n/)) {
-        // Web sinks can retain the agent identity structurally. The fallback
-        // intentionally emits plain text as well: the old textual prefix was
-        // display-only framing, not part of the sub-agent protocol.
-        if (baseSink.writeAgentLine) {
-          baseSink.writeAgentLine(id, line);
-        } else {
-          baseSink.writeLine(line);
-        }
-      }
+      write(message, lineOptions);
+    },
+    notice(message: string, tone: SubagentNoticeTone): void {
+      write(message, { ...lineOptions, tone });
     },
     writeInline(): void {
       // Suppress nested live updates to avoid noisy overlapping spinners.
@@ -578,11 +623,16 @@ async function autoCompactSubAgentIfNeeded(
     baseUrl: config.compactionLlmRequestContext?.baseUrl ?? config.baseUrl,
     messageCount: messages.length,
   });
-  agentOutput.writeLine(
-    force
-      ? `⚠ Provider rejected the request for context length — compacting the history at ${pct.toFixed(0)}% of ${config.numCtx} tokens...`
-      : `⚡ Context at ${pct.toFixed(0)}% — auto-compacting before continuing...`
-  );
+  if (force) {
+    agentOutput.notice(
+      `⚠ Provider rejected the request for context length — compacting the history at ${pct.toFixed(0)}% of ${config.numCtx} tokens...`,
+      'warning'
+    );
+  } else {
+    agentOutput.writeLine(
+      `⚡ Context at ${pct.toFixed(0)}% — auto-compacting before continuing...`
+    );
+  }
   // Chat requests provide a resolved compaction context so a selected
   // compaction provider/model is authoritative. Legacy callers do not, so
   // retain the historical fallback to the sub-agent's normal provider.
@@ -656,9 +706,10 @@ async function autoCompactSubAgentIfNeeded(
     });
 
     if (newTokenCount > config.numCtx) {
-      agentOutput.writeLine(
+      agentOutput.notice(
         `⚠ Compaction reduced context but history is still over the model limit ` +
-          `(${newTokenCount}/${config.numCtx} tokens). The next turn may fail.`
+          `(${newTokenCount}/${config.numCtx} tokens). The next turn may fail.`,
+        'warning'
       );
     }
 
@@ -693,7 +744,7 @@ async function autoCompactSubAgentIfNeeded(
     const message = isInterruptOrAbort(signal)
       ? errorMessageOf(err)
       : await describeLlmFailure(compactionContext, err);
-    agentOutput.writeLine(`⚠ Auto-compaction failed: ${message}`);
+    agentOutput.notice(`⚠ Auto-compaction failed: ${message}`, 'warning');
     // The compaction request goes to a provider too, so its 400 can name the
     // real window just as the main call's can. Learn it here instead of
     // discarding it: the next gate then fires against the corrected window.
@@ -882,18 +933,34 @@ export async function executeNestedToolCall(
     toolCallId: toolCall.id,
   };
   debugLog.diagnostic({ layer: 'subagent', phase: 'nested_tool_start', ...diagnosticContext });
-  const nestedProgress = onProgress
-    ? (message: string) => onProgress(`Sub-agent ${agentId}: ${message}`)
-    : undefined;
+  // `run_command` and `check_process_output` report progress ONLY through
+  // `onProgress` (the web tools also write theirs to `output`, in the
+  // registry), so for these two it is copied to `output` too: in a sub-agent
+  // `output` is the call's own sink, so the lines land on the tool's card.
+  // A repeat of the previous line is not copied: `run_command` says
+  // "receiving stdout..." for EVERY piece of output, and each copy would be an
+  // event to the page (the step rule would skip it anyway).
+  const progressOnlyTool = toolName === 'run_command' || toolName === 'check_process_output';
+  let lastCopiedProgress: string | undefined;
+  const nestedProgress =
+    onProgress || progressOnlyTool
+      ? (message: string): void => {
+          if (progressOnlyTool && message !== lastCopiedProgress) {
+            lastCopiedProgress = message;
+            output.writeLine(message);
+          }
+          onProgress?.(`Sub-agent ${agentId}: ${message}`);
+        }
+      : undefined;
 
   if (toolName === 'run_subagents') {
-    return { content: '[Error: run_subagents is unavailable inside sub-agents.]' };
+    return { content: '[Error: run_subagents is unavailable inside sub-agents.]', isError: true };
   }
 
   const command = toolRegistry.get(toolName);
   const namespacedCall = parseMCPToolName(toolName) !== null;
   if (!command && !namespacedCall) {
-    return { content: `[Unknown tool: ${toolName}]` };
+    return { content: `[Unknown tool: ${toolName}]`, isError: true };
   }
 
   // Some provider paths deliver tool-call arguments as a JSON string even
@@ -907,11 +974,13 @@ export async function executeNestedToolCall(
     } catch {
       return {
         content: `[Error: Tool "${toolName}" received malformed JSON arguments that could not be parsed. The model should retry with valid JSON.]`,
+        isError: true,
       };
     }
     if (typeof toolArgs === 'string') {
       return {
         content: `[Error: Tool "${toolName}" received malformed JSON arguments that could not be parsed. The model should retry with valid JSON.]`,
+        isError: true,
       };
     }
   }
@@ -981,7 +1050,7 @@ export async function executeNestedToolCall(
       });
       if (!decision.approved) {
         output.writeLine('Request denied by user.');
-        return { content: '[Command rejected by user]' };
+        return { content: '[Command rejected by user]', isError: true };
       }
       output.writeLine('Request approved.');
     } else {
@@ -1026,7 +1095,7 @@ export async function executeNestedToolCall(
         });
         if (!decision.approved) {
           output.writeLine('Request denied by user.');
-          return { content: '[MCP call rejected by user]' };
+          return { content: '[MCP call rejected by user]', isError: true };
         }
         output.writeLine('Request approved.');
         // Record the approved target so this sub-agent's loop can call
@@ -1147,7 +1216,7 @@ async function runSingleAgent(
       return;
     }
     terminalNoticeWritten = true;
-    agentOutput.writeLine(`⚠ Sub-agent stopped: ${reason}`);
+    agentOutput.notice(`⚠ Sub-agent stopped: ${reason}`, 'error');
   };
 
   // Create a per-sub-agent working-directory scope so each agent's `cd`
@@ -1580,10 +1649,11 @@ async function runSingleAgent(
           if (forced === 'failed') {
             compactionFailureStreak += 1;
           }
-          agentOutput.writeLine(
+          agentOutput.notice(
             forced === 'failed'
               ? '⚠ Compaction failed, so this turn cannot be retried.'
-              : '⚠ The history is too short to compact, so this turn cannot be retried.'
+              : '⚠ The history is too short to compact, so this turn cannot be retried.',
+            'warning'
           );
         }
 
@@ -1652,7 +1722,7 @@ async function runSingleAgent(
           }
           // The wait was aborted — the user cancelled. Fall through to the
           // failure path rather than starting another request.
-          agentOutput.writeLine('⚠ The retry was cancelled.');
+          agentOutput.notice('⚠ The retry was cancelled.', 'warning');
         }
 
         const retryNote =
@@ -1716,8 +1786,9 @@ async function runSingleAgent(
             attempt: emptyResponseRecovery.attemptsUsed,
             maxAttempts: MAX_EMPTY_RESPONSE_RECOVERY_ATTEMPTS,
           });
-          agentOutput.writeLine(
-            `[empty response #${emptyResponseRecovery.attemptsUsed}/${MAX_EMPTY_RESPONSE_RECOVERY_ATTEMPTS}] retrying with a tool-call nudge`
+          agentOutput.notice(
+            `[empty response #${emptyResponseRecovery.attemptsUsed}/${MAX_EMPTY_RESPONSE_RECOVERY_ATTEMPTS}] retrying with a tool-call nudge`,
+            'warning'
           );
           // The nudge names the tools this agent was actually given (the
           // same array the request carries), so the next call is inside the
@@ -1744,55 +1815,69 @@ async function runSingleAgent(
       // satisfying the OpenAI message-ordering contract.
       const toolResults: ChatMessage[] = [];
 
-      for (const toolCall of assistantMessage.tool_calls) {
+      for (const [callIndex, toolCall] of assistantMessage.tool_calls.entries()) {
         if (isInterruptOrAbort(signal)) {
           break;
         }
 
         onProgress?.(`Sub-agent ${agent.id}: ${toolCall.function.name}`);
 
+        // The tool's card in the agent's trace. Its key is made here, not
+        // taken from the provider: an older Ollama sends no call id, and
+        // providers reuse ids across turns, but a turn number and the call's
+        // place in that turn's list name exactly one card. Every line the
+        // call writes (approval, progress, a command's header and exit) goes
+        // through `callOutput` onto the card, and the card is finished below
+        // on EVERY path, so a reload never shows a card that seems to run on.
+        const cardKey = `${turn}.${callIndex}`;
+        output.startAgentTool?.(
+          agent.id,
+          cardKey,
+          toolCall.function.name,
+          argumentsText(toolCall.function.arguments)
+        );
+        const callOutput = makeAgentSink(output, agent.id, { nestedCallId: cardKey });
+
+        let toolResult: ToolCallResult;
         if (repeatCalls.refuses(toolCall.function.name, toolCall.function.arguments)) {
           // The model is repeating an identical tool call. We must still emit a
           // tool response for this tool_call_id to keep the OpenAI message ordering
           // contract valid; use the circuit-breaker notice as the tool result.
-          toolResults.push(
-            sanitizeChatMessage({
-              role: 'tool',
-              content: CIRCUIT_BREAKER_NOTICE,
-              tool_call_id: toolCall.id,
-            })
-          );
-          continue;
+          toolResult = { content: CIRCUIT_BREAKER_NOTICE, isError: true };
+        } else {
+          try {
+            toolResult = await executeNestedToolCall(
+              agent.id,
+              toolCall,
+              callOutput,
+              onProgress,
+              agentContext,
+              signal,
+              subAgentMcpApprovals
+            );
+          } catch (err) {
+            const errorContent = err instanceof Error ? err.message : String(err);
+            toolResult = { content: `[Sub-agent tool error: ${errorContent}]`, isError: true };
+          }
         }
 
-        let toolResult: ToolCallResult;
-        try {
-          toolResult = await executeNestedToolCall(
-            agent.id,
-            toolCall,
-            agentOutput,
-            onProgress,
-            agentContext,
-            signal,
-            subAgentMcpApprovals
-          );
-        } catch (err) {
-          const errorContent = err instanceof Error ? err.message : String(err);
-          toolResult = { content: `[Sub-agent tool error: ${errorContent}]` };
-          agentOutput.writeLine(`Sub-agent tool error: ${errorContent}`);
-        }
-
-        toolResults.push(
-          sanitizeChatMessage(
-            {
-              role: 'tool',
-              content: toolResult.content,
-              tool_call_id: toolCall.id,
-              ...(toolResult.images ? { images: toolResult.images } : {}),
-            },
-            { stripTokens }
-          )
+        const toolMessage = sanitizeChatMessage(
+          {
+            role: 'tool',
+            content: toolResult.content,
+            tool_call_id: toolCall.id,
+            ...(toolResult.images ? { images: toolResult.images } : {}),
+          },
+          { stripTokens }
         );
+        toolResults.push(toolMessage);
+        // The card shows what the agent's model read: the cleaned result.
+        // Images are counted, never copied into the trace.
+        output.finishAgentTool?.(agent.id, cardKey, {
+          text: toolMessage.content,
+          isError: toolResult.isError === true,
+          ...(toolResult.images?.length ? { images: toolResult.images.length } : {}),
+        });
       }
 
       // Push the assistant message and all of its tool responses as an atomic

@@ -399,10 +399,24 @@ function createSink(options = {}) {
     },
     writeInline() {},
     clearInline() {},
-    writeAgentLine(agentId, message, turn) {
-      agentLines.push({ agentId, message, turn });
-      events.push({ kind: 'agentLine', agentId, message, turn });
-      apply(agentId, { kind: 'line', text: message, turn });
+    writeAgentLine(agentId, message, turn, options = {}) {
+      agentLines.push({ agentId, message, turn, ...options });
+      events.push({ kind: 'agentLine', agentId, message, turn, ...options });
+      apply(agentId, {
+        kind: 'line',
+        text: message,
+        turn,
+        ...(options.tone ? { tone: options.tone } : {}),
+        ...(options.nestedCallId === undefined ? {} : { callId: options.nestedCallId }),
+      });
+    },
+    startAgentTool(agentId, nestedCallId, name, args, turn) {
+      events.push({ kind: 'toolStart', agentId, nestedCallId, name, args, turn });
+      apply(agentId, { kind: 'toolStart', callId: nestedCallId, name, arguments: args, turn });
+    },
+    finishAgentTool(agentId, nestedCallId, result) {
+      events.push({ kind: 'toolFinish', agentId, nestedCallId, result });
+      apply(agentId, { kind: 'toolResult', callId: nestedCallId, result });
     },
     writeAgentChunk(agentId, type, text, turn) {
       const chunk = { agentId, type, text, turn };
@@ -441,7 +455,12 @@ function createSink(options = {}) {
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'locopilot-subagent-retry-'));
 const previousCwd = process.cwd();
-let SubAgentTool, buildLlmRequestContext, canonicalSubagentId, applySubagentStepEvent;
+let SubAgentTool,
+  buildLlmRequestContext,
+  canonicalSubagentId,
+  applySubagentStepEvent,
+  withAgentTurn,
+  makeAgentSink;
 
 // The chdir MUST happen before the dynamic import: `debugLogger.ts` builds its log
 // directory from `process.cwd()` at module load.
@@ -449,7 +468,8 @@ beforeAll(async () => {
   // The chdir MUST happen before the dynamic import: `debugLogger.ts` builds
   // its log directory from `process.cwd()` at module load.
   process.chdir(scratch);
-  ({ SubAgentTool } = await import('../src/tools/impl/subAgentTool.ts'));
+  ({ SubAgentTool, withAgentTurn, makeAgentSink } =
+    await import('../src/tools/impl/subAgentTool.ts'));
   ({ buildLlmRequestContext } = await import('../src/services/llm.ts'));
   ({ canonicalSubagentId } = await import('../src/tools/toolOutput.ts'));
   ({ applySubagentStepEvent } = await import('../src/services/subagentSteps.ts'));
@@ -878,6 +898,111 @@ describe('the sub-agent transient-failure retry', () => {
 
     test('the ↻ Provider error marker was written for the failed turn', () => {
       expect(run.sink.agentText()).toContain('↻ Provider error');
+    });
+  });
+
+  describe('a tool the agent runs becomes a card in its trace', () => {
+    let run, cards;
+
+    beforeAll(async () => {
+      // Turn 1 asks for `noop_tool` (not in the registry, so it fails as an
+      // unknown tool); turn 2 dies mid-stream and is re-issued as turn 3.
+      const provider = await startFakeProvider(
+        respondWithMultiTurn({
+          firstTurnText: 'TURN-ONE-TEXT',
+          failedTurnText: 'TURN-TWO-TEXT',
+          finalTexts: ['DONE'],
+        })
+      );
+      try {
+        run = await runSubAgent(provider);
+      } finally {
+        await provider.close();
+      }
+      cards = run.sink.stepsOf('retry-agent').filter((step) => step.kind === 'tool');
+    });
+
+    test('one card, keyed by turn and position, not by the provider’s id', () => {
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ kind: 'tool', turn: 1, callId: '1.0', name: 'noop_tool' });
+    });
+
+    test('the card carries the arguments the model sent', () => {
+      expect(JSON.parse(cards[0].arguments)).toStrictEqual({});
+    });
+
+    test('the card is finished with what the agent’s model read, marked as an error', () => {
+      expect(cards[0].result).toStrictEqual({
+        text: '[Unknown tool: noop_tool]',
+        isError: true,
+      });
+    });
+
+    test('the card starts before it finishes, after the turn’s text', () => {
+      const kinds = run.sink.events.map((event) => event.kind);
+      const start = kinds.indexOf('toolStart');
+      expect(start).toBeGreaterThan(kinds.indexOf('chunk'));
+      expect(kinds.indexOf('toolFinish')).toBeGreaterThan(start);
+    });
+
+    test('the card sits in turn 1, between its text and the later turns', () => {
+      expect(run.sink.stepsOf('retry-agent').map((step) => step.kind)).toStrictEqual([
+        'text',
+        'tool',
+        'notice',
+        'text',
+      ]);
+    });
+  });
+
+  describe('the turn stamp forwards every optional sink method', () => {
+    test('a wrapped sink keeps each method the base has, stamped with the turn', () => {
+      const calls = [];
+      const base = {
+        writeLine() {},
+        writeInline() {},
+        clearInline() {},
+        writeAgentLine: (...args) => calls.push(['line', ...args]),
+        writeAgentChunk: (...args) => calls.push(['chunk', ...args]),
+        clearAgentContent: (...args) => calls.push(['clear', ...args]),
+        startAgentTool: (...args) => calls.push(['start', ...args]),
+        finishAgentTool: (...args) => calls.push(['finish', ...args]),
+        reportTps: (...args) => calls.push(['tps', ...args]),
+        reportAgentContext: (...args) => calls.push(['context', ...args]),
+      };
+      const sink = withAgentTurn(base, () => 4);
+      for (const name of Object.keys(base)) expect(typeof sink[name]).toBe('function');
+      sink.writeAgentLine('a', 'x', undefined, { tone: 'warning', nestedCallId: '4.0' });
+      sink.startAgentTool('a', '4.0', 'web_search', '{}');
+      sink.finishAgentTool('a', '4.0', { text: 'r', isError: false });
+      expect(calls).toStrictEqual([
+        ['line', 'a', 'x', 4, { tone: 'warning', nestedCallId: '4.0' }],
+        ['start', 'a', '4.0', 'web_search', '{}', 4],
+        ['finish', 'a', '4.0', { text: 'r', isError: false }],
+      ]);
+    });
+
+    test('a method the base lacks stays absent', () => {
+      const sink = withAgentTurn({ writeLine() {}, writeInline() {}, clearInline() {} }, () => 1);
+      expect(sink.startAgentTool).toBeUndefined();
+      expect(sink.finishAgentTool).toBeUndefined();
+    });
+
+    test('an agent sink files a call’s lines on its card, and a notice in its tone', () => {
+      const lines = [];
+      const base = {
+        writeLine() {},
+        writeInline() {},
+        clearInline() {},
+        writeAgentLine: (...args) => lines.push(args),
+      };
+      makeAgentSink(base, 'a', { nestedCallId: '2.1' }).writeLine('one\ntwo');
+      makeAgentSink(base, 'a').notice('⚠ careful', 'warning');
+      expect(lines).toStrictEqual([
+        ['a', 'one', undefined, { nestedCallId: '2.1' }],
+        ['a', 'two', undefined, { nestedCallId: '2.1' }],
+        ['a', '⚠ careful', undefined, { tone: 'warning' }],
+      ]);
     });
   });
 

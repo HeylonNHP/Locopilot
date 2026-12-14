@@ -424,6 +424,110 @@ describe('SUBAGENT_CONTEXT / the context usage in a trace header', () => {
   });
 });
 
+describe('tool cards in the store (Phase 2)', () => {
+  const onCard = () =>
+    chatReducer(chatReducer(initialState, { type: 'SET_CURRENT_SESSION', id: 5 }), {
+      type: 'ADD_MESSAGE',
+      message: callCard('call-1'),
+    });
+  const toolCall = (state, nestedCallId, extra = {}) =>
+    chatReducer(state, {
+      type: 'SUBAGENT_TOOL_CALL',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      nestedCallId,
+      name: 'fetch_url',
+      arguments: '{}',
+      turn: 1,
+      ...extra,
+    });
+  const toolResult = (state, nestedCallId, text, extra = {}) =>
+    chatReducer(state, {
+      type: 'SUBAGENT_TOOL_RESULT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      nestedCallId,
+      result: { text, isError: false },
+      ...extra,
+    });
+  const steps = (state) => tracesOf(state)[0].steps;
+
+  test('a call, its progress and its result build one card', () => {
+    let state = toolCall(onCard(), '1.0');
+    state = chatReducer(state, {
+      type: 'SUBAGENT_OUTPUT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      message: 'fetching',
+      turn: 1,
+      nestedCallId: '1.0',
+    });
+    state = toolResult(state, '1.0', 'page text');
+    expect(steps(state)).toStrictEqual([
+      {
+        kind: 'tool',
+        turn: 1,
+        callId: '1.0',
+        name: 'fetch_url',
+        arguments: '{}',
+        progress: 'fetching',
+        result: { text: 'page text', isError: false },
+      },
+    ]);
+  });
+
+  test('a line with a tone is a notice in that tone', () => {
+    const state = chatReducer(onCard(), {
+      type: 'SUBAGENT_OUTPUT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      message: '⚠ stopped',
+      turn: 1,
+      tone: 'error',
+    });
+    expect(steps(state)).toStrictEqual([
+      { kind: 'notice', turn: 1, text: '⚠ stopped', tone: 'error' },
+    ]);
+  });
+
+  test('a result for a card that does not exist leaves the messages untouched', () => {
+    const state = toolCall(onCard(), '1.0');
+    expect(toolResult(state, '9.9', 'x').messages).toBe(state.messages);
+  });
+
+  test('a result for an agent with no trace creates nothing', () => {
+    const state = onCard();
+    expect(toolResult(state, '1.0', 'x').messages).toBe(state.messages);
+  });
+
+  test('a nested key equal to the parent call id touches only the agent’s card', () => {
+    let state = toolCall(onCard(), 'call-1');
+    state = toolResult(state, 'call-1', 'mine');
+    const card = state.messages.at(-1);
+    expect(card.content).toBe(callCard('call-1').content);
+    expect(card.subagentTraces[0].steps[0].result.text).toBe('mine');
+  });
+
+  test('a finished card keeps the agent’s earlier steps’ identity', () => {
+    let state = chatReducer(onCard(), chunkAction({ text: 'before', turn: 1 }));
+    state = toolCall(state, '1.0');
+    const next = toolResult(state, '1.0', 'r');
+    expect(steps(next)[0]).toBe(steps(state)[0]);
+  });
+
+  test('lands in a background slot when its conversation is not on screen', () => {
+    let state = stateWithSessions();
+    state = chatReducer(state, {
+      type: 'ADD_MESSAGE',
+      message: callCard('call-1'),
+      targetSessionId: 9,
+    });
+    const next = toolCall(state, '1.0', { targetSessionId: 9 });
+    expect(next.sessionStates.get(9)?.messages.at(-1)?.subagentTraces[0].steps).toHaveLength(1);
+    expect(next.messages).toBe(state.messages);
+  });
+});
+
 describe('SUBAGENT_OUTPUT and SUBAGENT_CHUNK build steps', () => {
   const onCard = () =>
     chatReducer(chatReducer(initialState, { type: 'SET_CURRENT_SESSION', id: 5 }), {
@@ -496,6 +600,40 @@ const TURN = [
   ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: 'half', turn: 1 }],
   ['clear_subagent', { toolCallId: 'sub-1', agentId: 'researcher', dropTurn: 1 }],
   ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: 'redone', turn: 2 }],
+  [
+    'subagent_tool_call',
+    {
+      toolCallId: 'sub-1',
+      agentId: 'researcher',
+      turn: 2,
+      nestedCallId: '2.0',
+      name: 'web_search',
+      arguments: '{"queries":["x"]}',
+    },
+  ],
+  [
+    'subagent_output',
+    {
+      toolCallId: 'sub-1',
+      agentId: 'researcher',
+      message: 'searching',
+      turn: 2,
+      nestedCallId: '2.0',
+    },
+  ],
+  [
+    'subagent_tool_result',
+    {
+      toolCallId: 'sub-1',
+      agentId: 'researcher',
+      nestedCallId: '2.0',
+      result: { text: 'three results', isError: false },
+    },
+  ],
+  [
+    'subagent_output',
+    { toolCallId: 'sub-1', agentId: 'researcher', message: '⚠ slow', turn: 2, tone: 'warning' },
+  ],
   // The result is applied at once, but streamed text is held for a moment: a
   // chunk that arrives AFTER the result card exists must still reach the live card.
   ['tool_result', { name: 'run_subagents', result: 'done', duration: 9, toolCallId: 'sub-1' }],

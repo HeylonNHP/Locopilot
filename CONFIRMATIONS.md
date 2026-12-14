@@ -692,6 +692,30 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   - (5) Switch the setting off, chat with a model that leaks tokens (the `beam` model did once), and check the next turn is accepted and answered normally.
 - **Needs:** Node 24 for (1); a browser and a provider for (2) and (A).
 
+### C-061 — Sub-agent bubbles, Phase 2 (tool cards): what was not run
+
+- **Status:** Not verified (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 2.
+- **Claim:** each tool a sub-agent runs is a card in its trace, live and after a reload, with its full arguments, progress and result saved; the card shows part of each until "Show all" (decision D5).
+- **Verified here (Node 26.15.0):** type check, ESLint, Prettier; the step rule, store, routing and clipping tests; the real sub-agent loop (`subagent-transient-retry`: a card per call, keyed `<turn>.<index>`, finished as an error for an unknown tool); the real chat route (`subagent-traces-route`: a `read_file` call is saved as a card with its full result, and the trace rebuilt from the live events equals the saved one); the full suite, test by test against the commit before, with no new failures.
+- **Not run:**
+  - (1) Nothing was looked at in a browser.
+  - (2) **The size cost of D5 was not measured.** The full text of every tool result a sub-agent reads is now saved in the trace. A web page result can be about 135,000 characters (C-047). What it still costs (read from the code, not measured):
+    - it is sent to the page whenever the conversation opens;
+    - every turn's save rewrites every row of the conversation (the staging swap in `history.ts`), traces included;
+    - a manual `/compact` posts the conversation with its traces (it has to: it compacts the page's copy).
+    - It is NO LONGER posted with each chat request (`withoutSubagentTraces`, owner's decision 2026-12-14). The cost of that: if the posted history ever stopped matching the saved one (`mergeClientMessages` then appends the page's copies), or a tool message was never saved, those copies have no trace. Covered by the route test "a later turn posted WITHOUT the traces", for the normal case only.
+  - (3) An approval prompt for a sub-agent's command was not exercised end to end: its lines now go on the command's card (through the call's own sink), checked by reading the code and by the unit test of `makeAgentSink`, not by a run in standard (non-YOLO) mode.
+- **How to confirm:**
+  - (1) In the app, run a `run_subagents` batch that searches the web and runs a command:
+    - each tool is a card with its name and state; "Arguments" opens and closes;
+    - a long result shows "Showing the first 2,000 of N characters." and "Show all (N characters)", which shows everything and then "Show less";
+    - a command's card shows its header and exit lines, and "receiving stdout..." once per run of output, not once per piece;
+    - after the turn ends and the conversation reloads, the cards look the same;
+    - pressing Stop while a sub-agent's tool runs gives that card a red "failed" state with the abort message as its result (the loop catches the abort and finishes the card). "no result (interrupted)" appears only when the server stops before it can finish the card (for example a server restart mid-tool). While a turn streams, a card whose result event has not arrived yet shows "running…" until the end-of-turn reload.
+  - (2) Before and after a real research sweep, compare the size of `locopilot.db` (or `SELECT length(subagent_traces) FROM messages ORDER BY length(subagent_traces) DESC LIMIT 5`), and time how long that conversation takes to open. Also measure, on the NEXT turns of that conversation, how long the end-of-turn save takes (it rewrites every row of the conversation), and check the chat request body no longer carries `subagentTraces` (browser developer tools, Network, the `/api/chat` request). If it is slow or large, decide D3 (a cap on steps) or move the full text out of the trace.
+  - (3) With YOLO off, have a sub-agent run a command: the approval lines should appear on that command's card, and the approval dialog should work as before.
+- **Needs:** a browser and a configured provider for all three.
+
 ### C-060 — Sub-agent bubbles, Phase 1 (steps): what was not run
 
 - **Status:** Not verified (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 1.

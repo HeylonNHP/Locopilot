@@ -121,8 +121,10 @@ export type SubagentNoticeTone = 'info' | 'warning' | 'error';
  * `applySubagentStepEvent` (src/services/subagentSteps.ts), the one rule the
  * server and the page share.
  *
- * Phase 1 produces `thinking`, `text` and `notice`. `tool` is defined (and
- * validated) now so a later phase adds a producer, not a shape.
+ * A `tool` step is one tool the agent ran (Phase 2): its card holds the
+ * arguments, the progress lines and, once it finished, the result. The FULL
+ * text is kept (the owner's decision D5): the card shows the first or last
+ * part and a "Show all" control, and nothing is cut when the trace is saved.
  */
 export type SubagentStep =
   | { kind: 'thinking'; turn: number; text: string }
@@ -131,15 +133,31 @@ export type SubagentStep =
   | {
       kind: 'tool';
       turn: number;
-      /** The NESTED tool call's id, scoped to this agent. */
+      /**
+       * The card's key within this agent, `<turn>.<index>` (the index of the
+       * call in that turn's list). Made by the sub-agent loop, NOT the
+       * provider's call id: Ollama may send none, and providers reuse ids
+       * across turns (`call_1` every turn), so the provider's id cannot
+       * name one card.
+       */
       callId: string;
       name: string;
-      /** The arguments as JSON text. */
+      /** The arguments as JSON text, as the model sent them. */
       arguments: string;
       /** Progress lines, newline-joined. */
       progress: string;
-      result?: { preview: string; totalChars: number; isError: boolean };
+      /** Absent while the tool runs, and on a card whose run was interrupted. */
+      result?: SubagentToolResult;
     };
+
+/** What a sub-agent's tool returned: the full text the agent's model read. */
+export interface SubagentToolResult {
+  text: string;
+  /** Set where the failure is known (a throw, a refusal, a rejection), never guessed from the text. */
+  isError: boolean;
+  /** How many images came back (`fetch_image`). The images themselves are not kept in the trace. */
+  images?: number;
+}
 
 /**
  * One sub-agent's transcript.

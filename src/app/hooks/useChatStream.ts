@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type ChatAction, type ChatMessage, useChat } from '@/app/lib/chatStore';
 import { retryBodyForSession, streamChatTurn } from '@/app/lib/chatTurn';
+import { withoutSubagentTraces } from '@/app/lib/requestMessages';
 import { frameOwner, routeSseEvent, type SseEventData } from '@/app/lib/sseRouting';
 import { NEW_SESSION_KEY, streamKeyFor } from '@/app/lib/streamKey';
 import {
@@ -306,9 +307,13 @@ export function useChatStream(
       }
 
       for (const action of outcome.actions) {
-        // A sub-agent's line must not overtake the text the server streamed
-        // before it: dispatch that agent's buffered text first.
-        if (action.type === 'SUBAGENT_OUTPUT') {
+        // A sub-agent's line or tool card must not overtake the text the
+        // server streamed before it: dispatch that agent's buffered text first.
+        if (
+          action.type === 'SUBAGENT_OUTPUT' ||
+          action.type === 'SUBAGENT_TOOL_CALL' ||
+          action.type === 'SUBAGENT_TOOL_RESULT'
+        ) {
           subagentText.flushAgent(owner, action.toolCallId, action.agentId);
         }
         dispatchOwned(action, owner);
@@ -719,7 +724,12 @@ export function useChatStream(
         toolMessagesWithId,
         filteredOut: allMessages.length - filteredMessages.length,
       });
-      const body = JSON.stringify({ messages: filteredMessages, ...settings });
+      // Sub-agent traces are not sent back: the server keeps its own saved
+      // copy, and they can be large (`withoutSubagentTraces`).
+      const body = JSON.stringify({
+        messages: withoutSubagentTraces(filteredMessages),
+        ...settings,
+      });
       setRetryPayload(sessionKey, body);
 
       await runTurn(sessionKey, body);

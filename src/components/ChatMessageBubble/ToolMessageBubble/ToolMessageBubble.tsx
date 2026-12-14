@@ -28,6 +28,7 @@ export function ToolMessageBubble({ message }: Props) {
       steps={trace.steps}
       content={trace.content}
       contextUsage={trace.contextUsage}
+      live={!tracesFirst}
     />
   ));
   const bubble = (
