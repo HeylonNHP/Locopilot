@@ -22,7 +22,12 @@ export function ToolMessageBubble({ message }: Props) {
   const traces = message.subagentTraces ?? [];
   const tracesFirst = message.tool_call_id !== undefined;
   const traceBlocks = traces.map((trace) => (
-    <SubagentTraceBubble key={trace.agentId} agentId={trace.agentId} content={trace.content} />
+    <SubagentTraceBubble
+      key={trace.agentId}
+      agentId={trace.agentId}
+      content={trace.content}
+      contextUsage={trace.contextUsage}
+    />
   ));
   const bubble = (
     <div className="bubble-tool-wrap">

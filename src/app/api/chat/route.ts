@@ -28,7 +28,7 @@ import { type NextRequest } from 'next/server';
 import { randomUUID } from 'node:crypto';
 
 import type { DoneReason } from '@/app/lib/chatStore';
-import type { ToolDefinition } from '@/services/adapters/llmAdapter';
+import type { SubagentContextUsage, ToolDefinition } from '@/services/adapters/llmAdapter';
 
 import {
   type ApprovalDecision,
@@ -2693,6 +2693,17 @@ export async function POST(req: NextRequest): Promise<Response> {
                 },
                 reportTps(tps: number | null): void {
                   sendEvent('status', { phase: 'subagent', tps });
+                },
+                reportAgentContext(agentId: string, usage: SubagentContextUsage): void {
+                  // Live-only: shown in the agent's trace header, not kept
+                  // in the trace book, so it is not saved.
+                  sendEvent('subagent_context', {
+                    toolCallId: tc.id,
+                    agentId: traceAgentId(agentId),
+                    usedTokens: usage.usedTokens,
+                    windowTokens: usage.windowTokens,
+                    compactAtTokens: usage.compactAtTokens,
+                  });
                 },
               };
 

@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 
-import type { SubagentTrace, ToolCall } from '@/services/llm';
+import type { SubagentContextUsage, SubagentTrace, ToolCall } from '@/services/llm';
 import type { ReasoningLevels } from '@/services/reasoningLevels';
 import type { VisionSupportState } from '@/services/visionCache';
 import type { ToolCallArguments } from '@/tools/tools';
@@ -508,6 +508,13 @@ export type ChatAction =
       content: string;
       targetSessionId?: number;
     }
+  | {
+      type: 'SUBAGENT_CONTEXT';
+      toolCallId: string;
+      agentId: string;
+      usage: SubagentContextUsage;
+      targetSessionId?: number;
+    }
   | { type: 'SET_SESSIONS'; sessions: Session[] }
   | { type: 'ADD_SESSION'; session: Session }
   | {
@@ -777,7 +784,7 @@ function replaceSubagentTrace(
   messages: ChatMessage[],
   toolCallId: string,
   agentId: string,
-  update: (previous: string) => string,
+  update: (previous: SubagentTrace) => SubagentTrace,
   createIfMissing: boolean
 ): ChatMessage[] | null {
   const index = findCallCardIndex(messages, toolCallId);
@@ -792,11 +799,16 @@ function replaceSubagentTrace(
   }
   const nextTraces =
     at === -1
-      ? [...traces, { agentId, content: update('') }]
-      : traces.map((trace, i) => (i === at ? { ...trace, content: update(trace.content) } : trace));
+      ? [...traces, update({ agentId, content: '' })]
+      : traces.map((trace, i) => (i === at ? update(trace) : trace));
   const next = [...messages];
   next[index] = { ...card, subagentTraces: nextTraces };
   return next;
+}
+
+/** A trace update that changes only the text (and keeps every other field). */
+function traceContent(update: (previous: string) => string) {
+  return (trace: SubagentTrace): SubagentTrace => ({ ...trace, content: update(trace.content) });
 }
 
 /** `replaceSubagentTrace` against the conversation on screen or a background slot. */
@@ -805,7 +817,7 @@ function withSubagentTrace(
   targetSessionId: number | undefined,
   toolCallId: string,
   agentId: string,
-  update: (previous: string) => string,
+  update: (previous: SubagentTrace) => SubagentTrace,
   createIfMissing = true
 ): ChatState {
   if (targetsBackgroundSession(state, targetSessionId)) {
@@ -1334,7 +1346,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.targetSessionId,
         action.toolCallId,
         action.agentId,
-        (previous) => previous + action.text
+        traceContent((previous) => previous + action.text)
       );
     }
     case 'CLEAR_SUBAGENT_CONTENT': {
@@ -1352,7 +1364,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.targetSessionId,
         action.toolCallId,
         action.agentId,
-        () => action.content,
+        traceContent(() => action.content),
         action.content !== ''
       );
     }
@@ -1362,7 +1374,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         action.targetSessionId,
         action.toolCallId,
         action.agentId,
-        (previous) => appendSubagentLineText(previous, action.message)
+        traceContent((previous) => appendSubagentLineText(previous, action.message))
+      );
+    }
+    case 'SUBAGENT_CONTEXT': {
+      // How full the agent's context is, for its trace header. Creates the
+      // trace when the agent has not written anything yet: the first report
+      // comes before the agent's first turn streams.
+      return withSubagentTrace(
+        state,
+        action.targetSessionId,
+        action.toolCallId,
+        action.agentId,
+        (trace) => ({ ...trace, contextUsage: action.usage })
       );
     }
     case 'SET_SESSIONS': {

@@ -1,3 +1,5 @@
+import type { SubagentContextUsage } from '@/services/adapters/llmAdapter';
+
 import { stripControlSequences } from './textSanitizer';
 
 export interface ToolOutputSink {
@@ -22,6 +24,12 @@ export interface ToolOutputSink {
    * web UI can show the sub-agent's generation speed in the status bar.
    */
   reportTps?(tps: number | null): void;
+  /**
+   * Optional: report how full a sub-agent's context window is, at the loop's
+   * boundaries (after a tool-call turn, after a compaction), never per chunk.
+   * The web UI shows it in the agent's trace header.
+   */
+  reportAgentContext?(agentId: string, usage: SubagentContextUsage): void;
   /**
    * Optional: drop the END of a sub-agent's streamed output so a re-issued
    * turn does not duplicate it.

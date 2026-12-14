@@ -98,6 +98,18 @@ export interface SseEventPayloadMap {
    * attempt's chunks.
    */
   clear_subagent: { toolCallId: string; agentId: string; content: string };
+  /**
+   * How full a sub-agent's context window is, sent at the sub-agent loop's
+   * boundaries (after a tool-call turn, after a compaction). The page shows it
+   * in the agent's trace header; it is not saved. See `SubagentContextUsage`.
+   */
+  subagent_context: {
+    toolCallId: string;
+    agentId: string;
+    usedTokens: number;
+    windowTokens: number;
+    compactAtTokens: number;
+  };
   approval_request: {
     requestId: string;
     toolName: string;

@@ -409,6 +409,10 @@ function createSink(options = {}) {
       liveByAgent.set(agentId, (liveByAgent.get(agentId) ?? '') + text);
       events.push({ kind: 'chunk', agentId, type, text });
     },
+    /** Context-usage reports for the trace header (`reportAgentContext`). */
+    reportAgentContext(agentId, usage) {
+      events.push({ kind: 'context', agentId, usage });
+    },
     /** The text the agent's bubble would show: the chunks, clears applied. */
     liveText(agentId) {
       return liveByAgent.get(agentId) ?? '';
@@ -906,6 +910,37 @@ describe('the sub-agent transient-failure retry', () => {
       // must not ask the sink to clear. (This is why the clear in this path
       // cannot be observed with a non-zero drop.)
       expect(clears).toHaveLength(0);
+    });
+
+    test('the context usage is reported at start, after the tool turn and after the compaction', () => {
+      const events = run.sink.events;
+      const reports = events.filter((event) => event.kind === 'context');
+      // At least: before the first turn, after the tool-call turn, after the
+      // forced compaction. (A further compaction against the learned, smaller
+      // window would add one more, so the count is a lower bound.)
+      expect(reports.length).toBeGreaterThanOrEqual(3);
+      expect(reports.every((event) => event.agentId === 'retry-agent')).toBe(true);
+      // The first report comes before the agent streamed anything.
+      const firstChunk = events.findIndex((event) => event.kind === 'chunk');
+      expect(events.indexOf(reports[0])).toBeLessThan(firstChunk);
+      expect(reports[0].usage.windowTokens).toBe(8192);
+      // The tool turn grew the history.
+      expect(reports[1].usage.usedTokens).toBeGreaterThan(reports[0].usage.usedTokens);
+      // The forced compaction's report comes just before the re-issue marker:
+      // smaller than the report before it, and measured against the window
+      // the provider's 400 taught (4096), not the one the agent started with.
+      const reissue = events.findIndex(
+        (event) =>
+          event.kind === 'agentLine' &&
+          event.message.includes('↻ Retrying this turn on the compacted history.')
+      );
+      const beforeReissue = reports.filter((event) => events.indexOf(event) < reissue);
+      const afterCompaction = beforeReissue.at(-1);
+      const beforeCompaction = beforeReissue.at(-2);
+      expect(afterCompaction.usage.windowTokens).toBe(4096);
+      expect(afterCompaction.usage.compactAtTokens).toBeGreaterThan(0);
+      expect(afterCompaction.usage.compactAtTokens).toBeLessThan(4096);
+      expect(afterCompaction.usage.usedTokens).toBeLessThan(beforeCompaction.usage.usedTokens);
     });
   });
 

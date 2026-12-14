@@ -43,6 +43,20 @@
     }
   }
 
+  // The agent's context usage, after its id (live only).
+  &-context {
+    margin-left: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    opacity: 0.8;
+    white-space: nowrap;
+
+    &-near {
+      color: var(--color-warning);
+      opacity: 1;
+    }
+  }
+
   &-log {
     margin: 0;
     padding: 8px 12px;

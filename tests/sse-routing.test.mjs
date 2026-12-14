@@ -143,6 +143,45 @@ describe('sub-agent events', () => {
     ]);
   });
 
+  test('subagent_context is dispatched at once to the owning session', () => {
+    const outcome = routeSseEvent(
+      'subagent_context',
+      {
+        toolCallId: 'call-1',
+        agentId: 'research',
+        usedTokens: 1200,
+        windowTokens: 8192,
+        compactAtTokens: 6144,
+      },
+      OWNED
+    );
+    expect(outcome).toStrictEqual({
+      actions: [
+        {
+          type: 'SUBAGENT_CONTEXT',
+          toolCallId: 'call-1',
+          agentId: 'research',
+          usage: { usedTokens: 1200, windowTokens: 8192, compactAtTokens: 6144 },
+          targetSessionId: 7,
+        },
+      ],
+    });
+  });
+
+  test('subagent_context reads a malformed number as 0', () => {
+    const [action] = actionsFor(
+      'subagent_context',
+      { toolCallId: 'call-1', agentId: 'research', usedTokens: 'x', windowTokens: -5 },
+      UNOWNED
+    );
+    expect(action).toStrictEqual({
+      type: 'SUBAGENT_CONTEXT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      usage: { usedTokens: 0, windowTokens: 0, compactAtTokens: 0 },
+    });
+  });
+
   test('subagent_chunk is handed back for coalescing, not dispatched', () => {
     const outcome = routeSseEvent(
       'subagent_chunk',

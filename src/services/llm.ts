@@ -231,6 +231,7 @@ export {
   type LlmAdapter,
   type LlmModel,
   type LlmModelInfo,
+  type SubagentContextUsage,
   type SubagentTrace,
   type ToolCall,
   type ToolDefinition,

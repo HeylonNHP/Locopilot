@@ -32,6 +32,7 @@ export const SSE_EVENT_NAMES = [
   'subagent_output',
   'subagent_chunk',
   'clear_subagent',
+  'subagent_context',
   'approval_request',
   'status',
   'compact_progress',

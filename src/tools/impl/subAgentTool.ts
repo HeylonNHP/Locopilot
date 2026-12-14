@@ -97,6 +97,7 @@ import {
 import { classifyContextLimitError } from '@/services/llmContextLimit';
 import { RepeatCallGuard } from '@/services/repeatCallGuard';
 import { abortableSleep, isRetryableError, retryableErrorStatus } from '@/services/retryable';
+import { subAgentContextUsage } from '@/services/subagentContextUsage';
 import { sanitizeChatMessage } from '@/services/textUtils';
 import { countMessagesTokens } from '@/services/tokenizer';
 import { LiveThroughputMeter } from '@/services/tokenThroughput';
@@ -1199,6 +1200,22 @@ async function runSingleAgent(
   // reset by a successful turn, so each turn gets a fresh allowance.
   let transientRetryAttempts = 0;
 
+  // Tell the page how full this agent's context is (the trace header shows
+  // it). Called at loop boundaries only — never per chunk — and with the count
+  // the caller already has where one exists, so it adds no tokenisation of
+  // its own on the common path. `config.numCtx` is read at the moment of the
+  // report because a mid-turn model switch changes it in place.
+  const reportContext = (usedTokens?: number): void => {
+    if (!output.reportAgentContext) {
+      return;
+    }
+    output.reportAgentContext(
+      agent.id,
+      subAgentContextUsage(usedTokens ?? countMessagesTokens(messages, config.model), config.numCtx)
+    );
+  };
+  let contextReported = false;
+
   try {
     while (!isInterruptOrAbort(signal)) {
       // Pick up a mid-turn model switch before compaction so both this
@@ -1235,6 +1252,12 @@ async function runSingleAgent(
       }
       if (isInterruptOrAbort(signal)) {
         break;
+      }
+      // The first turn's starting size, and the drop after a compaction. The
+      // size before a compaction was reported at the end of the previous turn.
+      if (!contextReported || compaction === 'compacted') {
+        reportContext();
+        contextReported = true;
       }
       // Do not send a request the history is already known to overflow. The
       // window is the user's own limit (or the one the provider taught us), and
@@ -1488,6 +1511,7 @@ async function runSingleAgent(
             subAgentCompactions += 1;
             repeatCalls.reset(); // the earlier result may be summarised away
             compactionFailureStreak = 0;
+            reportContext();
             // The failed attempt's streamed text has to go BEFORE the
             // marker, exactly as in the transient branch below: the re-issued
             // turn streams the same text again, so without the clear the
@@ -1741,15 +1765,18 @@ async function runSingleAgent(
       // Budget note on the block's last tool result: LLM-only, folded into the
       // text by `toWireMessages` (see services/budgetNote.ts).
       subAgentToolCalls += assistantMessage.tool_calls.length;
+      // Counted BEFORE the budget note is attached, as before: the note is
+      // folded into the wire text later and is not part of this estimate.
+      const usedAfterTurn =
+        config.numCtx > 0 || output.reportAgentContext
+          ? countMessagesTokens([...messages, assistantMessage, ...toolResults], config.model)
+          : 0;
       if (config.numCtx > 0) {
         attachBudgetNote(
           toolResults,
           formatBudgetNote({
             triggerTokens: computeCompactionTriggerTokens(config.numCtx),
-            usedTokens: countMessagesTokens(
-              [...messages, assistantMessage, ...toolResults],
-              config.model
-            ),
+            usedTokens: usedAfterTurn,
             compactions: subAgentCompactions,
             toolCalls: subAgentToolCalls,
             elapsedMs: Date.now() - agentStartedAt,
@@ -1757,6 +1784,7 @@ async function runSingleAgent(
         );
       }
       messages.push(assistantMessage, ...toolResults);
+      reportContext(usedAfterTurn);
     }
     return finalContent;
   } catch (err) {

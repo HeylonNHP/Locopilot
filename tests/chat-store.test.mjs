@@ -351,6 +351,79 @@ describe('which card a trace attaches to', () => {
   });
 });
 
+describe('SUBAGENT_CONTEXT / the context usage in a trace header', () => {
+  const USAGE = { usedTokens: 1200, windowTokens: 8192, compactAtTokens: 6144 };
+  const onCard = (traces) =>
+    chatReducer(chatReducer(initialState, { type: 'SET_CURRENT_SESSION', id: 5 }), {
+      type: 'ADD_MESSAGE',
+      message: callCard('call-1', traces),
+    });
+  const report = (state, usage = USAGE, overrides = {}) =>
+    chatReducer(state, {
+      type: 'SUBAGENT_CONTEXT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      usage,
+      ...overrides,
+    });
+
+  test('creates the trace when the agent has written nothing yet', () => {
+    expect(tracesOf(report(onCard()))).toStrictEqual([
+      { agentId: 'research', content: '', contextUsage: USAGE },
+    ]);
+  });
+
+  test('keeps the text, and a later report replaces the earlier one', () => {
+    let state = report(onCard([trace('research', 'LOOKING')]));
+    const later = { usedTokens: 6500, windowTokens: 8192, compactAtTokens: 6144 };
+    state = report(state, later);
+    expect(tracesOf(state)).toStrictEqual([
+      { agentId: 'research', content: 'LOOKING', contextUsage: later },
+    ]);
+  });
+
+  test('streamed text, lines and a clear keep the usage', () => {
+    let state = report(onCard());
+    state = chatReducer(state, {
+      type: 'SUBAGENT_CHUNK',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      text: 'A',
+    });
+    state = chatReducer(state, {
+      type: 'SUBAGENT_OUTPUT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      message: 'B',
+    });
+    state = chatReducer(state, {
+      type: 'CLEAR_SUBAGENT_CONTENT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      content: 'A',
+    });
+    expect(tracesOf(state)[0]).toStrictEqual({
+      agentId: 'research',
+      content: 'A',
+      contextUsage: USAGE,
+    });
+  });
+
+  test('lands in a background slot when its conversation is not on screen', () => {
+    let state = stateWithSessions();
+    state = chatReducer(state, {
+      type: 'ADD_MESSAGE',
+      message: callCard('call-1'),
+      targetSessionId: 9,
+    });
+    const next = report(state, USAGE, { targetSessionId: 9 });
+    expect(next.sessionStates.get(9)?.messages.at(-1)?.subagentTraces).toStrictEqual([
+      { agentId: 'research', content: '', contextUsage: USAGE },
+    ]);
+    expect(next.messages).toBe(state.messages);
+  });
+});
+
 describe("SUBAGENT_OUTPUT / the server's copy of the same text", () => {
   // The CLIENT's rule is the reference: a line is appended with a newline
   // BETWEEN two entries and NONE before the first one, and a streamed chunk
@@ -450,6 +523,16 @@ const TURN = [
   ['clear_assistant', {}],
   ['chunk', { content: 'Found a.txt.' }],
   ['tool_call', { name: 'run_subagents', arguments: { agents: [] }, toolCallId: 'sub-1' }],
+  [
+    'subagent_context',
+    {
+      toolCallId: 'sub-1',
+      agentId: 'researcher',
+      usedTokens: 900,
+      windowTokens: 8192,
+      compactAtTokens: 6144,
+    },
+  ],
   ['subagent_output', { toolCallId: 'sub-1', agentId: 'researcher', message: 'starting' }],
   ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: 'half' }],
   ['clear_subagent', { toolCallId: 'sub-1', agentId: 'researcher', content: 'starting' }],

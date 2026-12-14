@@ -106,6 +106,16 @@ const ACTIONS = [
     },
     changed: [4],
   },
+  {
+    label: 'SUBAGENT_CONTEXT',
+    action: {
+      type: 'SUBAGENT_CONTEXT',
+      toolCallId: 'call-1',
+      agentId: 'research',
+      usage: { usedTokens: 100, windowTokens: 8192, compactAtTokens: 6144 },
+    },
+    changed: [4],
+  },
   { label: 'REMOVE_LAST_ASSISTANT', action: { type: 'REMOVE_LAST_ASSISTANT' }, changed: [5] },
 ];
 

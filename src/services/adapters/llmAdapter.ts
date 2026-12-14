@@ -115,6 +115,25 @@ export interface SubagentTrace {
   /** The canonical agent id (`canonicalSubagentId`). */
   agentId: string;
   content: string;
+  /**
+   * The agent's context usage as last reported while it ran (live-only: never
+   * saved, so it is gone after the end-of-turn reload). Shown in the trace's
+   * header so the user can see how close the agent is to compacting.
+   */
+  contextUsage?: SubagentContextUsage;
+}
+
+/**
+ * How full a sub-agent's context window is. `usedTokens` is the SAME local
+ * estimate the sub-agent's compaction gate compares against `compactAtTokens`
+ * (`countMessagesTokens`, uncalibrated, tool schemas excluded), so the header
+ * and the moment compaction fires agree. `windowTokens` and `compactAtTokens`
+ * are 0 when the agent has no window (compaction is then off).
+ */
+export interface SubagentContextUsage {
+  usedTokens: number;
+  windowTokens: number;
+  compactAtTokens: number;
 }
 
 export interface ChatApiResponse {

@@ -314,6 +314,25 @@ export function routeSseEvent(
       return { actions, clearedSubagent: { toolCallId, agentId } };
     }
 
+    case 'subagent_context': {
+      // Dispatched at once (not coalesced): it arrives at most once per
+      // sub-agent turn, and it only replaces the trace's usage field.
+      const nonNegative = (value: unknown): number =>
+        typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+      actions.push({
+        type: 'SUBAGENT_CONTEXT',
+        toolCallId: typeof data.toolCallId === 'string' ? data.toolCallId : '',
+        agentId: typeof data.agentId === 'string' ? data.agentId : '__subagent__',
+        usage: {
+          usedTokens: nonNegative(data.usedTokens),
+          windowTokens: nonNegative(data.windowTokens),
+          compactAtTokens: nonNegative(data.compactAtTokens),
+        },
+        ...(targetSessionId === undefined ? {} : { targetSessionId }),
+      });
+      break;
+    }
+
     case 'status': {
       if (data.tokensUsed !== undefined && data.tokensUsed !== null) {
         actions.push({
