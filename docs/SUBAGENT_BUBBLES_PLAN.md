@@ -6,7 +6,10 @@ Status (2026-12-14):
 - **Phase 1 done** (not yet checked in a browser: CONFIRMATIONS C-060). See its "Outcome" note below.
 - **Phase 2 done** (not yet checked in a browser, size not measured: C-061). See its "Outcome" note below.
 - **Phase 3 done** (not yet checked in a browser: C-062). See its "Outcome" note below.
-- **Phases 4–5 not started.**
+- **Phase 4 done** (not yet checked in a browser by a person: C-063). See its "Outcome" note below.
+- **Phase 5 not started.**
+- **D4 decided (2026-12-14): resizable, with a taller default.**
+- **D3, for drawing: no cap needed** (measured, Phase 4). Whether to cap steps to limit the size of SAVED traces is still the owner's call.
 - **D1 decided (2026-12-14): steps only**, no flat `content` saved alongside.
 - **D5 decided (2026-12-14): the limits are DISPLAY limits, and the full text is saved in the trace.** A tool card shows the first 2,000 characters of a result, the first 4,000 of its arguments and the last 8,000 of its progress, each with a "Show all (N characters)" control that expands it in place. Nothing is cut when the trace is saved, so the full text is always there to show. The owner chose this over a separate table loaded on click, accepting that a conversation's saved traces (and what the page loads when it opens) grow with everything its sub-agents read. This replaces the preview-only saving in 3.5.
 
@@ -545,6 +548,30 @@ and the turns are visible.
    measurement method used for the background batcher in `CLAUDE.md`).
    Record the numbers in the CHANGELOG.
 5. `SUBAGENT_TRACE_MAX_STEPS` enforcement (D3) if measurement shows it is needed.
+
+**Outcome (2026-12-14):**
+
+1. **`content-visibility` was tried and REMOVED.** The scroll checks below caught it: a turn the browser has not drawn yet has a placeholder height, so after the box scrolls to its end the turns now in view grow to their real size, the box is no longer at its end, and following stops; the jump to the report's start was off for the same reason. Its only gain was the first draw of a long UNFOLDED trace (a running agent, or one with no report), about 3× faster, while each update got slightly slower. Folding (Phase 3) already keeps a finished trace cheap, so it was not worth working around.
+2. **Stick-to-bottom.** The box follows new output while it is at its end (within 24 px). Only the USER stops it: a scroll that moved the view up within a second of their own input (a wheel, a touch, a key, a press on the scroll bar; `nextFollowing`, `src/app/lib/subagentTraceBox.ts`). The page moves the view by itself too (the content can shrink for a moment while the markdown component loads, and the event of our own scroll can arrive after more content was drawn), and that must not stop it. Reaching the end again resumes following. A `ResizeObserver` keeps the end in view when the content grows AFTER an update was drawn (the markdown is drawn a moment later), deciding first whether the user has just scrolled up. Scroll anchoring is off for the box (`overflow-anchor: none`): it moved the view when text above it changed height, which read as the user scrolling up. When the agent gets its final report, the box scrolls ONCE to the report's start and stops following; a saved trace with a report opens there, one without opens at its end. This settles the scroll concern in C-062.
+3. **D4:** the default maximum height is `min(60vh, 600px)` (was 300 px). A bar under the box changes it: drag, or focus it and press the up and down arrows (40 px a press); a double-click goes back to the default. The bar sets the MAXIMUM height, so a short trace gains no empty space. The height is saved in the browser (`localStorage`, `locopilot.subagentTraceHeight`) and applies to every trace, in every conversation and tab; it is kept between 120 px and 90% of the window.
+4. **Measured** with `scripts/measure-subagent-trace.mjs`: the real `SubagentTraceBubble` in headless Chromium with the app's compiled styles; the time is the React render plus the layout the scroll code reads, paint not included. This is not the dev-server method used for the background batcher: it isolates the trace, so it says nothing about the rest of the page. Five steps a turn (reasoning, reply, a tool card with a 4,000-character result, a progress line, a notice). One run each, on this machine, final code; first-draw times vary by up to about 2× between runs.
+
+   | Case                              | Dev build: update median / p95 | Prod build: update median / p95 | First draw (dev / prod) |
+   | --------------------------------- | ------------------------------ | ------------------------------- | ----------------------- |
+   | 500 steps, open, live             | 3.6 ms / 12.3 ms               | 1.5 ms / 2.6 ms                 | 51 ms / 69 ms           |
+   | 500 steps, collapsed, live        | 0.6 ms / 0.8 ms                | 0.2 ms / 0.3 ms                 | —                       |
+   | 500 steps, saved, folded (report) | —                              | —                               | 17 ms / 5 ms            |
+   | 500 steps, saved, unfolded        | —                              | —                               | 113 ms / 42 ms          |
+   | 2,000 steps, open, live           | 11.2 ms / 45.8 ms              | 2.6 ms / 4.4 ms                 | 187 ms / 169 ms         |
+   | 2,000 steps, collapsed, live      | 0.6 ms / 0.8 ms                | 0.2 ms / 0.2 ms                 | —                       |
+   | 2,000 steps, saved, folded        | —                              | —                               | 42 ms / 13 ms           |
+   | 2,000 steps, saved, unfolded      | —                              | —                               | 295 ms / 134 ms         |
+
+   What it shows: an update costs a few milliseconds even at 2,000 steps in a production build, because only the changed step is drawn again (the steps are memoised); a collapsed trace costs almost nothing. The cost that grows with the trace is the FIRST draw of an unfolded one (134 ms in production at 2,000 steps), paid once when it is opened or the page reloads. Folding is the biggest saving for a finished agent.
+
+   The same script CHECKS the scrolling, in both builds: at the end after the first draw and after 40 updates; unmoved while the user reads higher up; following again after returning; a long report's start at the top of the box. All passed, at 500 and at 2,000 steps, and in 12 repeated runs (they failed in about half the runs before the fixes in item 2).
+
+5. **D3 not enforced:** drawing does not need a step cap. A cap would still limit the size of SAVED traces (Risks, below); that is a separate decision for the owner.
 
 ### Phase 5: clean-up and documentation
 

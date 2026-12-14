@@ -1,3 +1,21 @@
+- 2026-12-14: sub-agent bubbles, Phase 4 — scrolling, a resizable trace box, and how fast a long trace draws (`docs/SUBAGENT_BUBBLES_PLAN.md`)
+  - Files:
+    - new: `src/app/lib/subagentTraceBox.ts`, `src/components/ChatMessageBubble/SubagentTraceBubble/TraceResizeHandle.tsx`, `.../useTraceHeight.ts`, `scripts/measure-subagent-trace.mjs`, `tests/subagent-trace-box.test.mjs`;
+    - code: `SubagentTraceBubble` (`.tsx`, `.scss`);
+    - docs: `CLAUDE.md`, `CONFIRMATIONS.md` (C-063; C-062 updated), the plan.
+  - What changes for the user:
+    - **Scrolling.** A trace follows new output only while you are at its bottom. Scroll up to read and it stays put; scroll back down and it follows again. (It used to jump to the bottom on every piece of text.) When the agent finishes, the box shows the START of its final report, once; a saved trace with a report opens there, and one without opens at its end.
+    - **Size (owner's decision D4).** The box is taller by default (up to 60% of the window or 600 px, was 300 px). Drag the bar under it to change the height, or focus the bar and use the up and down arrows; double-click it to go back to the default. The height is kept in the browser and applies to every trace.
+  - **Only the user stops the following.** A scroll stops it only if it moved the view up within a second of the user's own input (wheel, touch, key, a press on the scroll bar). The page also moves the view by itself (the content shrinks for a moment while the markdown component loads; the event of our own scroll can arrive after more content was drawn), and in the first version that silently stopped the following in about half the test runs. A `ResizeObserver` keeps the end in view when the content grows after an update was drawn, and scroll anchoring is off for the box.
+  - **`content-visibility: auto` was tried and removed**, as the plan's item 1 suggested it: turns not yet drawn have a placeholder height, so the box lost its end after scrolling to it and the report landed in the wrong place. It only sped up the first draw of a long unfolded trace.
+  - **Measured** (the real component in headless Chromium, React render plus layout, paint not included; one run each on this machine; table in the plan's Phase 4 outcome). One streamed update with the trace open: 500 steps, 3.6 ms median (p95 12.3 ms) in the development build and 1.5 ms (p95 2.6 ms) in production; 2,000 steps, 11.2 ms (p95 45.8 ms) and 2.6 ms (p95 4.4 ms). Collapsed: under 1 ms. First draw of a saved 2,000-step trace: 13 ms folded, 134 ms unfolded (production).
+  - **D3:** drawing does not need a step cap, so none was added. Whether to cap steps to limit the size of SAVED traces is still open (the owner's call).
+  - Verification:
+    - `tsc --noEmit`, ESLint and Prettier clean on every changed file; `tests/subagent-trace-box.test.mjs` and `tests/message-memo.test.mjs` pass.
+    - `scripts/measure-subagent-trace.mjs` checks the scrolling in Chromium: all checks pass in both React builds at 500 and 2,000 steps, and in 12 repeated runs.
+    - Full suite: 2,967 passed, 47 failed, 2 skipped. The failing suites are the known ones (C-058's test in `subagent-transient-retry`, plus the browser, shell and file-path suites); `session-order` and `session-title-push`, whose tests all pass but which fail to delete their temporary folder (Windows `EPERM`), this time also when run alone; and `compact-summary-pipeline`, which passed alone (15 of 15) and is not touched by this change.
+    - Not run: scrolling and resizing by hand in a browser (C-063).
+    - Note: Playwright expects a Chromium build that is not installed on this machine (`chromium_headless_shell-1255`), which is why `image-fit` and the `mermaid` suites fail here; the measurement used the installed build 1234 (`LOCOPILOT_CHROMIUM_PATH`).
 - 2026-12-14: sub-agent bubbles, Phase 3 — the final report (`docs/SUBAGENT_BUBBLES_PLAN.md`)
   - Files:
     - new: `src/app/lib/subagentTurnSummary.ts`, `tests/subagent-turn-summary.test.mjs`;

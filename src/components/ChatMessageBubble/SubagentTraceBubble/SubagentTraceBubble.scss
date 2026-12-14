@@ -57,11 +57,52 @@
     }
   }
 
-  // The scrolling body: steps, or the legacy flat log.
+  // The scrolling body: steps, or the legacy flat log. The default height
+  // (D4, Phase 4) is taller than the old 300px; the bar below changes it
+  // (an inline max-height), for every trace.
   &-scroll {
     padding: 8px 12px;
     overflow-y: auto;
-    max-height: 300px;
+    max-height: min(60vh, 600px);
+    // No scroll anchoring: when text above the view changes height (the
+    // markdown is drawn a moment after the plain text), the browser would move
+    // the scroll position, which reads as the user scrolling up and stops the
+    // box following. The box decides its own scrolling (subagentTraceBox.ts).
+    overflow-anchor: none;
+  }
+
+  // The resize bar under the box: drag it, or focus it and use the arrows.
+  &-resize {
+    position: relative;
+    height: 8px;
+    cursor: ns-resize;
+    touch-action: none;
+    border-top: 1px solid var(--border-subagent-toggle);
+
+    // A short grip line in the middle, so the bar reads as a handle.
+    &::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 32px;
+      height: 2px;
+      border-radius: 1px;
+      background: var(--text-secondary);
+      opacity: 0.4;
+      transform: translate(-50%, -50%);
+      transition: opacity 0.2s ease;
+    }
+
+    &:hover::after,
+    &:focus-visible::after {
+      opacity: 0.9;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--text-secondary);
+      outline-offset: -2px;
+    }
   }
 
   // A legacy trace (saved before steps existed): one flat text.
