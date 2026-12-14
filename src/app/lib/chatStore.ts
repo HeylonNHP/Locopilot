@@ -34,7 +34,11 @@ import {
   type SessionDefaults,
   type SessionSelection,
 } from '@/services/sessionSelection';
-import { appendSubagentLineText } from '@/tools/toolOutput';
+import {
+  applyToTrace,
+  type SubagentChunkKind,
+  type SubagentStepEvent,
+} from '@/services/subagentSteps';
 
 export interface ChatMessage {
   /**
@@ -488,12 +492,17 @@ export type ChatAction =
       toolCallId: string;
       agentId: string;
       message: string;
+      /** The turn the server filed the line under; absent = the agent's latest. */
+      turn?: number;
       targetSessionId?: number;
     }
   | {
       type: 'SUBAGENT_CHUNK';
       toolCallId: string;
       agentId: string;
+      chunkType: SubagentChunkKind;
+      /** The turn the server filed the text under; absent = the agent's latest. */
+      turn?: number;
       text: string;
       targetSessionId?: number;
     }
@@ -502,12 +511,11 @@ export type ChatAction =
       toolCallId: string;
       agentId: string;
       /**
-       * The text that must REMAIN for that agent — what the server kept
-       * after dropping the failed turn's output. The trace is REPLACED
-       * with it (not emptied), so the agent's earlier turns survive and the
-       * live text matches what the server persists.
+       * The failed turn the server dropped: its thinking and text steps go,
+       * its notices and the agent's other turns stay — the same rule the
+       * server applied, so the live trace matches the saved one.
        */
-      content: string;
+      dropTurn: number;
       targetSessionId?: number;
     }
   | {
@@ -799,18 +807,32 @@ function replaceSubagentTrace(
   if (at === -1 && !createIfMissing) {
     return null;
   }
-  const nextTraces =
-    at === -1
-      ? [...traces, update({ agentId, content: '' })]
-      : traces.map((trace, i) => (i === at ? update(trace) : trace));
+  let nextTraces: SubagentTrace[];
+  if (at === -1) {
+    nextTraces = [...traces, update({ agentId, steps: [] })];
+  } else {
+    const current = traces[at] as SubagentTrace;
+    const updated = update(current);
+    // An update that changes nothing (a clear with nothing to drop) keeps the
+    // message, so its bubble is not redrawn.
+    if (updated === current) {
+      return null;
+    }
+    nextTraces = [...traces];
+    nextTraces[at] = updated;
+  }
   const next = [...messages];
   next[index] = { ...card, subagentTraces: nextTraces };
   return next;
 }
 
-/** A trace update that changes only the text (and keeps every other field). */
-function traceContent(update: (previous: string) => string) {
-  return (trace: SubagentTrace): SubagentTrace => ({ ...trace, content: update(trace.content) });
+/**
+ * A trace update that applies one step event (and keeps every other field).
+ * The rule is the server's own (`applySubagentStepEvent`), and an event that
+ * changes nothing keeps the trace's identity.
+ */
+function traceStep(event: SubagentStepEvent) {
+  return (trace: SubagentTrace): SubagentTrace => applyToTrace(trace, event);
 }
 
 /** `replaceSubagentTrace` against the conversation on screen or a background slot. */
@@ -1341,42 +1363,46 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       };
     }
     case 'SUBAGENT_CHUNK': {
-      // Raw token text (thinking or content), appended as it arrives so it
-      // reads in order alongside the call's other output.
+      // Streamed thinking or reply text: extends the agent's last step when
+      // it is the same kind and turn, else starts a new step.
       return withSubagentTrace(
         state,
         action.targetSessionId,
         action.toolCallId,
         action.agentId,
-        traceContent((previous) => previous + action.text)
+        traceStep({
+          kind: 'chunk',
+          type: action.chunkType,
+          text: action.text,
+          ...(action.turn === undefined ? {} : { turn: action.turn }),
+        })
       );
     }
     case 'CLEAR_SUBAGENT_CONTENT': {
-      // A sub-agent's turn failed with a transient provider error and is
-      // re-issued, so the text the failed attempt streamed is dropped —
-      // while the text of the agent's EARLIER turns stays.
-      //
-      // The server already worked out what remains and sends it in the
-      // event, so the trace is REPLACED with that text (not emptied): it is
-      // not removed either, because the re-issued turn keeps streaming into
-      // the same trace. An agent with no trace yet gets one only when the
-      // server says there IS text to keep, otherwise the text would be lost.
+      // A sub-agent's turn failed and is re-issued, so the thinking and text
+      // that turn streamed are dropped — while the agent's EARLIER turns and
+      // the turn's notices stay. An agent with no trace has nothing to drop.
       return withSubagentTrace(
         state,
         action.targetSessionId,
         action.toolCallId,
         action.agentId,
-        traceContent(() => action.content),
-        action.content !== ''
+        traceStep({ kind: 'dropTurn', turn: action.dropTurn }),
+        false
       );
     }
     case 'SUBAGENT_OUTPUT': {
+      // One line of the agent's own output, as a notice step.
       return withSubagentTrace(
         state,
         action.targetSessionId,
         action.toolCallId,
         action.agentId,
-        traceContent((previous) => appendSubagentLineText(previous, action.message))
+        traceStep({
+          kind: 'line',
+          text: action.message,
+          ...(action.turn === undefined ? {} : { turn: action.turn }),
+        })
       );
     }
     case 'SUBAGENT_CONTEXT': {

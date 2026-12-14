@@ -18,10 +18,10 @@
  * The sub-agent traces are covered too. A trace lives on the tool message of
  * the CALL that started the agent (`subagentTraces`), found by the call id, so
  * an agent id that comes back in a later call starts a trace of its own.
- * `CLEAR_SUBAGENT_CONTENT` REPLACES one agent's trace with the text the server
- * kept (replaced, not removed — the re-issued turn keeps streaming into it) and
- * leaves every other agent's trace alone. An agent with no trace yet but with
- * text to keep gets one.
+ * A trace is a list of steps (src/services/subagentSteps.ts).
+ * `CLEAR_SUBAGENT_CONTENT` drops the thinking and text of ONE turn of one
+ * agent (the failed turn the server names) and leaves the agent's other turns,
+ * its notices and every other agent's trace alone.
  */
 
 import { describe, expect, test } from '@jest/globals';
@@ -31,7 +31,6 @@ import { chatReducer, hasLiveTranscript, initialState } from '../src/app/lib/cha
 import { routeSseEvent } from '../src/app/lib/sseRouting.ts';
 import { createBatchedDispatcher } from '../src/app/lib/updateBatcher.ts';
 import { SubagentTraceBook } from '../src/services/subagentTraces.ts';
-import { appendSubagentLineText } from '../src/tools/toolOutput.ts';
 import { createFakeClock } from './helpers/fakeClock.mjs';
 
 const message = (content, id = 'm1') => ({ role: 'assistant', content, id });
@@ -45,8 +44,26 @@ const callCard = (toolCallId, subagentTraces) => ({
   ...(subagentTraces === undefined ? {} : { subagentTraces }),
 });
 
-/** One agent's trace. */
-const trace = (agentId, content) => ({ agentId, content });
+/** One agent's trace: a single reply-text step. */
+const trace = (agentId, text, turn = 1) => ({ agentId, steps: [{ kind: 'text', turn, text }] });
+
+/** A sub-agent chunk action (reply text unless `chunkType` says otherwise). */
+const chunkAction = (fields) => ({
+  type: 'SUBAGENT_CHUNK',
+  toolCallId: 'call-1',
+  agentId: 'research',
+  chunkType: 'content',
+  turn: 1,
+  ...fields,
+});
+
+/** The store action the stream hook dispatches for a coalesced chunk. */
+const chunkFromOutcome = ({ owner: _owner, type, ...piece }, owner) => ({
+  type: 'SUBAGENT_CHUNK',
+  ...piece,
+  chunkType: type,
+  targetSessionId: owner,
+});
 
 /** A state with a session selected and one other session's slot present. */
 function stateWithSessions() {
@@ -194,100 +211,83 @@ describe('RENAME_STREAMING', () => {
 
 describe('CLEAR_SUBAGENT_CONTENT', () => {
   // A sub-agent's turn that failed with a transient provider error is
-  // re-issued, so the text the failed attempt streamed has to go — while the
-  // text of the agent's EARLIER turns stays. The server knows what remains and
-  // sends it with the event, so the trace is REPLACED with that text (not
-  // emptied): the re-issued turn keeps streaming into the same trace.
+  // re-issued, so the thinking and text the failed turn streamed have to go —
+  // while the agent's EARLIER turns, and the failed turn's notices, stay. The
+  // server names the turn; the store drops it with the server's own rule.
+  const twoTurns = (agentId = 'research') => ({
+    agentId,
+    steps: [
+      { kind: 'text', turn: 1, text: 'EARLIER-TURN-TEXT' },
+      { kind: 'notice', turn: 2, text: '⚡ compacting', tone: 'info' },
+      { kind: 'thinking', turn: 2, text: 'failed thought' },
+      { kind: 'text', turn: 2, text: 'FAILED-TEXT' },
+    ],
+  });
+  const afterDrop = (agentId = 'research') => ({
+    agentId,
+    steps: [
+      { kind: 'text', turn: 1, text: 'EARLIER-TURN-TEXT' },
+      { kind: 'notice', turn: 2, text: '⚡ compacting', tone: 'info' },
+    ],
+  });
+  const onCard = (traces, targetSessionId) => {
+    const base =
+      targetSessionId === undefined
+        ? chatReducer(initialState, { type: 'SET_CURRENT_SESSION', id: 5 })
+        : stateWithSessions();
+    return chatReducer(base, {
+      type: 'ADD_MESSAGE',
+      message: callCard('call-1', traces),
+      ...(targetSessionId === undefined ? {} : { targetSessionId }),
+    });
+  };
   const clear = (state, overrides) =>
     chatReducer(state, {
       type: 'CLEAR_SUBAGENT_CONTENT',
       toolCallId: 'call-1',
       agentId: 'research',
-      content: 'EARLIER-TURN-TEXT',
+      dropTurn: 2,
       ...overrides,
     });
 
-  test('clearing a sub-agent replaces its trace with the text that remains', () => {
-    expect(tracesOf(clear(stateWithTraces()))[0]).toStrictEqual(
-      trace('research', 'EARLIER-TURN-TEXT')
-    );
+  test('the failed turn’s thinking and text go; its notice and the earlier turn stay', () => {
+    expect(tracesOf(clear(onCard([twoTurns()])))[0]).toStrictEqual(afterDrop());
   });
 
-  test('the replaced trace is still there (replaced, not removed)', () => {
-    const state = clear(stateWithTraces());
-    expect(state.messages).toHaveLength(1);
-    expect(tracesOf(state).map((t) => t.agentId)).toStrictEqual(['research', 'writer']);
+  test('the trace is still there, and another agent’s trace is untouched (same object)', () => {
+    const state = onCard([twoTurns(), twoTurns('writer')]);
+    const cleared = clear(state);
+    expect(tracesOf(cleared).map((t) => t.agentId)).toStrictEqual(['research', 'writer']);
+    expect(tracesOf(cleared)[1]).toBe(tracesOf(state)[1]);
   });
 
-  test('another agent’s trace is untouched', () => {
-    expect(tracesOf(clear(stateWithTraces()))[1]).toStrictEqual(trace('writer', 'other agent'));
-  });
-
-  test('clearing an unknown agent with no text changes nothing', () => {
-    const before = stateWithTraces();
-    expect(clear(before, { agentId: 'nobody', content: '' })).toBe(before);
-  });
-
-  test('clearing an unknown agent with text creates its trace', () => {
-    // The server says there IS text that has to remain for that agent, so it
-    // is created rather than dropped — otherwise the remaining text would be
-    // lost from the transcript.
-    const state = clear(stateWithTraces(), { agentId: 'nobody' });
-    expect(tracesOf(state)).toHaveLength(3);
-    expect(tracesOf(state)[2]).toStrictEqual(trace('nobody', 'EARLIER-TURN-TEXT'));
+  test('a turn with nothing to drop, or an unknown agent, changes nothing', () => {
+    const before = onCard([twoTurns()]);
+    expect(clear(before, { dropTurn: 7 })).toBe(before);
+    expect(clear(before, { agentId: 'nobody' })).toBe(before);
   });
 
   test('only the card of THAT call is touched, even when another call used the same agent id', () => {
-    let state = stateWithTraces();
-    state = chatReducer(state, {
-      type: 'ADD_MESSAGE',
-      message: callCard('call-2', [trace('research', 'SECOND-CALL')]),
-    });
+    let state = onCard([twoTurns()]);
+    state = chatReducer(state, { type: 'ADD_MESSAGE', message: callCard('call-2', [twoTurns()]) });
     const cleared = clear(state);
-    expect(cleared.messages[0].subagentTraces[0].content).toBe('EARLIER-TURN-TEXT');
-    expect(cleared.messages[1].subagentTraces[0].content).toBe('SECOND-CALL');
+    expect(cleared.messages[0].subagentTraces[0]).toStrictEqual(afterDrop());
+    expect(cleared.messages[1]).toBe(state.messages[1]);
   });
 
-  test('a clear for another session replaces that session’s trace only', () => {
-    let state = stateWithSessions();
-    state = chatReducer(state, {
-      type: 'ADD_MESSAGE',
-      message: callCard('call-1', [trace('research', 'PARTIAL-ANSWER')]),
-      targetSessionId: 9,
-    });
+  test('a clear for another session changes that session’s trace only', () => {
+    const state = onCard([twoTurns()], 9);
     const cleared = clear(state, { targetSessionId: 9 });
     expect(cleared.sessionStates.get(9)?.messages.at(-1)?.subagentTraces).toStrictEqual([
-      trace('research', 'EARLIER-TURN-TEXT'),
+      afterDrop(),
     ]);
-    // The visible transcript is not touched by a clear aimed at another session.
-    expect(cleared.messages.length).toBe(state.messages.length);
-    expect(cleared.messages[0].content).toBe('visible');
-  });
-
-  test('a clear for another session creates the trace on that session’s card', () => {
-    let state = stateWithSessions();
-    state = chatReducer(state, {
-      type: 'ADD_MESSAGE',
-      message: callCard('call-1'),
-      targetSessionId: 9,
-    });
-    const cleared = clear(state, { targetSessionId: 9 });
-    expect(cleared.sessionStates.get(9)?.messages.at(-1)?.subagentTraces).toStrictEqual([
-      trace('research', 'EARLIER-TURN-TEXT'),
-    ]);
-    expect(cleared.messages.length).toBe(state.messages.length);
+    expect(cleared.messages).toBe(state.messages);
   });
 });
 
 describe('which card a trace attaches to', () => {
   const chunk = (state, overrides) =>
-    chatReducer(state, {
-      type: 'SUBAGENT_CHUNK',
-      toolCallId: 'call-2',
-      agentId: 'research',
-      text: 'NEW',
-      ...overrides,
-    });
+    chatReducer(state, chunkAction({ toolCallId: 'call-2', text: 'NEW', ...overrides }));
 
   test('an agent id that comes back in a later call starts a trace of its own', () => {
     // The bug this exists for: the reducer used to continue the LAST bubble of
@@ -296,7 +296,7 @@ describe('which card a trace attaches to', () => {
     let state = stateWithTraces();
     state = chatReducer(state, { type: 'ADD_MESSAGE', message: callCard('call-2') });
     const next = chunk(state);
-    expect(next.messages[0].subagentTraces[0].content).toBe('PARTIAL-ANSWER');
+    expect(next.messages[0].subagentTraces[0]).toStrictEqual(trace('research', 'PARTIAL-ANSWER'));
     expect(next.messages[1].subagentTraces).toStrictEqual([trace('research', 'NEW')]);
   });
 
@@ -369,42 +369,42 @@ describe('SUBAGENT_CONTEXT / the context usage in a trace header', () => {
 
   test('creates the trace when the agent has written nothing yet', () => {
     expect(tracesOf(report(onCard()))).toStrictEqual([
-      { agentId: 'research', content: '', contextUsage: USAGE },
+      { agentId: 'research', steps: [], contextUsage: USAGE },
     ]);
   });
 
-  test('keeps the text, and a later report replaces the earlier one', () => {
+  test('keeps the steps, and a later report replaces the earlier one', () => {
     let state = report(onCard([trace('research', 'LOOKING')]));
     const later = { usedTokens: 6500, windowTokens: 8192, compactAtTokens: 6144 };
     state = report(state, later);
     expect(tracesOf(state)).toStrictEqual([
-      { agentId: 'research', content: 'LOOKING', contextUsage: later },
+      { ...trace('research', 'LOOKING'), contextUsage: later },
     ]);
   });
 
   test('streamed text, lines and a clear keep the usage', () => {
     let state = report(onCard());
-    state = chatReducer(state, {
-      type: 'SUBAGENT_CHUNK',
-      toolCallId: 'call-1',
-      agentId: 'research',
-      text: 'A',
-    });
+    state = chatReducer(state, chunkAction({ text: 'A', turn: 1 }));
     state = chatReducer(state, {
       type: 'SUBAGENT_OUTPUT',
       toolCallId: 'call-1',
       agentId: 'research',
       message: 'B',
+      turn: 2,
     });
+    state = chatReducer(state, chunkAction({ text: 'C', turn: 2 }));
     state = chatReducer(state, {
       type: 'CLEAR_SUBAGENT_CONTENT',
       toolCallId: 'call-1',
       agentId: 'research',
-      content: 'A',
+      dropTurn: 2,
     });
     expect(tracesOf(state)[0]).toStrictEqual({
       agentId: 'research',
-      content: 'A',
+      steps: [
+        { kind: 'text', turn: 1, text: 'A' },
+        { kind: 'notice', turn: 2, text: 'B', tone: 'info' },
+      ],
       contextUsage: USAGE,
     });
   });
@@ -418,96 +418,51 @@ describe('SUBAGENT_CONTEXT / the context usage in a trace header', () => {
     });
     const next = report(state, USAGE, { targetSessionId: 9 });
     expect(next.sessionStates.get(9)?.messages.at(-1)?.subagentTraces).toStrictEqual([
-      { agentId: 'research', content: '', contextUsage: USAGE },
+      { agentId: 'research', steps: [], contextUsage: USAGE },
     ]);
     expect(next.messages).toBe(state.messages);
   });
 });
 
-describe("SUBAGENT_OUTPUT / the server's copy of the same text", () => {
-  // The CLIENT's rule is the reference: a line is appended with a newline
-  // BETWEEN two entries and NONE before the first one, and a streamed chunk
-  // is appended raw.
-  //
-  // The server keeps its own copy of the same text (the bucket the saved trace
-  // is built from), and the clear that drops a failed turn's output REPLACES
-  // the client's trace with the server's copy — so the two copies have to be
-  // byte-identical at every point. The server used to append a trailing newline
-  // instead, which put the newline in a different place than the client did:
-  // the same characters in a different order, so the replacement visibly
-  // reordered the surviving text.
+describe('SUBAGENT_OUTPUT and SUBAGENT_CHUNK build steps', () => {
   const onCard = () =>
     chatReducer(chatReducer(initialState, { type: 'SET_CURRENT_SESSION', id: 5 }), {
       type: 'ADD_MESSAGE',
       message: callCard('call-1'),
     });
-  const output = (state, message) =>
+  const output = (state, message, turn = 1) =>
     chatReducer(state, {
       type: 'SUBAGENT_OUTPUT',
       toolCallId: 'call-1',
       agentId: 'research',
       message,
+      turn,
     });
-  const text = (state) => tracesOf(state)[0].content;
+  const steps = (state) => tracesOf(state)[0].steps;
 
-  test('the first line is the trace’s whole content (no leading newline)', () => {
-    expect(text(output(onCard(), 'FIRST-LINE'))).toBe('FIRST-LINE');
+  test('consecutive lines of one turn are one notice, joined by a newline', () => {
+    expect(steps(output(output(onCard(), 'FIRST-LINE'), 'SECOND-LINE'))).toStrictEqual([
+      { kind: 'notice', turn: 1, text: 'FIRST-LINE\nSECOND-LINE', tone: 'info' },
+    ]);
   });
 
-  test('a second line is separated by exactly one newline', () => {
-    expect(text(output(output(onCard(), 'FIRST-LINE'), 'SECOND-LINE'))).toBe(
-      'FIRST-LINE\nSECOND-LINE'
-    );
-  });
-
-  test('the server’s transcript and the client’s trace are byte-identical', () => {
-    // The same writes, in the same order, through both sides.
-    const writes = [
-      { kind: 'chunk', text: 'TURN-ONE-TEXT' },
-      { kind: 'line', message: '↻ Provider error (500) — retrying this turn (attempt 2/3).' },
-      { kind: 'chunk', text: 'TURN-TWO-TEXT' },
-      { kind: 'line', message: '⚠ Sub-agent stopped: the provider gave up.' },
-    ];
-
+  test('reasoning and reply text of one turn are separate steps', () => {
     let state = onCard();
-    let server = '';
-    for (const write of writes) {
-      if (write.kind === 'chunk') {
-        state = chatReducer(state, {
-          type: 'SUBAGENT_CHUNK',
-          toolCallId: 'call-1',
-          agentId: 'research',
-          text: write.text,
-        });
-        server += write.text;
-      } else {
-        state = output(state, write.message);
-        server = appendSubagentLineText(server, write.message);
-      }
-    }
-
-    expect(text(state)).toBe(server);
+    state = chatReducer(state, chunkAction({ chunkType: 'thinking', text: 'Let me ' }));
+    state = chatReducer(state, chunkAction({ chunkType: 'thinking', text: 'think.' }));
+    state = chatReducer(state, chunkAction({ text: 'Answer.' }));
+    expect(steps(state)).toStrictEqual([
+      { kind: 'thinking', turn: 1, text: 'Let me think.' },
+      { kind: 'text', turn: 1, text: 'Answer.' },
+    ]);
   });
 
-  test('the clear’s replacement (the server’s copy) is the client’s trace', () => {
-    // The clear replaces the trace with the text the server kept, so the
-    // replacement must not change a single character.
-    let state = onCard();
-    state = chatReducer(state, {
-      type: 'SUBAGENT_CHUNK',
-      toolCallId: 'call-1',
-      agentId: 'research',
-      text: 'TURN-ONE',
-    });
-    state = output(state, '↻ Provider error');
-    const server = appendSubagentLineText('TURN-ONE', '↻ Provider error');
-    const cleared = chatReducer(state, {
-      type: 'CLEAR_SUBAGENT_CONTENT',
-      toolCallId: 'call-1',
-      agentId: 'research',
-      content: server,
-    });
-    expect(text(cleared)).toBe(text(state));
+  test('a chunk extends only the last step: the earlier steps keep their identity', () => {
+    let state = chatReducer(onCard(), chunkAction({ chunkType: 'thinking', text: 'a' }));
+    state = chatReducer(state, chunkAction({ text: 'b' }));
+    const next = chatReducer(state, chunkAction({ text: 'c' }));
+    expect(steps(next)[0]).toBe(steps(state)[0]);
+    expect(steps(next)[1]).toStrictEqual({ kind: 'text', turn: 1, text: 'bc' });
   });
 });
 
@@ -533,14 +488,18 @@ const TURN = [
       compactAtTokens: 6144,
     },
   ],
-  ['subagent_output', { toolCallId: 'sub-1', agentId: 'researcher', message: 'starting' }],
-  ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: 'half' }],
-  ['clear_subagent', { toolCallId: 'sub-1', agentId: 'researcher', content: 'starting' }],
-  ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: '\nredone' }],
+  ['subagent_output', { toolCallId: 'sub-1', agentId: 'researcher', message: 'starting', turn: 1 }],
+  [
+    'subagent_chunk',
+    { toolCallId: 'sub-1', agentId: 'researcher', type: 'thinking', text: 'hmm', turn: 1 },
+  ],
+  ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: 'half', turn: 1 }],
+  ['clear_subagent', { toolCallId: 'sub-1', agentId: 'researcher', dropTurn: 1 }],
+  ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: 'redone', turn: 2 }],
   // The result is applied at once, but streamed text is held for a moment: a
   // chunk that arrives AFTER the result card exists must still reach the live card.
   ['tool_result', { name: 'run_subagents', result: 'done', duration: 9, toolCallId: 'sub-1' }],
-  ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: ' (late tail)' }],
+  ['subagent_chunk', { toolCallId: 'sub-1', agentId: 'researcher', text: ' (late tail)', turn: 2 }],
   ['compact_progress', { message: 'Compacting conversation...' }],
   ['error', { message: 'provider fell over' }],
 ];
@@ -580,8 +539,7 @@ describe('switching conversations while a turn streams', () => {
     for (const action of outcome.actions) next = chatReducer(next, action);
     if (outcome.subagentChunk) {
       // The hook coalesces these for 50 ms; the store action is the same.
-      const { agentId, text } = outcome.subagentChunk;
-      next = chatReducer(next, { type: 'SUBAGENT_CHUNK', agentId, text, targetSessionId: owner });
+      next = chatReducer(next, chunkFromOutcome(outcome.subagentChunk, owner));
     }
     return next;
   }
@@ -1084,8 +1042,7 @@ describe('background updates go through the batched dispatcher', () => {
         });
         for (const action of outcome.actions) send(action, owner);
         if (outcome.subagentChunk) {
-          const { agentId, text } = outcome.subagentChunk;
-          send({ type: 'SUBAGENT_CHUNK', agentId, text, targetSessionId: owner }, owner);
+          send(chunkFromOutcome(outcome.subagentChunk, owner), owner);
         }
       } else {
         send(step.action, step.owner);
@@ -1241,11 +1198,11 @@ describe('background updates go through the batched dispatcher', () => {
 });
 
 describe('the server’s book of traces writes what the client’s reducer writes', () => {
-  // The chat route files every write in a `SubagentTraceBook`, and the clear that
-  // drops a failed turn's output REPLACES the client's trace with the book's
-  // text. So the two must agree on every character, at every step, with the
-  // same writes in the same order.
-  test('lines and chunks, then a clear, leave identical text on both sides', () => {
+  // The chat route files every write in a `SubagentTraceBook`, and the end-of-
+  // turn reload replaces the live trace with what the book saved. Both apply
+  // the same step rule, so the same writes in the same order must give the
+  // same steps.
+  test('lines and chunks over two turns, then a clear, leave identical steps on both sides', () => {
     const book = new SubagentTraceBook();
     let state = chatReducer(chatReducer(initialState, { type: 'SET_CURRENT_SESSION', id: 5 }), {
       type: 'ADD_MESSAGE',
@@ -1253,38 +1210,34 @@ describe('the server’s book of traces writes what the client’s reducer write
     });
 
     const writes = [
-      ['chunk', 'TURN-ONE'],
-      ['line', '↻ Provider error (500)'],
-      ['chunk', 'TURN-TWO'],
-      ['line', '⚠ gave up'],
+      ['chunk', 'thinking', 'plan', 1],
+      ['chunk', 'content', 'TURN-ONE', 1],
+      ['line', null, '⚡ compacting', 2],
+      ['chunk', 'content', 'TURN-TWO', 2],
+      ['line', null, '↻ Provider error (500)', 2],
     ];
-    for (const [kind, text] of writes) {
+    for (const [kind, type, text, turn] of writes) {
       if (kind === 'chunk') {
-        book.appendChunk('call-1', 'research', text);
-        state = chatReducer(state, {
-          type: 'SUBAGENT_CHUNK',
-          toolCallId: 'call-1',
-          agentId: 'research',
-          text,
-        });
+        book.appendChunk('call-1', 'research', type, text, turn);
+        state = chatReducer(state, chunkAction({ chunkType: type, text, turn }));
       } else {
-        book.appendLine('call-1', 'research', text);
+        book.appendLine('call-1', 'research', text, turn);
         state = chatReducer(state, {
           type: 'SUBAGENT_OUTPUT',
           toolCallId: 'call-1',
           agentId: 'research',
           message: text,
+          turn,
         });
       }
     }
-    // Drop the last turn (TURN-TWO + the line after it), as the route does.
-    const dropped = '⚠ gave up'.length + 1 + 'TURN-TWO'.length;
-    const remaining = book.dropTail('call-1', 'research', dropped);
+    // Drop the failed turn, as the route does.
+    expect(book.dropTurn('call-1', 'research', 2)).toBe(true);
     state = chatReducer(state, {
       type: 'CLEAR_SUBAGENT_CONTENT',
       toolCallId: 'call-1',
       agentId: 'research',
-      content: remaining,
+      dropTurn: 2,
     });
     expect(tracesOf(state)).toStrictEqual(book.take('call-1'));
   });

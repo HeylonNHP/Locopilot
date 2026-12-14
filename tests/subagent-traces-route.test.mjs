@@ -21,6 +21,13 @@ import path from 'node:path';
 
 import { enterScratchCwd } from './helpers/fakeOllama.mjs';
 
+/** The reply text of a saved trace: its text steps, joined. */
+const replyTextOf = (trace) =>
+  (trace?.steps ?? [])
+    .filter((step) => step.kind === 'text')
+    .map((step) => step.text)
+    .join('');
+
 const MODEL = 'test-model';
 const SUBAGENT_TEXT = 'SUBAGENT-FOUND-IT';
 const FINAL_TEXT = 'ALL-DONE';
@@ -167,11 +174,15 @@ describe('a turn that calls run_subagents', () => {
   test('the live events carry the id of the call they belong to', () => {
     const callId = events.find(([event]) => event === 'tool_call')?.[1]?.toolCallId;
     expect(typeof callId).toBe('string');
-    const subagentEvents = events.filter(([event]) => event.startsWith('subagent_'));
+    const subagentEvents = events.filter(([event]) => event?.startsWith('subagent_'));
     expect(subagentEvents.length).toBeGreaterThan(0);
-    for (const [, data] of subagentEvents) {
+    for (const [event, data] of subagentEvents) {
       expect(data.toolCallId).toBe(callId);
       expect(data.agentId).toBe('researcher');
+      // Every write of the agent names the turn it belongs to (Phase 1 steps).
+      if (event === 'subagent_chunk' || event === 'subagent_output') {
+        expect(Number.isInteger(data.turn) && data.turn >= 1).toBe(true);
+      }
     }
   });
 
@@ -180,7 +191,9 @@ describe('a turn that calls run_subagents', () => {
     expect(tool).toBeDefined();
     expect(tool.subagentTraces).toHaveLength(1);
     expect(tool.subagentTraces[0].agentId).toBe('researcher');
-    expect(tool.subagentTraces[0].content).toContain(SUBAGENT_TEXT);
+    // Saved as steps, with no flat text alongside (the owner's decision, D1).
+    expect(replyTextOf(tool.subagentTraces[0])).toContain(SUBAGENT_TEXT);
+    expect(tool.subagentTraces[0]).not.toHaveProperty('content');
     // The id the events announced is the id of the saved result.
     const callId = events.find(([event]) => event === 'tool_call')?.[1]?.toolCallId;
     expect(tool.tool_call_id).toBe(callId);
@@ -240,7 +253,7 @@ describe('a manual /compact after that turn', () => {
     const after = loadSessionMessages(sessionId);
     const tool = after.find((message) => message.role === 'tool');
     expect(tool?.subagentTraces?.[0]?.agentId).toBe('researcher');
-    expect(tool?.subagentTraces?.[0]?.content).toContain(SUBAGENT_TEXT);
+    expect(replyTextOf(tool?.subagentTraces?.[0])).toContain(SUBAGENT_TEXT);
     // The conversation still ends with the model's own answer, not with a log.
     expect(after.at(-1)).toMatchObject({ role: 'assistant', content: FINAL_TEXT });
     // And the compacted history the page receives carries the same trace.
@@ -279,7 +292,7 @@ describe('auto-compaction in the middle of a later turn', () => {
 
     const after = loadSessionMessages(sessionId);
     const tool = after.find((message) => message.role === 'tool');
-    expect(tool?.subagentTraces?.[0]?.content).toContain(SUBAGENT_TEXT);
+    expect(replyTextOf(tool?.subagentTraces?.[0])).toContain(SUBAGENT_TEXT);
     expect(after.at(-1)).toMatchObject({ role: 'assistant', content: FINAL_TEXT });
   }, 60_000);
 });

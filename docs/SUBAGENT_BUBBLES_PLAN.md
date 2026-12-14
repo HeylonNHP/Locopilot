@@ -3,7 +3,9 @@
 Status (2026-12-14):
 
 - **Phase 0 done.** See its "Outcome" note below and the CHANGELOG entry of the same date.
-- **Phases 1–5 not started.**
+- **Phase 1 done** (not yet checked in a browser: CONFIRMATIONS C-060). See its "Outcome" note below.
+- **Phases 2–5 not started.**
+- **D1 decided (2026-12-14): steps only**, no flat `content` saved alongside.
 
 ## 1. Goal
 
@@ -46,32 +48,32 @@ holds full structure in memory:
 
 ### What is lost on the way to the page
 
-| Information | Where it is lost |
-|---|---|
-| thinking vs text | The route sends `subagent_chunk { type: 'thinking' \| 'content' }` (`route.ts:~2642-2653`), but `SubagentTraceBook.appendChunk` (`src/services/subagentTraces.ts:38`) stores it untyped, and `sseRouting.ts:260-279` drops `data.type`. |
-| nested tool call start (name + arguments) | Only passed to `onProgress?.(…)` (around `subAgentTool.ts:1704`), and the route passes `onProgress = undefined` for `run_subagents` (`route.ts:~2736`). Never reaches the trace. |
-| nested tool results | Pushed into the agent's `messages` only. Never reaches the trace. |
-| which nested call a progress line belongs to | The sink built by `makeAgentSink(output, agent.id)` (`subAgentTool.ts:372-393`) carries the agent id only. The nested `toolCall.id` is in scope in `executeNestedToolCall` (`~:843`) but used only for diagnostics. |
-| `run_command` live progress ("receiving stdout…") | `nestedProgress` wraps an undefined `onProgress`, so those lines are dropped (`runCommandTool.ts:~507-663`). Its header and exit lines DO arrive via `writeLine`. |
-| which text is the final report | Not marked anywhere in the trace. |
-| the budget note | Attached to messages only (`~:1775`). Correct: it is model-facing, not user-facing. Keep it that way. |
+| Information                                       | Where it is lost                                                                                                                                                                                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| thinking vs text                                  | The route sends `subagent_chunk { type: 'thinking' \| 'content' }` (`route.ts:~2642-2653`), but `SubagentTraceBook.appendChunk` (`src/services/subagentTraces.ts:38`) stores it untyped, and `sseRouting.ts:260-279` drops `data.type`. |
+| nested tool call start (name + arguments)         | Only passed to `onProgress?.(…)` (around `subAgentTool.ts:1704`), and the route passes `onProgress = undefined` for `run_subagents` (`route.ts:~2736`). Never reaches the trace.                                                        |
+| nested tool results                               | Pushed into the agent's `messages` only. Never reaches the trace.                                                                                                                                                                       |
+| which nested call a progress line belongs to      | The sink built by `makeAgentSink(output, agent.id)` (`subAgentTool.ts:372-393`) carries the agent id only. The nested `toolCall.id` is in scope in `executeNestedToolCall` (`~:843`) but used only for diagnostics.                     |
+| `run_command` live progress ("receiving stdout…") | `nestedProgress` wraps an undefined `onProgress`, so those lines are dropped (`runCommandTool.ts:~507-663`). Its header and exit lines DO arrive via `writeLine`.                                                                       |
+| which text is the final report                    | Not marked anywhere in the trace.                                                                                                                                                                                                       |
+| the budget note                                   | Attached to messages only (`~:1775`). Correct: it is model-facing, not user-facing. Keep it that way.                                                                                                                                   |
 
 ### What is written to the trace today (all through the sink)
 
-| Kind | Source (approximate lines in `subAgentTool.ts`) |
-|---|---|
-| reasoning delta | `writeTurnChunk('thinking')` ~1418 |
-| text delta (including the final answer) | `writeTurnChunk('content')` ~1422; `'\n'` separator after each turn ~1639 |
-| retry notices `↻ …` | ~1523, ~1569-1572 |
-| compaction notices / failures | ~542-546, ~620-623, ~657 (`autoCompactSubAgentIfNeeded`) |
-| `⚠` compaction-cannot-retry / retry cancelled | ~1530-1534, ~1603 |
-| `[empty response #n/m]` | ~1671-1673 |
-| `Sub-agent tool error: …` | ~1734 |
-| `⚠ Sub-agent stopped: …` | ~1104 (called from ~1454, ~1610, ~1803) |
-| approval prompt / decision, `Requesting a command:` | ~924-1014 (`executeNestedToolCall`) |
+| Kind                                                            | Source (approximate lines in `subAgentTool.ts`)                                                             |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| reasoning delta                                                 | `writeTurnChunk('thinking')` ~1418                                                                          |
+| text delta (including the final answer)                         | `writeTurnChunk('content')` ~1422; `'\n'` separator after each turn ~1639                                   |
+| retry notices `↻ …`                                             | ~1523, ~1569-1572                                                                                           |
+| compaction notices / failures                                   | ~542-546, ~620-623, ~657 (`autoCompactSubAgentIfNeeded`)                                                    |
+| `⚠` compaction-cannot-retry / retry cancelled                   | ~1530-1534, ~1603                                                                                           |
+| `[empty response #n/m]`                                         | ~1671-1673                                                                                                  |
+| `Sub-agent tool error: …`                                       | ~1734                                                                                                       |
+| `⚠ Sub-agent stopped: …`                                        | ~1104 (called from ~1454, ~1610, ~1803)                                                                     |
+| approval prompt / decision, `Requesting a command:`             | ~924-1014 (`executeNestedToolCall`)                                                                         |
 | nested tool progress (`web_search`, `fetch_url`, `fetch_image`) | registry wrappers route `onProgress` to `output.writeLine` (`toolRegistry.ts:~426-428, ~450-452, ~505-507`) |
-| `clearAgentContent(id, chars)` | ~1351 (from ~1522, ~1568): drops the end of the text before a re-issued turn |
-| `reportTps`, `reportAgentContext` | not trace text |
+| `clearAgentContent(id, chars)`                                  | ~1351 (from ~1522, ~1568): drops the end of the text before a re-issued turn                                |
+| `reportTps`, `reportAgentContext`                               | not trace text                                                                                              |
 
 ### Server → page transport today
 
@@ -156,22 +158,22 @@ export type SubagentStep =
   | {
       kind: 'tool';
       turn: number;
-      callId: string;            // the NESTED tool call id (scoped to this agent)
+      callId: string; // the NESTED tool call id (scoped to this agent)
       name: string;
-      arguments: string;         // JSON text, as the model sent it (capped)
-      progress: string;          // progress lines, newline-joined
+      arguments: string; // JSON text, as the model sent it (capped)
+      progress: string; // progress lines, newline-joined
       result?: {
-        preview: string;         // first N characters of the result
-        totalChars: number;      // so the UI can say "showing 2,000 of 48,113"
+        preview: string; // first N characters of the result
+        totalChars: number; // so the UI can say "showing 2,000 of 48,113"
         isError: boolean;
       };
     };
 
 export interface SubagentTrace {
   agentId: string;
-  content: string;               // legacy flat text — see 3.4
-  steps?: SubagentStep[];        // new; absent on legacy rows
-  finalTurn?: number;            // the turn whose text is the final report
+  content: string; // legacy flat text — see 3.4
+  steps?: SubagentStep[]; // new; absent on legacy rows
+  finalTurn?: number; // the turn whose text is the final report
   contextUsage?: SubagentContextUsage; // live-only (unchanged)
 }
 ```
@@ -202,15 +204,15 @@ sub-agent text into the main assistant bubble.
 Proposed events (all carry `toolCallId` = the parent `run_subagents` call and
 `agentId`; added to `SseEventPayloadMap` AND `SSE_EVENT_NAMES` together):
 
-| Event | Payload (besides `toolCallId`, `agentId`) | Reducer effect |
-|---|---|---|
-| `subagent_chunk` (existing) | `type: 'thinking' \| 'content'`, `text`, **+ `turn`** | append to the last step if same kind and turn, else push a new `thinking`/`text` step |
-| `subagent_output` (existing) | `message`, **+ `turn`, `tone?`, `nestedCallId?`** | with `nestedCallId`: append to that tool step's `progress`; without: push a `notice` step |
-| `subagent_tool_call` (new) | `turn`, `nestedCallId`, `name`, `arguments` | push a `tool` step |
-| `subagent_tool_result` (new) | `nestedCallId`, `preview`, `totalChars`, `isError` | set `result` on that tool step |
-| `clear_subagent` (existing) | **+ `dropTurn`** (keep `content` for the legacy path) | remove steps with `turn === dropTurn` |
-| `subagent_final` (new) | `turn` | set `finalTurn` |
-| `subagent_context` (existing) | unchanged | unchanged |
+| Event                         | Payload (besides `toolCallId`, `agentId`)             | Reducer effect                                                                            |
+| ----------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `subagent_chunk` (existing)   | `type: 'thinking' \| 'content'`, `text`, **+ `turn`** | append to the last step if same kind and turn, else push a new `thinking`/`text` step     |
+| `subagent_output` (existing)  | `message`, **+ `turn`, `tone?`, `nestedCallId?`**     | with `nestedCallId`: append to that tool step's `progress`; without: push a `notice` step |
+| `subagent_tool_call` (new)    | `turn`, `nestedCallId`, `name`, `arguments`           | push a `tool` step                                                                        |
+| `subagent_tool_result` (new)  | `nestedCallId`, `preview`, `totalChars`, `isError`    | set `result` on that tool step                                                            |
+| `clear_subagent` (existing)   | **+ `dropTurn`** (keep `content` for the legacy path) | remove steps with `turn === dropTurn`                                                     |
+| `subagent_final` (new)        | `turn`                                                | set `finalTurn`                                                                           |
+| `subagent_context` (existing) | unchanged                                             | unchanged                                                                                 |
 
 Rules:
 
@@ -236,8 +238,8 @@ Rules:
   - `startAgentTool?(agentId, turn, nestedCallId, name, args)`;
   - `finishAgentTool?(agentId, nestedCallId, result)`;
   - `markAgentFinal?(agentId, turn)`.
-  Optional methods keep every other sink (main loop, tests, CLI) working
-  unchanged: the open/closed principle and interface segregation.
+    Optional methods keep every other sink (main loop, tests, CLI) working
+    unchanged: the open/closed principle and interface segregation.
 - `makeAgentSink(output, agentId)` gets an optional `nestedCallId`, so a
   nested tool's `writeLine` progress is attributed to its own card.
   `executeNestedToolCall` builds that per-call sink. It already has
@@ -273,12 +275,12 @@ Rules:
 Proposed constants in `src/constants.ts`. The values are **proposals** to be
 confirmed, not measured:
 
-| Constant | Proposed | Why |
-|---|---|---|
-| `SUBAGENT_TOOL_RESULT_PREVIEW_CHARS` | 2,000 | Results can be whole web pages or build logs. Save a preview plus `totalChars`, never the full result. |
-| `SUBAGENT_TOOL_ARGS_MAX_CHARS` | 4,000 | Arguments can embed file contents (e.g. a write). |
-| `SUBAGENT_TOOL_PROGRESS_MAX_CHARS` | 8,000 per tool | Long-running commands print a lot. Keep the tail and say so. |
-| `SUBAGENT_TRACE_MAX_STEPS` | to decide (D3) | A runaway agent could produce thousands of steps. Over the cap, keep the first and last N and insert one notice: "N steps not kept". |
+| Constant                             | Proposed       | Why                                                                                                                                  |
+| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `SUBAGENT_TOOL_RESULT_PREVIEW_CHARS` | 2,000          | Results can be whole web pages or build logs. Save a preview plus `totalChars`, never the full result.                               |
+| `SUBAGENT_TOOL_ARGS_MAX_CHARS`       | 4,000          | Arguments can embed file contents (e.g. a write).                                                                                    |
+| `SUBAGENT_TOOL_PROGRESS_MAX_CHARS`   | 8,000 per tool | Long-running commands print a lot. Keep the tail and say so.                                                                         |
+| `SUBAGENT_TRACE_MAX_STEPS`           | to decide (D3) | A runaway agent could produce thousands of steps. Over the cap, keep the first and last N and insert one notice: "N steps not kept". |
 
 Every cut must SAY it was cut (same principle as `search_files`: no silent limits).
 
@@ -393,7 +395,7 @@ and the turns are visible.
    - `flattenSteps`;
    - `dropTurn`;
    - the caps from 3.5 (as constants in `src/constants.ts`).
-   It must be pure and import types only, so it can run in the browser.
+     It must be pure and import types only, so it can run in the browser.
 3. Server:
    - `runSingleAgent` keeps a `turn` counter and passes it to
      `writeTurnChunk` → `writeAgentChunk(agentId, type, text, turn)`
@@ -417,8 +419,8 @@ and the turns are visible.
 7. Rendering: `SubagentStepList` draws turns:
    - `ReasoningBlock` for thinking;
    - `MarkdownMessage` for text.
-   Lines (`subagent_output`) are still drawn in-line as plain notices for now,
-   so nothing is lost before Phase 2.
+     Lines (`subagent_output`) are still drawn in-line as plain notices for now,
+     so nothing is lost before Phase 2.
 8. Legacy traces with no `steps`: unchanged `<pre>`.
 
 - Tests:
@@ -436,6 +438,21 @@ and the turns are visible.
     that turn's steps).
 - Verification: browser check of a live batch and of a reloaded conversation;
   record in `CONFIRMATIONS.md` if not done.
+
+**Outcome (2026-12-14):**
+
+1. **Done as planned, with these deviations:**
+   - **Lines became `notice` steps now, not in Phase 2.** With steps only (D1), a line had nowhere else to be saved. Consecutive lines of one turn are ONE notice (joined by newlines), so a command's output is not one step per line. Every notice is `info` for now; choosing the tone at the call site is still Phase 2.
+   - **A turn number per model CALL, a retried one included** (not per successful turn). The drop then names the failed attempt exactly, and a replayed clear cannot reach the re-issue. Headings number turns by position, so a retry shows as its own turn holding the "↻ Provider error" notice.
+   - **A dropped turn keeps its notices** (the plan said "remove steps with `turn === dropTurn`"). The old character-based drop only counted streamed text, and the retry notice explains the drop.
+   - **The turn reaches every write through one wrapper,** `withAgentTurn` (`subAgentTool.ts`), instead of an extra parameter at each call site. Tools' progress lines get it for free.
+   - **`clear_subagent` carries `dropTurn` only.** The remaining text it used to carry no longer exists.
+   - **The coalescer flushes on a change of kind or turn** rather than keying by them: two entries per agent would leave their order to the timers.
+   - **The trailing newline after each sub-agent turn is gone.** It only separated turns in the flat text.
+2. **Not done, on purpose:**
+   - the caps of 3.5 (tool caps are Phase 2; the step cap is D3);
+   - `flattenSteps` (nothing needs it yet: `/dump` does not print traces, D2).
+3. **Found and fixed on the way:** a store update that changed nothing still copied the message (a redraw for nothing). `replaceSubagentTrace` now returns no change.
 
 ### Phase 2: tool cards and notices
 
@@ -512,14 +529,14 @@ and the turns are visible.
 
 ## 5. Decisions needed from the owner
 
-| # | Question | Recommendation |
-|---|---|---|
-| D1 | Keep writing the flat `content` next to `steps`? | No; derive it with `flattenSteps` when needed. |
-| D2 | Should `/dump` show steps or flat text? | Steps, as indented markdown. |
-| D3 | A cap on steps per trace, and its size? | Measure in Phase 4 first; decide then. |
-| D4 | Keep the 300 px box, make it taller, or make it resizable? | Resizable, with a taller default. |
-| D5 | Tool result preview size (2,000 chars proposed). | Confirm, or pick another number. |
-| D6 | Should the main chat's tool cards later use the same `ToolCallCard`? | Out of scope; revisit after Phase 2. |
+| #   | Question                                                             | Recommendation                                 |
+| --- | -------------------------------------------------------------------- | ---------------------------------------------- |
+| D1  | Keep writing the flat `content` next to `steps`?                     | No; derive it with `flattenSteps` when needed. |
+| D2  | Should `/dump` show steps or flat text?                              | Steps, as indented markdown.                   |
+| D3  | A cap on steps per trace, and its size?                              | Measure in Phase 4 first; decide then.         |
+| D4  | Keep the 300 px box, make it taller, or make it resizable?           | Resizable, with a taller default.              |
+| D5  | Tool result preview size (2,000 chars proposed).                     | Confirm, or pick another number.               |
+| D6  | Should the main chat's tool cards later use the same `ToolCallCard`? | Out of scope; revisit after Phase 2.           |
 
 ## 6. Risks
 

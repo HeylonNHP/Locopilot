@@ -60,9 +60,19 @@ afterAll(() => {
 
 const call = (id, name) => ({ id, type: 'function', function: { name, arguments: '{}' } });
 const traces = () => [
-  { agentId: 'researcher', content: TRACE_TEXT },
-  { agentId: 'writer', content: 'wrote the summary' },
+  {
+    agentId: 'researcher',
+    steps: [
+      { kind: 'notice', turn: 1, text: 'starting', tone: 'info' },
+      { kind: 'thinking', turn: 1, text: 'plan the reads' },
+      { kind: 'text', turn: 1, text: TRACE_TEXT },
+    ],
+  },
+  { agentId: 'writer', steps: [{ kind: 'text', turn: 1, text: 'wrote the summary' }] },
 ];
+
+/** The steps of one agent's single reply text. */
+const textSteps = (text, turn = 1) => [{ kind: 'text', turn, text }];
 
 /** The turn a `run_subagents` call leaves behind: the call, then its result with the traces. */
 const subagentTurn = (id = 'call-sub') => [
@@ -91,15 +101,15 @@ const chatter = (count, label = 'm') =>
 describe('SubagentTraceBook: the server’s copy, per call', () => {
   test('an agent id reused in another call is a trace of its own', () => {
     const book = new SubagentTraceBook();
-    book.appendChunk('call-1', 'researcher', 'old');
-    book.appendChunk('call-2', 'researcher', 'new');
-    expect(book.take('call-1')).toStrictEqual([{ agentId: 'researcher', content: 'old' }]);
-    expect(book.take('call-2')).toStrictEqual([{ agentId: 'researcher', content: 'new' }]);
+    book.appendChunk('call-1', 'researcher', 'content', 'old', 1);
+    book.appendChunk('call-2', 'researcher', 'content', 'new', 1);
+    expect(book.take('call-1')).toStrictEqual([{ agentId: 'researcher', steps: textSteps('old') }]);
+    expect(book.take('call-2')).toStrictEqual([{ agentId: 'researcher', steps: textSteps('new') }]);
   });
 
   test('taking a call forgets it, and an unknown call has no traces', () => {
     const book = new SubagentTraceBook();
-    book.appendLine('call-1', 'a', 'x');
+    book.appendLine('call-1', 'a', 'x', 1);
     book.take('call-1');
     expect(book.take('call-1')).toStrictEqual([]);
     expect(book.take('never-seen')).toStrictEqual([]);
@@ -107,60 +117,60 @@ describe('SubagentTraceBook: the server’s copy, per call', () => {
 
   test('agents come out in the order they first wrote', () => {
     const book = new SubagentTraceBook();
-    book.appendChunk('c', 'second-id-but-first-write', '1');
-    book.appendChunk('c', 'a', '2');
-    book.appendChunk('c', 'second-id-but-first-write', '3');
+    book.appendChunk('c', 'second-id-but-first-write', 'content', '1', 1);
+    book.appendChunk('c', 'a', 'content', '2', 1);
+    book.appendChunk('c', 'second-id-but-first-write', 'content', '3', 1);
     expect(book.take('c').map((t) => t.agentId)).toStrictEqual(['second-id-but-first-write', 'a']);
   });
 
-  test('lines are separated by one newline, none before the first; chunks are raw', () => {
+  test('lines become notices and chunks become text, in the order written', () => {
     const book = new SubagentTraceBook();
-    book.appendLine('c', 'a', 'L1');
-    book.appendChunk('c', 'a', 'CHUNK');
-    book.appendLine('c', 'a', 'L2');
-    expect(book.take('c')[0].content).toBe('L1CHUNK\nL2');
+    book.appendLine('c', 'a', 'L1', 1);
+    book.appendChunk('c', 'a', 'content', 'CHUNK', 1);
+    book.appendLine('c', 'a', 'L2', 1);
+    expect(book.take('c')[0].steps).toStrictEqual([
+      { kind: 'notice', turn: 1, text: 'L1', tone: 'info' },
+      { kind: 'text', turn: 1, text: 'CHUNK' },
+      { kind: 'notice', turn: 1, text: 'L2', tone: 'info' },
+    ]);
   });
 
-  describe('dropTail: the failed turn that is being re-issued', () => {
-    test('drops only the last turn’s text and returns what remains', () => {
+  describe('dropTurn: the failed turn that is being re-issued', () => {
+    test('drops only that turn’s text and says so', () => {
       const book = new SubagentTraceBook();
-      book.appendChunk('c', 'a', 'EARLIER');
-      book.appendChunk('c', 'a', 'FAILED');
-      expect(book.dropTail('c', 'a', 'FAILED'.length)).toBe('EARLIER');
-      expect(book.take('c')[0].content).toBe('EARLIER');
+      book.appendChunk('c', 'a', 'content', 'EARLIER', 1);
+      book.appendChunk('c', 'a', 'content', 'FAILED', 2);
+      expect(book.dropTurn('c', 'a', 2)).toBe(true);
+      expect(book.take('c')[0].steps).toStrictEqual(textSteps('EARLIER'));
     });
 
     test('dropping everything removes the agent', () => {
       const book = new SubagentTraceBook();
-      book.appendChunk('c', 'a', 'FAILED');
-      expect(book.dropTail('c', 'a', 100)).toBe('');
+      book.appendChunk('c', 'a', 'content', 'FAILED', 1);
+      expect(book.dropTurn('c', 'a', 1)).toBe(true);
       expect(book.take('c')).toStrictEqual([]);
     });
 
-    test.each([
-      ['nothing to drop', 0],
-      ['a negative count', -5],
-      ['not a number', Number.NaN],
-    ])('%s changes nothing and says so (no event should be sent)', (_label, dropChars) => {
+    test('a turn with nothing to drop changes nothing and says so (no event should be sent)', () => {
       const book = new SubagentTraceBook();
-      book.appendChunk('c', 'a', 'TEXT');
-      expect(book.dropTail('c', 'a', dropChars)).toBeNull();
-      expect(book.take('c')[0].content).toBe('TEXT');
+      book.appendChunk('c', 'a', 'content', 'TEXT', 1);
+      expect(book.dropTurn('c', 'a', 5)).toBe(false);
+      expect(book.take('c')[0].steps).toStrictEqual(textSteps('TEXT'));
     });
 
     test('an unknown call or agent changes nothing', () => {
       const book = new SubagentTraceBook();
-      book.appendChunk('c', 'a', 'TEXT');
-      expect(book.dropTail('other', 'a', 2)).toBeNull();
-      expect(book.dropTail('c', 'nobody', 2)).toBeNull();
+      book.appendChunk('c', 'a', 'content', 'TEXT', 1);
+      expect(book.dropTurn('other', 'a', 1)).toBe(false);
+      expect(book.dropTurn('c', 'nobody', 1)).toBe(false);
     });
 
     test('it only touches the agent of that call', () => {
       const book = new SubagentTraceBook();
-      book.appendChunk('c1', 'a', 'ONE');
-      book.appendChunk('c2', 'a', 'TWO');
-      book.dropTail('c1', 'a', 3);
-      expect(book.take('c2')[0].content).toBe('TWO');
+      book.appendChunk('c1', 'a', 'content', 'ONE', 1);
+      book.appendChunk('c2', 'a', 'content', 'TWO', 1);
+      book.dropTurn('c1', 'a', 1);
+      expect(book.take('c2')[0].steps).toStrictEqual(textSteps('TWO'));
     });
   });
 });
@@ -170,6 +180,10 @@ describe('isChatMessage: what the routes accept from the page', () => {
     ['a user message', { role: 'user', content: 'hi' }],
     ['a tool message with traces', subagentTurn()[1]],
     ['a tool message with an empty trace list', { role: 'tool', content: 'x', subagentTraces: [] }],
+    [
+      'a legacy trace (flat content)',
+      { role: 'tool', content: 'x', subagentTraces: [{ agentId: 'a', content: 'old' }] },
+    ],
   ])('accepts %s', (_label, message) => {
     expect(isChatMessage(message)).toBe(true);
   });
@@ -180,7 +194,10 @@ describe('isChatMessage: what the routes accept from the page', () => {
     ['the retired subagent_log role', { role: 'subagent_log', content: 'x', subagentId: 'a' }],
     ['non-string content', { role: 'user', content: 5 }],
     ['traces that are not a list', { role: 'tool', content: 'x', subagentTraces: 'nope' }],
-    ['a trace with no content', { role: 'tool', content: 'x', subagentTraces: [{ agentId: 'a' }] }],
+    [
+      'a trace with neither steps nor content',
+      { role: 'tool', content: 'x', subagentTraces: [{ agentId: 'a' }] },
+    ],
     [
       'a trace with a non-string agent id',
       { role: 'tool', content: 'x', subagentTraces: [{ agentId: 7, content: 'c' }] },
@@ -257,9 +274,9 @@ describe('sanitising', () => {
       role: 'tool',
       content: 'done',
       tool_call_id: 'c1',
-      subagentTraces: [{ agentId: 'a<|endoftext|>', content: 'x<|endoftext|>y' }],
+      subagentTraces: [{ agentId: 'a<|endoftext|>', steps: textSteps('x<|endoftext|>y') }],
     });
-    expect(sanitized.subagentTraces).toStrictEqual([{ agentId: 'a', content: 'xy' }]);
+    expect(sanitized.subagentTraces).toStrictEqual([{ agentId: 'a', steps: textSteps('xy') }]);
   });
 
   test('a message without traces gets no empty field', () => {
@@ -296,6 +313,17 @@ describe('persistence', () => {
     // missing there would drop the traces here, and nowhere else.
     updateSessionMessages(id, loaded);
     expect(loadSessionMessages(id)[2].subagentTraces).toStrictEqual(traces());
+  });
+
+  test('a legacy trace (flat text, saved before steps) loads unchanged', () => {
+    const id = createSession('legacy trace', SELECTION);
+    const legacy = [{ agentId: 'old-agent', content: 'line one\nline two' }];
+    updateSessionMessages(id, [
+      { role: 'user', content: 'go' },
+      { role: 'assistant', content: '', tool_calls: [call('c-old', 'run_subagents')] },
+      { role: 'tool', content: 'done', tool_call_id: 'c-old', subagentTraces: legacy },
+    ]);
+    expect(loadSessionMessages(id)[2].subagentTraces).toStrictEqual(legacy);
   });
 
   test('a tool message with no traces loads without the field', () => {

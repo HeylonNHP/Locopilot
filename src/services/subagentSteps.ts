@@ -1,0 +1,233 @@
+/**
+ * The rules that turn what a sub-agent writes into its list of steps
+ * (docs/SUBAGENT_BUBBLES_PLAN.md, Phase 1).
+ *
+ * ONE COPY, TWO USERS. The server's `SubagentTraceBook` (what is saved) and
+ * the page's store (what is shown live) both apply events through
+ * `applySubagentStepEvent`, so the trace the user watched and the trace that
+ * is reloaded from the database are built by the same code and cannot drift.
+ *
+ * Pure and type-only imports, so the browser bundle can use it.
+ *
+ * THE RULES:
+ * - A chunk extends the LAST step when it is the same kind and the same turn;
+ *   otherwise it starts a new step. A thinking piece and a text piece never
+ *   merge, and neither do two turns.
+ * - A line becomes a notice. Consecutive lines of one turn and tone are one
+ *   notice, joined by newlines (a command's output would otherwise be one
+ *   step per line).
+ * - A dropped turn loses its thinking and text steps ONLY. Its notices stay,
+ *   as they did when the trace was flat text: the old drop counted only the
+ *   streamed characters, and a notice such as "↻ Retrying this turn" is the
+ *   user's explanation of the drop.
+ * - An update replaces only the step it changes; every other step keeps its
+ *   identity, and an event that changes nothing returns the SAME array, so a
+ *   memoised step is not redrawn (tests/message-memo.test.mjs).
+ */
+
+import type {
+  SubagentNoticeTone,
+  SubagentStep,
+  SubagentTrace,
+} from '@/services/adapters/llmAdapter';
+
+export type SubagentChunkKind = 'thinking' | 'content';
+
+export type SubagentStepEvent =
+  | { kind: 'chunk'; type: SubagentChunkKind; turn?: number; text: string }
+  | { kind: 'line'; turn?: number; text: string; tone?: SubagentNoticeTone }
+  | { kind: 'dropTurn'; turn: number };
+
+/**
+ * The turn a write with no turn of its own belongs to: the last step's, or 0
+ * before the agent has written anything. Used for writes from outside the
+ * agent's loop (the batch's own lines) and for events from an older server.
+ */
+export function lastTurnOf(steps: readonly SubagentStep[]): number {
+  return steps.at(-1)?.turn ?? 0;
+}
+
+/** Apply one event. Returns the SAME array when nothing changed. */
+export function applySubagentStepEvent(
+  steps: SubagentStep[],
+  event: SubagentStepEvent
+): SubagentStep[] {
+  switch (event.kind) {
+    case 'chunk': {
+      if (!event.text) return steps;
+      const kind = event.type === 'thinking' ? 'thinking' : 'text';
+      const turn = event.turn ?? lastTurnOf(steps);
+      const last = steps.at(-1);
+      if (last && last.kind === kind && last.turn === turn) {
+        return replaceLast(steps, { ...last, text: last.text + event.text });
+      }
+      return [...steps, { kind, turn, text: event.text }];
+    }
+    case 'line': {
+      if (!event.text) return steps;
+      const tone = event.tone ?? 'info';
+      const turn = event.turn ?? lastTurnOf(steps);
+      const last = steps.at(-1);
+      if (last && last.kind === 'notice' && last.turn === turn && last.tone === tone) {
+        return replaceLast(steps, { ...last, text: `${last.text}\n${event.text}` });
+      }
+      return [...steps, { kind: 'notice', turn, text: event.text, tone }];
+    }
+    case 'dropTurn': {
+      const kept = steps.filter(
+        (step) => step.turn !== event.turn || (step.kind !== 'thinking' && step.kind !== 'text')
+      );
+      return kept.length === steps.length ? steps : kept;
+    }
+    default: {
+      const unhandled: never = event;
+      return unhandled;
+    }
+  }
+}
+
+function replaceLast(steps: SubagentStep[], step: SubagentStep): SubagentStep[] {
+  const next = [...steps];
+  next[next.length - 1] = step;
+  return next;
+}
+
+/** Apply an event to a trace's steps, keeping the trace itself when nothing changed. */
+export function applyToTrace(trace: SubagentTrace, event: SubagentStepEvent): SubagentTrace {
+  const steps = trace.steps ?? [];
+  const next = applySubagentStepEvent(steps, event);
+  return next === steps && trace.steps !== undefined ? trace : { ...trace, steps: next };
+}
+
+// ── Reading steps from untrusted input (a request body, a database row) ──────
+
+const TONES: ReadonlySet<string> = new Set(['info', 'warning', 'error']);
+
+function isTurn(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * One step from untrusted input, or `null` to drop it. A step of a kind this
+ * build does not know is DROPPED, not fatal, so a newer row read by an older
+ * build loses that step and keeps the rest (plan §3.4).
+ */
+function normaliseStep(value: unknown): SubagentStep | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const {
+    kind,
+    turn,
+    text,
+    tone,
+    callId,
+    name,
+    arguments: args,
+    progress,
+    result,
+  } = value as Record<string, unknown>;
+  if (!isTurn(turn)) return null;
+  switch (kind) {
+    case 'thinking':
+    case 'text': {
+      return typeof text === 'string' ? { kind, turn, text } : null;
+    }
+    case 'notice': {
+      if (typeof text !== 'string') return null;
+      return {
+        kind: 'notice',
+        turn,
+        text,
+        tone: typeof tone === 'string' && TONES.has(tone) ? (tone as SubagentNoticeTone) : 'info',
+      };
+    }
+    case 'tool': {
+      if (
+        typeof callId !== 'string' ||
+        typeof name !== 'string' ||
+        typeof args !== 'string' ||
+        typeof progress !== 'string'
+      ) {
+        return null;
+      }
+      const tool: SubagentStep = { kind: 'tool', turn, callId, name, arguments: args, progress };
+      const toolResult = normaliseToolResult(result);
+      if (toolResult) tool.result = toolResult;
+      return tool;
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
+function normaliseToolResult(
+  value: unknown
+): { preview: string; totalChars: number; isError: boolean } | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { preview, totalChars, isError } = value as Record<string, unknown>;
+  if (typeof preview !== 'string' || typeof totalChars !== 'number') return null;
+  if (typeof isError !== 'boolean') return null;
+  return { preview, totalChars, isError };
+}
+
+/** The valid steps of an untrusted list, in order; anything that is not a list reads as none. */
+export function normaliseSubagentSteps(value: unknown): SubagentStep[] {
+  if (!Array.isArray(value)) return [];
+  const steps: SubagentStep[] = [];
+  for (const item of value) {
+    const step = normaliseStep(item);
+    if (step) steps.push(step);
+  }
+  return steps;
+}
+
+/**
+ * A copy of a step with every free text run through `clean` (special-token
+ * stripping, per the setting). Identifiers (a nested call id, a tool name)
+ * are passed through `cleanIdentifier`, which always strips.
+ */
+export function mapStepText(
+  step: SubagentStep,
+  clean: (text: string) => string,
+  cleanIdentifier: (text: string) => string
+): SubagentStep {
+  switch (step.kind) {
+    case 'thinking':
+    case 'text':
+    case 'notice': {
+      return { ...step, text: clean(step.text) };
+    }
+    case 'tool': {
+      return {
+        ...step,
+        callId: cleanIdentifier(step.callId),
+        name: cleanIdentifier(step.name),
+        arguments: clean(step.arguments),
+        progress: clean(step.progress),
+        ...(step.result ? { result: { ...step.result, preview: clean(step.result.preview) } } : {}),
+      };
+    }
+    default: {
+      const unhandled: never = step;
+      return unhandled;
+    }
+  }
+}
+
+/**
+ * A trace from untrusted input, or `null` when it is not one. A trace needs an
+ * agent id and either steps or the legacy flat `content`.
+ */
+export function normaliseSubagentTrace(value: unknown): SubagentTrace | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const trace = value as Record<string, unknown>;
+  if (typeof trace.agentId !== 'string') return null;
+  const hasSteps = Array.isArray(trace.steps);
+  const hasContent = typeof trace.content === 'string';
+  if (!hasSteps && !hasContent) return null;
+  const out: SubagentTrace = { agentId: trace.agentId };
+  if (hasContent) out.content = trace.content as string;
+  if (hasSteps) out.steps = normaliseSubagentSteps(trace.steps);
+  if (isTurn(trace.finalTurn)) out.finalTurn = trace.finalTurn;
+  return out;
+}

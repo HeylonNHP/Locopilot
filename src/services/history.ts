@@ -30,6 +30,7 @@ import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 import { type ChatMessage, type SubagentTrace } from './llm';
 import { emitSessionEvent } from './sessionEvents';
 import { type LegacyRow, planSubagentLogMigration } from './subagentLogMigration';
+import { normaliseSubagentTrace } from './subagentSteps';
 import { sanitizeChatMessage } from './textUtils';
 
 // ---------------------------------------------------------------------------
@@ -785,19 +786,22 @@ export function updateSessionMessages(
   run();
 }
 
-/** Parses a `subagent_traces` cell; anything malformed reads as "no traces". */
+/**
+ * Parses a `subagent_traces` cell; anything malformed reads as "no traces".
+ * A trace is kept when it has steps (Phase 1 and later) or the legacy flat
+ * `content`; a step of an unknown kind is dropped, not the trace.
+ */
 function parseSubagentTraces(raw: string | null | undefined): SubagentTrace[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is SubagentTrace =>
-        typeof item === 'object' &&
-        item !== null &&
-        typeof (item as SubagentTrace).agentId === 'string' &&
-        typeof (item as SubagentTrace).content === 'string'
-    );
+    const traces: SubagentTrace[] = [];
+    for (const item of parsed) {
+      const trace = normaliseSubagentTrace(item);
+      if (trace) traces.push(trace);
+    }
+    return traces;
   } catch {
     return [];
   }

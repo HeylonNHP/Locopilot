@@ -19,7 +19,13 @@
  * 3. Order is the caller's to keep: anything else dispatched for the same
  *    agent (a line, a clear) must call `flushAgent` or `discardAgent` FIRST,
  *    or the line overtakes the text the server sent before it.
+ * 4. One run at a time per agent: a piece of another kind (thinking vs reply
+ *    text) or another turn FLUSHES the pending text first and starts a new
+ *    entry. Joining them would put reasoning into the reply's step; keeping
+ *    two entries per agent would leave their order to the timers.
  */
+
+import type { SubagentChunkKind } from '@/services/subagentSteps';
 
 /** One agent's text that has not been dispatched yet. */
 export interface PendingSubagentText {
@@ -27,12 +33,24 @@ export interface PendingSubagentText {
   agentId: string;
   /** The session the text belongs to; `undefined` before the server says. */
   sessionId: number | undefined;
+  type: SubagentChunkKind;
+  /** The agent's turn, as the server sent it (absent from an older server). */
+  turn: number | undefined;
+  text: string;
+}
+
+/** The piece `append` takes: which agent, which kind, which turn, what text. */
+export interface SubagentTextPiece {
+  toolCallId: string;
+  agentId: string;
+  type: SubagentChunkKind;
+  turn: number | undefined;
   text: string;
 }
 
 export interface SubagentTextBuffer {
   /** Add a piece; it is dispatched within one window of the first piece. */
-  append(sessionId: number | undefined, toolCallId: string, agentId: string, text: string): void;
+  append(sessionId: number | undefined, piece: SubagentTextPiece): void;
   /** Dispatch this agent's buffered text now, if there is any. */
   flushAgent(sessionId: number | undefined, toolCallId: string, agentId: string): void;
   /** Drop this agent's buffered text without dispatching it. */
@@ -62,6 +80,10 @@ interface Entry extends PendingSubagentText {
   handle: unknown;
 }
 
+function sameRun(entry: Entry, type: SubagentChunkKind, turn: number | undefined): boolean {
+  return entry.type === type && entry.turn === turn;
+}
+
 function keyOf(sessionId: number | undefined, toolCallId: string, agentId: string): string {
   return `${sessionId ?? ''}\u0000${toolCallId}\u0000${agentId}`;
 }
@@ -89,20 +111,32 @@ export function createSubagentTextBuffer(
       toolCallId: entry.toolCallId,
       agentId: entry.agentId,
       sessionId: entry.sessionId,
+      type: entry.type,
+      turn: entry.turn,
       text: entry.text,
     });
   }
 
   return {
-    append(sessionId, toolCallId, agentId, text) {
+    append(sessionId, { toolCallId, agentId, type, turn, text }) {
       if (!text) return;
       const existing = entries.get(keyOf(sessionId, toolCallId, agentId));
-      if (existing) {
+      if (existing && sameRun(existing, type, turn)) {
         // Rule 1: the window is NOT restarted.
         existing.text += text;
         return;
       }
-      const entry: Entry = { toolCallId, agentId, sessionId, text, handle: undefined };
+      // Rule 4: another kind or turn ends the pending run.
+      if (existing) flush(existing);
+      const entry: Entry = {
+        toolCallId,
+        agentId,
+        sessionId,
+        type,
+        turn,
+        text,
+        handle: undefined,
+      };
       entries.set(keyOf(sessionId, toolCallId, agentId), entry);
       // The timer flushes the entry object, not a key captured now, so an
       // entry re-pointed by `adoptSession` flushes into its real session.
@@ -141,8 +175,22 @@ export function createSubagentTextBuffer(
           if (clash) {
             // Text for the real session arrived before `session_created`
             // re-pointed this one. The re-pointed text came FIRST.
-            remove(clash);
-            entry.text += clash.text;
+            if (sameRun(entry, clash.type, clash.turn)) {
+              remove(clash);
+              entry.text += clash.text;
+            } else {
+              // Different runs: dispatch the earlier one now, keep the later.
+              cancel(entry.handle);
+              onFlush({
+                toolCallId: entry.toolCallId,
+                agentId: entry.agentId,
+                sessionId: toSessionId,
+                type: entry.type,
+                turn: entry.turn,
+                text: entry.text,
+              });
+              continue;
+            }
           }
           entries.set(key, entry);
         }

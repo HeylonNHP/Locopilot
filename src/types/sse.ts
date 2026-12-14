@@ -80,24 +80,29 @@ export interface SseEventPayloadMap {
    * they belong to. The page files an agent's text under that call, so an agent
    * id that comes back in a later call starts a trace of its own.
    */
-  subagent_output: { toolCallId: string; agentId: string; message: string };
-  subagent_chunk: { toolCallId: string; agentId: string; type: SubagentChunkType; text: string };
   /**
-   * The server dropped the END of a sub-agent's streamed output because the
-   * agent's turn failed with a transient provider error and is re-issued —
-   * the failed attempt's text must not be shown (or persisted) twice.
-   *
-   * `content` is the text that has to REMAIN for that agent — what the
-   * server kept after dropping the failed turn's output. The client
-   * REPLACES the agent's bubble with it (the bubble is NOT removed: the
-   * re-issued turn keeps streaming into the same bubble) and drops the
-   * text that is still coalescing for that agent.
-   *
-   * Because the event carries the remaining text, replaying it is safe: the
-   * bubble ends up with the server's text again instead of the failed
-   * attempt's chunks.
+   * `turn` is the agent's model-call number the server filed the line or text
+   * under (docs/SUBAGENT_BUBBLES_PLAN.md); the page applies the same step rule
+   * (`applySubagentStepEvent`), so its trace matches the saved one.
    */
-  clear_subagent: { toolCallId: string; agentId: string; content: string };
+  subagent_output: { toolCallId: string; agentId: string; message: string; turn: number };
+  subagent_chunk: {
+    toolCallId: string;
+    agentId: string;
+    type: SubagentChunkType;
+    text: string;
+    turn: number;
+  };
+  /**
+   * The server dropped what a sub-agent's failed turn streamed: the turn
+   * failed with a transient provider error (or hit a context limit) and is
+   * re-issued, and its text must not be shown (or persisted) twice.
+   *
+   * `dropTurn` names that turn. The page removes its thinking and text steps
+   * (its notices stay) and drops the text still coalescing for that agent. The
+   * re-issue has a turn number of its own, so replaying the event is safe.
+   */
+  clear_subagent: { toolCallId: string; agentId: string; dropTurn: number };
   /**
    * How full a sub-agent's context window is, sent at the sub-agent loop's
    * boundaries (after a tool-call turn, after a compaction). The page shows it

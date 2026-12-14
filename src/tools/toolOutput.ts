@@ -11,14 +11,23 @@ export interface ToolOutputSink {
    * embedding a display-only prefix in the line's text. The message should
    * represent one logical line; callers split multiline writes before
    * forwarding them.
+   *
+   * `turn` is the agent's model-call number (see `withAgentTurn` in
+   * src/tools/impl/subAgentTool.ts); absent for a line written outside an
+   * agent's loop, which then joins the agent's latest turn.
    */
-  writeAgentLine?(agentId: string, message: string): void;
+  writeAgentLine?(agentId: string, message: string, turn?: number): void;
   /**
    * Optional: called with raw LLM token chunks during a sub-agent turn so
    * callers (e.g. the web SSE route) can stream thinking/content live.
    * The default terminal sink ignores this — it only shows finalised output.
    */
-  writeAgentChunk?(agentId: string, type: 'thinking' | 'content', text: string): void;
+  writeAgentChunk?(
+    agentId: string,
+    type: 'thinking' | 'content',
+    text: string,
+    turn?: number
+  ): void;
   /**
    * Optional: report live tokens-per-second during a sub-agent turn so the
    * web UI can show the sub-agent's generation speed in the status bar.
@@ -31,8 +40,10 @@ export interface ToolOutputSink {
    */
   reportAgentContext?(agentId: string, usage: SubagentContextUsage): void;
   /**
-   * Optional: drop the END of a sub-agent's streamed output so a re-issued
-   * turn does not duplicate it.
+   * Optional: drop what a sub-agent's failed turn streamed, so a re-issued
+   * turn does not duplicate it. `turn` names the failed turn: its thinking
+   * and text steps are removed, and its notices stay. `dropChars` is how much
+   * it streamed (0 means nothing to drop).
    *
    * WHY THIS EXISTS. A sub-agent's turn that fails with a transient
    * provider error is RE-ISSUED (see the transient-retry branch in
@@ -41,12 +52,10 @@ export interface ToolOutputSink {
    * will persist, so without this the re-issued turn appends the SAME text
    * a second time.
    *
-   * The drop is a TRUNCATION, not a delete: drop the last `dropChars`
-   * characters of this agent's streamed output (the output of a turn that
-   * is being re-issued). `dropChars` counts exactly the characters the
-   * re-issued turn wrote to the sink, so the text of the agent's EARLIER
-   * turns survives — a sub-agent is a MULTI-TURN loop and the re-issued
-   * turn streams its own text again, never the earlier turns' text.
+   * Only the failed turn goes: a sub-agent is a MULTI-TURN loop, and the
+   * text of its EARLIER turns is never re-streamed, so it must survive. The
+   * re-issued attempt gets a turn number of its own, so the drop can never
+   * reach it.
    *
    * The sink owns whatever it has already shown for that agent, so the
    * implementation must drop BOTH the live bubble and the persisted text.
@@ -57,7 +66,7 @@ export interface ToolOutputSink {
    * passing unnoticed (see `clearTurnOutput` in
    * src/tools/impl/subAgentTool.ts).
    */
-  clearAgentContent?(agentId: string, dropChars: number): void;
+  clearAgentContent?(agentId: string, dropChars: number, turn?: number): void;
 }
 
 /**
@@ -67,7 +76,7 @@ export interface ToolOutputSink {
  * in one bucket (`SubagentTraceBook`), and that bucket becomes the agent's
  * client trace AND the trace saved on the call's tool message. Two agents whose
  * ids differ only in surrounding whitespace would collapse into ONE bucket —
- * one trace — and one agent's clear would truncate the OTHER agent's text.
+ * one trace — and one agent's clear would drop the OTHER agent's text.
  *
  * So the id is canonicalised ONCE, at the source (the sub-agent tool), and
  * the route derives its bucket key from THIS function: the two spellings can
@@ -79,27 +88,6 @@ export interface ToolOutputSink {
  */
 export function canonicalSubagentId(agentId: string): string {
   return stripControlSequences(agentId).trim() || '__subagent__';
-}
-
-/**
- * Append one LOGICAL LINE to a sub-agent's transcript.
- *
- * WHY THE RULE IS SHAPED THIS WAY. The client builds the agent's trace
- * with exactly this rule (src/app/lib/chatStore.ts, the `SUBAGENT_OUTPUT`
- * case): a newline BETWEEN two entries and none before the first one. The
- * server keeps its own copy of the same text (`SubagentTraceBook`, which the
- * trace saved on the tool message is built from), and the clear that drops a
- * failed turn's output REPLACES the client's trace with the server's copy — so
- * the two copies have to hold the same characters in the same order at
- * every point. When they did not, the replacement rewrote (and visibly
- * reordered) the text that was supposed to survive.
- *
- * The streamed chunks are appended raw by BOTH sides (`writeAgentChunk` on
- * the server, `SUBAGENT_CHUNK` in the store), so only the LINE handling
- * has to agree.
- */
-export function appendSubagentLineText(previous: string, line: string): string {
-  return previous ? `${previous}\n${line}` : line;
 }
 
 export const noopToolOutputSink: ToolOutputSink = {

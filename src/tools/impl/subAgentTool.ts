@@ -369,6 +369,44 @@ export function buildSubAgentUserMessage(
   return `Sub-agent start time (fixed; does not advance): ${formatPromptDateTime(now)}${directory}\n\n${priorBlock}${agentPrompt}`;
 }
 
+/**
+ * A sink that stamps every write of a sub-agent with the turn it belongs to
+ * (the agent's model-call number, read through `currentTurn` at the moment of
+ * the write). The trace groups steps by turn, and a failed turn is dropped by
+ * its number, so every write the agent makes — its lines, its streamed text,
+ * the drop itself, and the progress lines of the tools it runs — goes through
+ * this one wrapper instead of threading a number through each call site.
+ *
+ * The optional methods stay optional: the loop checks for `writeAgentChunk`
+ * and `clearAgentContent` to decide what to count and what to log.
+ */
+export function withAgentTurn(base: ToolOutputSink, currentTurn: () => number): ToolOutputSink {
+  const sink: ToolOutputSink = {
+    writeLine: (message) => base.writeLine(message),
+    writeInline: (message) => base.writeInline(message),
+    clearInline: () => base.clearInline(),
+  };
+  if (base.writeAgentLine) {
+    sink.writeAgentLine = (agentId, message) =>
+      base.writeAgentLine?.(agentId, message, currentTurn());
+  }
+  if (base.writeAgentChunk) {
+    sink.writeAgentChunk = (agentId, type, text) =>
+      base.writeAgentChunk?.(agentId, type, text, currentTurn());
+  }
+  if (base.clearAgentContent) {
+    sink.clearAgentContent = (agentId, dropChars) =>
+      base.clearAgentContent?.(agentId, dropChars, currentTurn());
+  }
+  if (base.reportTps) {
+    sink.reportTps = (tps) => base.reportTps?.(tps);
+  }
+  if (base.reportAgentContext) {
+    sink.reportAgentContext = (agentId, usage) => base.reportAgentContext?.(agentId, usage);
+  }
+  return sink;
+}
+
 // Exported for the network-free sub-agent output regression checks.
 export function makeAgentSink(baseSink: ToolOutputSink, id: string): ToolOutputSink {
   return {
@@ -710,7 +748,7 @@ function validateAgentSpecs(agents: SubAgentSpec[] | undefined): string | null {
  * `canonicalSubagentId` (src/tools/toolOutput.ts). Two agents whose ids
  * differ only in surrounding whitespace ("research" and " research ")
  * canonicalise to the SAME key, so their transcripts would merge into one
- * bubble, one row and one bucket — and one agent's clear would truncate
+ * bubble, one row and one bucket — and one agent's clear would drop
  * the OTHER agent's text.
  *
  * So the id is canonicalised ONCE, here, and the canonical id is what the
@@ -1080,13 +1118,20 @@ async function runSingleAgent(
   agent: Required<SubAgentSpec>,
   config: SubAgentConfig,
   tools: ToolDefinition[],
-  output: ToolOutputSink,
+  baseOutput: ToolOutputSink,
   onProgress?: (message: string) => void,
   context?: RequestContext,
   signal?: AbortSignal,
   skillSummary?: string,
   priorResults?: CompletedSubAgent[]
 ): Promise<string> {
+  // The agent's model-call number. EVERY iteration of the loop below gets a
+  // new one, a re-issued (retried) turn included, so a failed attempt is named
+  // by its own number and dropping it can never reach the re-issue. 0 is
+  // anything written before the first call. Every write goes through `output`,
+  // which stamps it with this number (`withAgentTurn`).
+  let turn = 0;
+  const output = withAgentTurn(baseOutput, () => turn);
   const agentOutput = makeAgentSink(output, agent.id);
 
   // Terminal-status guard: whatever ends this agent — provider error, an
@@ -1219,6 +1264,7 @@ async function runSingleAgent(
 
   try {
     while (!isInterruptOrAbort(signal)) {
+      turn += 1;
       // Pick up a mid-turn model switch before compaction so both this
       // iteration's LLM call and its compaction use the new models.
       await config.refreshModels?.();
@@ -1298,10 +1344,10 @@ async function runSingleAgent(
       let chunkCount = 0;
       let lastChunkAt = turnStartedAt;
       // The number of characters THIS turn has written to the sink through
-      // `writeAgentChunk`. The branches that re-issue a turn hand it to
-      // `clearAgentContent`, which drops exactly that many characters from
-      // the END of the agent's output — so the text of the turns that came
-      // BEFORE this one (a sub-agent is a multi-turn loop) survives.
+      // `writeAgentChunk`. The branches that re-issue a turn call
+      // `clearAgentContent`, which drops this turn's thinking and text steps
+      // (the turn number comes from `withAgentTurn`); 0 means the turn
+      // streamed nothing and there is nothing to drop.
       let turnChunkChars = 0;
       // Write one streamed chunk to the sink AND count it. The count has to
       // match EXACTLY what the sink appended: the chat route only appends a
@@ -1325,11 +1371,9 @@ async function runSingleAgent(
         }
       };
       // Drop the text THIS turn streamed, so the turn that is re-issued does
-      // not show it (and persist it) a second time.
-      //
-      // The drop is a TRUNCATION of the END of the agent's output by exactly
-      // the number of characters this turn wrote, so the text of the agent's
-      // EARLIER turns — which is never re-streamed — survives.
+      // not show it (and persist it) a second time. Only this turn's thinking
+      // and text go: the agent's EARLIER turns — which are never re-streamed —
+      // and this turn's notices survive.
       //
       // `clearAgentContent` is OPTIONAL: a sink that streams chunks but
       // cannot clear them would silently re-duplicate the text, so that case
@@ -1566,14 +1610,13 @@ async function runSingleAgent(
           // chunks that already streamed belong to the attempt that just died,
           // and the re-issued turn will stream the same text again — without
           // this the agent's trace (and the one saved on the tool message)
-          // would show it twice. The drop is a TRUNCATION of the END of the
-          // agent's output by exactly the number of characters THIS turn
-          // wrote (`turnChunkChars`), so the text of the agent's earlier
-          // turns — which is not re-streamed — stays where it is. The marker
-          // is written AFTER the clear so it survives it: the user must still
-          // see WHY the turn is being re-issued. The base sink, not
-          // `agentOutput`: the chunks go to the base sink (`makeAgentSink`
-          // does not forward `writeAgentChunk`).
+          // would show it twice. Only THIS turn's thinking and text go (by
+          // turn number), so the text of the agent's earlier turns — which is
+          // not re-streamed — stays where it is. The marker is a notice and
+          // notices are never dropped; it is written after the clear all the
+          // same, so it reads after what it explains. The chunks go to the
+          // stamped sink, not `agentOutput` (`makeAgentSink` does not
+          // forward `writeAgentChunk`).
           clearTurnOutput('transient_retry');
           agentOutput.writeLine(
             `↻ Provider error${status === null ? '' : ` (${status})`} — retrying this turn ` +
@@ -1642,10 +1685,6 @@ async function runSingleAgent(
         chunkCount,
         result: chunkCount > 0 ? 'streamed' : 'no_chunks',
       });
-
-      // Emit a trailing newline so successive tool outputs and the next LLM
-      // turn are visually separated from the streamed response text.
-      writeTurnChunk('content', '\n');
 
       const assistantMessage = sanitizeChatMessage(response.message, { stripTokens });
 

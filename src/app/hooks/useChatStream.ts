@@ -179,6 +179,8 @@ export function useChatStream(
           type: 'SUBAGENT_CHUNK',
           toolCallId: entry.toolCallId,
           agentId: entry.agentId,
+          chunkType: entry.type,
+          ...(entry.turn === undefined ? {} : { turn: entry.turn }),
           text: entry.text,
           ...(entry.sessionId === undefined ? {} : { targetSessionId: entry.sessionId }),
         },
@@ -313,16 +315,13 @@ export function useChatStream(
       }
 
       if (outcome.clearedSubagent) {
-        // The server dropped a sub-agent's streamed output because its turn
-        // failed and is re-issued. The store action above REPLACED the
-        // trace with the text the server kept, but the text that is still
-        // COALESCING for that agent lives here — so its pending flush timer
-        // has to be cancelled and the entry dropped, or the failed attempt's
-        // text would be appended to the bubble AFTER the clear.
-        //
-        // Dropping it loses nothing: the server's replacement content
-        // already includes those characters (the server counted them when
-        // it truncated its own bucket).
+        // The server dropped a sub-agent's failed turn because it is
+        // re-issued. The store action above removed that turn's steps, but
+        // the text that is still COALESCING for that agent lives here — so
+        // its pending flush timer has to be cancelled and the entry dropped,
+        // or the failed attempt's text would reappear AFTER the clear. Only
+        // the failed turn can be buffered at that moment, so nothing that
+        // should stay is lost.
         subagentText.discardAgent(
           owner,
           outcome.clearedSubagent.toolCallId,
@@ -331,8 +330,8 @@ export function useChatStream(
       }
 
       if (outcome.subagentChunk) {
-        const { toolCallId, agentId, text, owner: chunkOwner } = outcome.subagentChunk;
-        subagentText.append(chunkOwner, toolCallId, agentId, text);
+        const { owner: chunkOwner, ...piece } = outcome.subagentChunk;
+        subagentText.append(chunkOwner, { ...piece, turn: piece.turn });
       }
 
       if (outcome.clearRates) {

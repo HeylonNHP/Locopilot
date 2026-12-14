@@ -2614,24 +2614,20 @@ export async function POST(req: NextRequest): Promise<Response> {
               // (or a later turn) starts a trace of its own instead of
               // continuing the old one.
               const traceAgentId = (agentId: string): string => canonicalSubagentId(agentId);
-              const appendSubagentLine = (agentId: string, message: string): void => {
+              const appendSubagentLine = (agentId: string, message: string, turn?: number): void => {
                 const cleanAgentId = traceAgentId(agentId);
                 const text = sanitize(message).trimEnd();
                 if (text.trim()) {
-                  // The CLIENT's rule, exactly (a newline BETWEEN two entries,
-                  // none before the first one) — SubagentTraceBook applies it.
-                  // The clear that drops a failed turn's output REPLACES the
-                  // client's text with the server's copy, so the two copies
-                  // have to be byte-identical at every point.
-                  //
-                  // The `subagent_output` event still carries the bare line
-                  // (`message: text`, no newline) — the client adds the
-                  // separator itself, with this very rule.
-                  subagentTraces.appendLine(tc.id, cleanAgentId, text);
+                  // A notice step. The book resolves the turn (the line's own,
+                  // or the agent's latest), and the event carries THAT turn,
+                  // so the page files the line exactly where the saved trace
+                  // has it.
+                  const filedTurn = subagentTraces.appendLine(tc.id, cleanAgentId, text, turn);
                   sendEvent('subagent_output', {
                     toolCallId: tc.id,
                     agentId: cleanAgentId,
                     message: text,
+                    turn: filedTurn,
                   });
                 }
               };
@@ -2639,61 +2635,64 @@ export async function POST(req: NextRequest): Promise<Response> {
                 writeLine(message: string): void {
                   appendSubagentLine('__subagent__', message);
                 },
-                writeAgentLine(agentId: string, message: string): void {
-                  appendSubagentLine(agentId, message);
+                writeAgentLine(agentId: string, message: string, turn?: number): void {
+                  appendSubagentLine(agentId, message, turn);
                 },
                 writeInline(_message: string): void {},
                 clearInline(): void {},
-                writeAgentChunk(agentId: string, type: 'thinking' | 'content', text: string): void {
+                writeAgentChunk(
+                  agentId: string,
+                  type: 'thinking' | 'content',
+                  text: string,
+                  turn?: number
+                ): void {
                   if (text) {
                     // The SAME key — and the SAME id in the event — as the
                     // agent's own lines: one agent, one bucket, one trace.
                     const cleanAgentId = traceAgentId(agentId);
-                    subagentTraces.appendChunk(tc.id, cleanAgentId, text);
+                    const filedTurn = subagentTraces.appendChunk(
+                      tc.id,
+                      cleanAgentId,
+                      type,
+                      text,
+                      turn
+                    );
                     sendEvent('subagent_chunk', {
                       toolCallId: tc.id,
                       agentId: cleanAgentId,
                       type,
                       text,
+                      turn: filedTurn,
                     });
                   }
                 },
-                clearAgentContent(agentId: string, dropChars: number): void {
+                clearAgentContent(agentId: string, dropChars: number, turn?: number): void {
                   // A sub-agent's turn that fails with a transient provider
                   // error is RE-ISSUED, and the chunks the failed attempt
                   // already streamed would then be shown — and persisted —
-                  // TWICE. So the failed attempt's text is dropped here.
+                  // TWICE. So the failed turn's thinking and text steps are
+                  // dropped here (its notices stay). The re-issue gets a turn
+                  // number of its own, so the drop never reaches it, and the
+                  // EARLIER turns are other numbers too.
                   //
-                  // The drop is a TRUNCATION, not a delete: only the last
-                  // `dropChars` characters go, and they are exactly the text
-                  // the turn that is being re-issued streamed (the tool
-                  // counts every character it writes). A sub-agent is a
-                  // MULTI-TURN loop and every turn streams into this same
-                  // bucket, so the text of the EARLIER turns has to survive.
-                  //
-                  // The bucket is what the saved trace is built from, so
-                  // truncating it fixes the persisted trace too — no database
-                  // change is needed.
-                  const cleanAgentId = traceAgentId(agentId);
-                  const remaining = subagentTraces.dropTail(tc.id, cleanAgentId, dropChars);
-                  // NOTHING CHANGED (nothing to drop, or the failure happened
-                  // before the turn streamed a character): a replacement would
-                  // be a no-op that still REWRITES the client's text with the
-                  // server's copy, so no event is sent.
-                  if (remaining === null) {
+                  // The book is what the saved trace is built from, so the
+                  // drop fixes the persisted trace too.
+                  if (dropChars <= 0) {
                     return;
                   }
-                  // The client has to drop the text it already rendered for
-                  // the failed attempt — and it has to end up with EXACTLY
-                  // the text the server kept, so the event carries it: the
-                  // client REPLACES its text with `content`. That is also
-                  // what makes the event replay-safe: replaying it replaces
-                  // the text with the server's again, instead of bringing the
-                  // failed attempt's chunks back.
+                  const cleanAgentId = traceAgentId(agentId);
+                  const dropTurn = turn ?? subagentTraces.latestTurn(tc.id, cleanAgentId);
+                  // Nothing changed: no event, so the page is not touched.
+                  if (!subagentTraces.dropTurn(tc.id, cleanAgentId, dropTurn)) {
+                    return;
+                  }
+                  // The page drops the SAME turn with the same rule, and drops
+                  // the text still waiting in its buffer. Replaying the event
+                  // is harmless: the turn is already gone.
                   sendEvent('clear_subagent', {
                     toolCallId: tc.id,
                     agentId: cleanAgentId,
-                    content: remaining,
+                    dropTurn,
                   });
                 },
                 reportTps(tps: number | null): void {

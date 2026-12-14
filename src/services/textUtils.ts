@@ -6,7 +6,9 @@
  * from assistant content, tool results, and persisted messages so the
  * tokenizer and provider do not see invalid internal markers.
  */
-import type { ChatMessage, ToolCall } from './adapters/llmAdapter';
+import type { ChatMessage, SubagentTrace, ToolCall } from './adapters/llmAdapter';
+
+import { mapStepText, normaliseSubagentSteps } from './subagentSteps';
 
 const SPECIAL_LLM_TOKENS = [
   '<|fim_prefix|>',
@@ -106,11 +108,22 @@ export function sanitizeChatMessage(
   }
 
   if (message.subagentTraces && message.subagentTraces.length > 0) {
-    sanitizedMessage.subagentTraces = message.subagentTraces.map((trace) => ({
+    sanitizedMessage.subagentTraces = message.subagentTraces.map((trace) => {
       // An identifier (the trace's key): always cleaned, whatever the setting.
-      agentId: stripSpecialTokens(trace.agentId),
-      content: clean(trace.content ?? ''),
-    }));
+      const out: SubagentTrace = { agentId: stripSpecialTokens(trace.agentId) };
+      // A legacy trace keeps its flat text; a trace with steps has none.
+      if (typeof trace.content === 'string') out.content = clean(trace.content);
+      if (trace.steps !== undefined) {
+        out.steps = normaliseSubagentSteps(trace.steps).map((step) =>
+          mapStepText(step, clean, stripSpecialTokens)
+        );
+      }
+      const { finalTurn } = trace;
+      if (typeof finalTurn === 'number' && Number.isInteger(finalTurn) && finalTurn >= 0) {
+        out.finalTurn = finalTurn;
+      }
+      return out;
+    });
   }
 
   if (typeof message.createdAt === 'string') {

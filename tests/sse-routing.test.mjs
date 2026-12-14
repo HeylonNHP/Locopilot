@@ -13,9 +13,9 @@
  *
  * `clear_subagent` is the newest of them: the server dropped a sub-agent’s
  * streamed output (its turn failed with a transient provider error and is
- * re-issued), so the client has to REPLACE the agent’s trace with the text
- * the server kept AND drop the text that is still coalescing for that
- * agent. The sub-agent events carry the id of the call they belong to: it is
+ * re-issued), so the client has to drop that turn’s thinking and text
+ * (the server names the turn) AND drop the text that is still coalescing for
+ * that agent. The sub-agent events carry the id of the call they belong to: it is
  * how the page finds the tool message that holds the trace.
  */
 
@@ -128,20 +128,39 @@ describe('tool events', () => {
 });
 
 describe('sub-agent events', () => {
-  test('subagent_output emits the output and marks the agent active', () => {
+  test('subagent_output emits the output with its turn and marks the agent active', () => {
     expect(
-      actionsFor('subagent_output', { toolCallId: 'call-1', agentId: 'research', message: 'done' })
+      actionsFor('subagent_output', {
+        toolCallId: 'call-1',
+        agentId: 'research',
+        message: 'done',
+        turn: 3,
+      })
     ).toStrictEqual([
       {
         type: 'SUBAGENT_OUTPUT',
         toolCallId: 'call-1',
         agentId: 'research',
         message: 'done',
+        turn: 3,
         targetSessionId: 7,
       },
       { type: 'SET_ACTIVE_SUBAGENT', agentId: 'research', targetSessionId: 7 },
     ]);
   });
+
+  test.each([undefined, -1, 1.5, '2'])(
+    'subagent_output with a missing or malformed turn (%p) omits it, so the store uses the latest',
+    (turn) => {
+      const [action] = actionsFor('subagent_output', {
+        toolCallId: 'call-1',
+        agentId: 'research',
+        message: 'done',
+        ...(turn === undefined ? {} : { turn }),
+      });
+      expect(action).not.toHaveProperty('turn');
+    }
+  );
 
   test('subagent_context is dispatched at once to the owning session', () => {
     const outcome = routeSseEvent(
@@ -182,10 +201,10 @@ describe('sub-agent events', () => {
     });
   });
 
-  test('subagent_chunk is handed back for coalescing, not dispatched', () => {
+  test('subagent_chunk is handed back for coalescing, with its kind and turn', () => {
     const outcome = routeSseEvent(
       'subagent_chunk',
-      { toolCallId: 'call-1', agentId: 'research', text: 'part' },
+      { toolCallId: 'call-1', agentId: 'research', type: 'thinking', text: 'part', turn: 2 },
       {
         targetSessionId: 7,
         subagentOwner: 9,
@@ -197,12 +216,14 @@ describe('sub-agent events', () => {
     expect(outcome.subagentChunk).toStrictEqual({
       toolCallId: 'call-1',
       agentId: 'research',
+      type: 'thinking',
+      turn: 2,
       text: 'part',
       owner: 9,
     });
   });
 
-  test('subagent_chunk without an owner omits the owner', () => {
+  test('subagent_chunk without an owner, a kind or a turn: reply text, no turn, no owner', () => {
     const outcome = routeSseEvent(
       'subagent_chunk',
       { toolCallId: 'call-1', agentId: 'research', text: 'part' },
@@ -213,24 +234,23 @@ describe('sub-agent events', () => {
     expect(outcome.subagentChunk).toStrictEqual({
       toolCallId: 'call-1',
       agentId: 'research',
+      type: 'content',
       text: 'part',
     });
   });
 
-  test('clear_subagent replaces the agent’s trace with the text that remains', () => {
+  test('clear_subagent names the failed turn to drop', () => {
     // A sub-agent’s turn that failed with a transient provider error is
-    // re-issued, so the text the failed attempt streamed has to go — but the
-    // text of the agent’s EARLIER turns stays, and the server is the one
-    // that knows what remains. It sends that text with the event, so the
-    // client REPLACES the trace with it.
+    // re-issued, so the thinking and text the failed turn streamed have to go
+    // — and only that turn. The server names it.
     expect(
-      actionsFor('clear_subagent', { toolCallId: 'call-1', agentId: 'research', content: 'KEPT' })
+      actionsFor('clear_subagent', { toolCallId: 'call-1', agentId: 'research', dropTurn: 2 })
     ).toStrictEqual([
       {
         type: 'CLEAR_SUBAGENT_CONTENT',
         toolCallId: 'call-1',
         agentId: 'research',
-        content: 'KEPT',
+        dropTurn: 2,
         targetSessionId: 7,
       },
       { type: 'SET_ACTIVE_SUBAGENT', agentId: 'research', targetSessionId: 7 },
@@ -241,7 +261,7 @@ describe('sub-agent events', () => {
     expect(
       actionsFor(
         'clear_subagent',
-        { toolCallId: 'call-1', agentId: 'research', content: 'KEPT' },
+        { toolCallId: 'call-1', agentId: 'research', dropTurn: 2 },
         UNOWNED
       )
     ).toStrictEqual([
@@ -249,27 +269,18 @@ describe('sub-agent events', () => {
         type: 'CLEAR_SUBAGENT_CONTENT',
         toolCallId: 'call-1',
         agentId: 'research',
-        content: 'KEPT',
+        dropTurn: 2,
       },
       { type: 'SET_ACTIVE_SUBAGENT', agentId: 'research' },
     ]);
   });
 
-  test('clear_subagent without content clears the trace to nothing', () => {
-    // A frame from an older server carries no content: the trace is emptied
-    // rather than left as it was.
+  test('clear_subagent with no usable turn (an older server) changes no trace', () => {
+    // The older frame carried the remaining text instead of a turn; guessing
+    // which steps to drop could remove text that should stay.
     expect(
-      actionsFor('clear_subagent', { toolCallId: 'call-1', agentId: 'research' })
-    ).toStrictEqual([
-      {
-        type: 'CLEAR_SUBAGENT_CONTENT',
-        toolCallId: 'call-1',
-        agentId: 'research',
-        content: '',
-        targetSessionId: 7,
-      },
-      { type: 'SET_ACTIVE_SUBAGENT', agentId: 'research', targetSessionId: 7 },
-    ]);
+      actionsFor('clear_subagent', { toolCallId: 'call-1', agentId: 'research', content: 'KEPT' })
+    ).toStrictEqual([{ type: 'SET_ACTIVE_SUBAGENT', agentId: 'research', targetSessionId: 7 }]);
   });
 
   test('clear_subagent reports the cleared agent so the caller can drop its buffer', () => {
@@ -278,7 +289,7 @@ describe('sub-agent events', () => {
     // The buffer is keyed by the call too, so the call id comes back with it.
     const outcome = routeSseEvent(
       'clear_subagent',
-      { toolCallId: 'call-1', agentId: 'research', content: 'KEPT' },
+      { toolCallId: 'call-1', agentId: 'research', dropTurn: 2 },
       OWNED
     );
     expect(outcome.clearedSubagent).toStrictEqual({ toolCallId: 'call-1', agentId: 'research' });

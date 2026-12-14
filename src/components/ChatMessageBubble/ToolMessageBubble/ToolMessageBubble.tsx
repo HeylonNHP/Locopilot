@@ -25,6 +25,7 @@ export function ToolMessageBubble({ message }: Props) {
     <SubagentTraceBubble
       key={trace.agentId}
       agentId={trace.agentId}
+      steps={trace.steps}
       content={trace.content}
       contextUsage={trace.contextUsage}
     />

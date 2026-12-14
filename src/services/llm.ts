@@ -232,6 +232,8 @@ export {
   type LlmModel,
   type LlmModelInfo,
   type SubagentContextUsage,
+  type SubagentNoticeTone,
+  type SubagentStep,
   type SubagentTrace,
   type ToolCall,
   type ToolDefinition,

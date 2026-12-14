@@ -37,14 +37,15 @@
  * clear, because it is the only trace the user gets of WHY the turn is
  * being re-issued.
  *
- * THE DROP IS A TRUNCATION, NOT A DELETE. A sub-agent is a MULTI-TURN loop:
- * only the turn that is being re-issued streams its text again, never the
- * text of the turns that came before it. So `clearAgentContent` drops the
- * last `dropChars` characters of the agent's text — exactly the characters
- * the failed turn wrote — and the earlier turns' text survives. The sink
- * below implements that contract, and the multi-turn case pins it: the
- * first turn's text is still in the agent's bubble after the second turn
- * was re-issued.
+ * ONLY THE FAILED TURN IS DROPPED. A sub-agent is a MULTI-TURN loop: only the
+ * turn that is being re-issued streams its text again, never the text of the
+ * turns that came before it. Every model call has its own turn number (a
+ * re-issue included), every write carries it, and `clearAgentContent` names
+ * the failed turn: its thinking and text steps go, its notices and the other
+ * turns stay. The sink below applies the real step rule
+ * (src/services/subagentSteps.ts), and the multi-turn case pins it: the first
+ * turn's text is still in the agent's bubble after the second turn was
+ * re-issued.
  *
  * A CLEAR THAT DROPS NOTHING IS NEVER REQUESTED. When the failure arrives
  * before the turn streamed a single character there is nothing to drop,
@@ -361,12 +362,12 @@ function respondWithContextLimitRejection({ firstTurnText, finalTexts }) {
  * and the streamed model text goes through `writeAgentChunk`.
  *
  * `clearAgentContent` is the sink's own "drop what you already showed for
- * this agent": the chat route implements it by truncating the agent's trace
- * in the `SubagentTraceBook` (the text saved on the tool message). Here it drops the LAST `dropChars`
- * characters of the agent's text — exactly the characters the turn that is
- * being re-issued wrote — so the text of the agent's EARLIER turns (a
- * sub-agent is a multi-turn loop) survives. `liveText()` is what the agent's
- * bubble would show.
+ * this agent": the chat route implements it by dropping the named turn from
+ * the agent's steps in the `SubagentTraceBook` (what is saved on the tool
+ * message). Here it applies the same rule (`applySubagentStepEvent`) to the
+ * steps this sink keeps, so the text of the agent's EARLIER turns (a sub-agent
+ * is a multi-turn loop) survives. `liveText()` is the reply text the agent's
+ * bubble would show; `stepsOf()` is the whole trace.
  *
  * `events` is the ORDERED log of every sink call. It is what pins the
  * ordering contract: the clear has to come BEFORE the re-issued turn's
@@ -377,11 +378,10 @@ function createSink(options = {}) {
   const agentLines = [];
   const agentChunks = [];
   const events = [];
-  /**
-   * The text that SURVIVES per agent — the agent's bubble, with every clear
-   * applied. A clear TRUNCATES it (drops the last `dropChars` characters).
-   */
-  const liveByAgent = new Map();
+  /** The steps per agent — the agent's bubble, with every clear applied. */
+  const stepsByAgent = new Map();
+  const apply = (agentId, event) =>
+    stepsByAgent.set(agentId, applySubagentStepEvent(stepsByAgent.get(agentId) ?? [], event));
   /**
    * `canClear: false` builds a sink WITHOUT `clearAgentContent` — a sink
    * that streams chunks but cannot drop them again. The tool has to say so
@@ -399,23 +399,31 @@ function createSink(options = {}) {
     },
     writeInline() {},
     clearInline() {},
-    writeAgentLine(agentId, message) {
-      agentLines.push({ agentId, message });
-      events.push({ kind: 'agentLine', agentId, message });
+    writeAgentLine(agentId, message, turn) {
+      agentLines.push({ agentId, message, turn });
+      events.push({ kind: 'agentLine', agentId, message, turn });
+      apply(agentId, { kind: 'line', text: message, turn });
     },
-    writeAgentChunk(agentId, type, text) {
-      const chunk = { agentId, type, text };
+    writeAgentChunk(agentId, type, text, turn) {
+      const chunk = { agentId, type, text, turn };
       agentChunks.push(chunk);
-      liveByAgent.set(agentId, (liveByAgent.get(agentId) ?? '') + text);
-      events.push({ kind: 'chunk', agentId, type, text });
+      apply(agentId, { kind: 'chunk', type, text, turn });
+      events.push({ kind: 'chunk', agentId, type, text, turn });
     },
     /** Context-usage reports for the trace header (`reportAgentContext`). */
     reportAgentContext(agentId, usage) {
       events.push({ kind: 'context', agentId, usage });
     },
-    /** The text the agent's bubble would show: the chunks, clears applied. */
+    /** The reply text the agent's bubble would show: its text steps, clears applied. */
     liveText(agentId) {
-      return liveByAgent.get(agentId) ?? '';
+      return (stepsByAgent.get(agentId) ?? [])
+        .filter((step) => step.kind === 'text')
+        .map((step) => step.text)
+        .join('');
+    },
+    /** The agent's whole trace, as steps. */
+    stepsOf(agentId) {
+      return stepsByAgent.get(agentId) ?? [];
     },
     /** Every line the sub-agent emitted, joined for substring assertions. */
     agentText() {
@@ -423,12 +431,9 @@ function createSink(options = {}) {
     },
   };
   if (canClear) {
-    sink.clearAgentContent = (agentId, dropChars) => {
-      events.push({ kind: 'clear', agentId, dropChars });
-      const current = liveByAgent.get(agentId) ?? '';
-      const drop =
-        typeof dropChars === 'number' && Number.isFinite(dropChars) ? Math.max(0, dropChars) : 0;
-      liveByAgent.set(agentId, current.slice(0, Math.max(0, current.length - drop)));
+    sink.clearAgentContent = (agentId, dropChars, turn) => {
+      events.push({ kind: 'clear', agentId, dropChars, turn });
+      apply(agentId, { kind: 'dropTurn', turn });
     };
   }
   return sink;
@@ -436,7 +441,7 @@ function createSink(options = {}) {
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'locopilot-subagent-retry-'));
 const previousCwd = process.cwd();
-let SubAgentTool, buildLlmRequestContext, canonicalSubagentId;
+let SubAgentTool, buildLlmRequestContext, canonicalSubagentId, applySubagentStepEvent;
 
 // The chdir MUST happen before the dynamic import: `debugLogger.ts` builds its log
 // directory from `process.cwd()` at module load.
@@ -447,6 +452,7 @@ beforeAll(async () => {
   ({ SubAgentTool } = await import('../src/tools/impl/subAgentTool.ts'));
   ({ buildLlmRequestContext } = await import('../src/services/llm.ts'));
   ({ canonicalSubagentId } = await import('../src/tools/toolOutput.ts'));
+  ({ applySubagentStepEvent } = await import('../src/services/subagentSteps.ts'));
 });
 
 afterAll(() => {
@@ -690,6 +696,35 @@ describe('the sub-agent transient-failure retry', () => {
 
     test('the marker is still in the agent’s output', () => {
       expect(run.sink.agentText()).toContain('↻ Provider error');
+    });
+
+    test('the clear names the failed turn: the turn its chunks were written in', () => {
+      const failedChunks = run.sink.events
+        .slice(0, clearIndex)
+        .filter((event) => event.kind === 'chunk');
+      expect(Number.isInteger(clears[0].turn) && clears[0].turn >= 1).toBe(true);
+      expect(failedChunks.every((event) => event.turn === clears[0].turn)).toBe(true);
+    });
+
+    test('the re-issued turn has a turn number of its own, so the clear cannot reach it', () => {
+      const reissued = run.sink.events
+        .slice(clearIndex + 1)
+        .filter((event) => event.kind === 'chunk');
+      expect(reissued.length).toBeGreaterThan(0);
+      expect(reissued.every((event) => event.turn > clears[0].turn)).toBe(true);
+    });
+
+    test('the marker is a notice of the failed turn and stays in the trace', () => {
+      const marker = run.sink
+        .stepsOf('retry-agent')
+        .find((step) => step.kind === 'notice' && step.text.includes('↻ Provider error'));
+      expect(marker?.turn).toBe(clears[0].turn);
+    });
+
+    test('no reply step is blank (no trailing newline is streamed any more)', () => {
+      const textSteps = run.sink.stepsOf('retry-agent').filter((step) => step.kind === 'text');
+      expect(textSteps.length).toBeGreaterThan(0);
+      expect(textSteps.every((step) => step.text.trim() !== '')).toBe(true);
     });
   });
 

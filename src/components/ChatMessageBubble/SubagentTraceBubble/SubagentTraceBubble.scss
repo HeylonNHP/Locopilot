@@ -57,14 +57,19 @@
     }
   }
 
+  // The scrolling body: steps, or the legacy flat log.
+  &-scroll {
+    padding: 8px 12px;
+    overflow-y: auto;
+    max-height: 300px;
+  }
+
+  // A legacy trace (saved before steps existed): one flat text.
   &-log {
     margin: 0;
-    padding: 8px 12px;
     font-family: var(--font-mono);
     font-size: 12px;
     color: var(--text-secondary);
     white-space: pre-wrap;
-    overflow-y: auto;
-    max-height: 300px;
   }
 }

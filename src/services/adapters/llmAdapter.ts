@@ -110,11 +110,53 @@ export interface ChatMessage {
   createdAt?: string;
 }
 
-/** One sub-agent's transcript: its id and the text it streamed. */
+/** How a notice step is shown: muted, amber or red. */
+export type SubagentNoticeTone = 'info' | 'warning' | 'error';
+
+/**
+ * One piece of a sub-agent's transcript (docs/SUBAGENT_BUBBLES_PLAN.md §3.1).
+ * `turn` numbers the agent's model calls: every call, a retried one included,
+ * gets a new number, so a failed attempt's steps can be named and dropped.
+ * Steps are only appended, or the last one extended, by
+ * `applySubagentStepEvent` (src/services/subagentSteps.ts), the one rule the
+ * server and the page share.
+ *
+ * Phase 1 produces `thinking`, `text` and `notice`. `tool` is defined (and
+ * validated) now so a later phase adds a producer, not a shape.
+ */
+export type SubagentStep =
+  | { kind: 'thinking'; turn: number; text: string }
+  | { kind: 'text'; turn: number; text: string }
+  | { kind: 'notice'; turn: number; text: string; tone: SubagentNoticeTone }
+  | {
+      kind: 'tool';
+      turn: number;
+      /** The NESTED tool call's id, scoped to this agent. */
+      callId: string;
+      name: string;
+      /** The arguments as JSON text. */
+      arguments: string;
+      /** Progress lines, newline-joined. */
+      progress: string;
+      result?: { preview: string; totalChars: number; isError: boolean };
+    };
+
+/**
+ * One sub-agent's transcript.
+ *
+ * A trace written since Phase 1 has `steps` and no `content`. A trace saved
+ * before it has `content` only (one flat text) and is drawn as it always was;
+ * it is never converted, because the flat text cannot be split reliably.
+ */
 export interface SubagentTrace {
   /** The canonical agent id (`canonicalSubagentId`). */
   agentId: string;
-  content: string;
+  /** LEGACY: the flat text of a trace saved before steps existed. */
+  content?: string;
+  /** What the agent did, in order. */
+  steps?: SubagentStep[];
+  /** The turn whose text is the agent's final report (set from Phase 3). */
+  finalTurn?: number;
   /**
    * The agent's context usage as last reported while it ran (live-only: never
    * saved, so it is gone after the end-of-turn reload). Shown in the trace's

@@ -12,10 +12,19 @@ import type { ChatMessage, SubagentTrace } from '@/services/adapters/llmAdapter'
 
 const ROLES: ReadonlySet<string> = new Set(['system', 'user', 'assistant', 'tool']);
 
+/**
+ * A trace needs an agent id and either steps (a list) or the legacy flat
+ * `content`. The steps themselves are checked loosely here: the sanitiser
+ * drops a step it does not recognise (`normaliseSubagentSteps`), so a step of
+ * a newer kind costs that step, not the whole request.
+ */
 function isSubagentTrace(value: unknown): value is SubagentTrace {
   if (typeof value !== 'object' || value === null) return false;
   const trace = value as Record<string, unknown>;
-  return typeof trace.agentId === 'string' && typeof trace.content === 'string';
+  if (typeof trace.agentId !== 'string') return false;
+  if (trace.content !== undefined && typeof trace.content !== 'string') return false;
+  if (trace.steps !== undefined && !Array.isArray(trace.steps)) return false;
+  return typeof trace.content === 'string' || Array.isArray(trace.steps);
 }
 
 /** True when `value` has the shape of a `ChatMessage` the routes can safely process. */

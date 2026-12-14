@@ -665,6 +665,7 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 - **Why it matters:** the loop wiring (`reportContext` in `runSingleAgent`, `src/tools/impl/subAgentTool.ts`) and the route's sink method (`reportAgentContext`, `src/app/api/chat/route.ts`) are type-checked only.
 - **How to confirm:** (1) on Node 24 (as CI), run `npm test -- tests/subagent-transient-retry` and check that test passes. (2) In the app, ask for a `run_subagents` batch on a model with a small context window (e.g. 8192) and check that each agent's header shows the usage before its first output, that it grows after each tool turn, turns amber near "compacts at", and drops after the `⚡ Context at N% — auto-compacting` line; switch to another conversation and back mid-batch and check the header is still there. The header disappears at the end of the turn (live-only, by design).
 - **Needs:** Node 24 for (1); a browser and a configured provider for (2).
+- **Update (2026-12-14): (1) ran, on Node 26.15.0, and FAILS.** The usage is reported at the three points, but the last assertion fails: after the forced compaction the agent's history is LARGER than before it (1,637 estimated tokens against 1,433). It fails identically on commit `7867dab` (before the Phase 1 step changes), so it is not caused by them. Not investigated. A likely reading, not checked: the fake history is tiny, so the compaction's preamble and summary outweigh what they replaced; if so, the test's expectation needs a bigger history, not a code fix. To settle it, print the agent's messages before and after the compaction in that test and compare what was replaced with what was added.
 
 ### C-059 — Sub-agent bubbles, Phase 0: what was not run, and two findings read from the code
 
@@ -690,6 +691,35 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   - (3)/(4) If a reply shows a stray `final`, `analysis` or `<|message|>`, capture the raw stream (the adapter's chunks) for that model. The fix belongs in the reply stream only, matching the WHOLE leaked sequence. It must NOT go into `SPECIAL_LLM_TOKENS`, which is also applied to tool results and would alter files and pages that contain these tokens legitimately.
   - (5) Switch the setting off, chat with a model that leaks tokens (the `beam` model did once), and check the next turn is accepted and answered normally.
 - **Needs:** Node 24 for (1); a browser and a provider for (2) and (A).
+
+### C-060 — Sub-agent bubbles, Phase 1 (steps): what was not run
+
+- **Status:** Not verified (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 1.
+- **Claim:** a sub-agent's trace is saved and shown as steps (reasoning, reply text, notices), each numbered by turn; a failed turn's reasoning and text are dropped by its number, and its notices stay. Traces are saved as steps ONLY (the owner's decision D1, 2026-12-14); traces saved before keep their flat text and are drawn as before.
+- **Verified here:**
+  - type check, ESLint, and the new and updated suites: `subagent-steps` (new), `subagent-traces` (including a real database save and load of a trace with steps, and of a legacy trace), `chat-store`, `sse-routing`, `subagent-text-buffer`, `message-memo`;
+  - the full suite on Node 22: the same 31 suites fail as on the committed code (Node 22 / jsdom and Windows-path failures);
+  - the full suite on Node 26.15.0, compared TEST BY TEST with commit `7867dab` run in a separate worktree on the same `node_modules`: no new failures. Six sub-agent suites that could not load on Node 22 pass with the change: `subagent-output`, `subagent-compaction-history`, `subagent-repeat-calls`, `subagent-working-directory`, `subagent-context-limit`, `subagent-failure-reporting`;
+  - the REAL sub-agent loop, run outside Jest with `tsx` against a fake Ollama server and a sink that files writes in a real `SubagentTraceBook`, in three scenarios: reasoning then reply; a turn that dies mid-stream and is re-issued; a multi-turn agent whose second turn dies. In each, the saved steps were as described above (the re-issue had a new turn number, the "↻ Provider error" notice stayed, earlier turns survived).
+- **Run later, and still not run:**
+  - (1) Ran after the owner rebuilt `better-sqlite3` for Node 26 (2026-12-14, Node 26.15.0):
+    - `subagent-traces-route` (the real chat and compact routes, in-process): 7 of 7 pass, including the new checks that every `subagent_chunk` / `subagent_output` event carries a turn and that the saved trace has steps and no `content`. Its event filter assumed every SSE frame names an event; the route also sends unnamed frames, so the filter now skips them (`event?.startsWith`). That line predates Phase 1; the suite had never loaded before.
+    - `subagent-traces` and `subagent-log-migration`: pass (54 tests across the three suites).
+    - `subagent-transient-retry`: 68 of 69 pass, including the new Phase 1 checks (a clear names the failed turn; the re-issue's turn is higher; the retry notice stays in the failed turn; no reply step is blank). The one failure is C-058's context-usage test, which fails identically on the commit before Phase 1 (checked in a separate worktree).
+    - Getting there needed `npm install-scripts approve better-sqlite3` and `npm rebuild better-sqlite3`: npm's `allowScripts` on this machine had blocked the build (it also blocks `@parcel/watcher`, `@swc/core` and `esbuild`).
+  - (2) Nothing was looked at in a browser.
+- **Known behaviour to be aware of:**
+  - A trace saved by this build has no flat `content`, so an OLDER build reading the same database drops it (its loader required `content`). Rolling back loses the sub-agent traces saved in between; nothing else.
+  - A page left open from before the update gets events it does not understand (`clear_subagent` with `dropTurn`): reload open tabs after updating.
+  - Turn headings are numbered by position, so a retried turn shows as its own turn holding only the "↻ Provider error" notice.
+- **How to confirm:**
+  - (1) Done (see above).
+  - (2) In the app, run a `run_subagents` batch on a model that reasons (e.g. `qwen3`):
+    - the trace shows "Turn 1", "Turn 2"…; reasoning sits behind "Show reasoning" and stays closed until clicked; reply text is formatted markdown; tool progress lines are plain grey text;
+    - the trace keeps scrolling to the newest output while it streams;
+    - after the turn ends (the reload from the database), the trace looks the same as it did live;
+    - an older conversation with sub-agent traces still shows its plain text box.
+- **Needs:** Node 24 for (1); a browser and a provider for (2).
 
 ## Confirmed
 

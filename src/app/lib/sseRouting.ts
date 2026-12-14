@@ -1,4 +1,5 @@
 import type { ChatAction, DoneReason } from '@/app/lib/chatStore';
+import type { SubagentChunkKind } from '@/services/subagentSteps';
 import type { SseEventPayloadMap } from '@/types/sse';
 
 import { positiveInteger } from '@/app/lib/contextWindow';
@@ -75,12 +76,29 @@ export interface SseRouteContext {
   pendingSteerDraft?: { id: string; text: string } | null | undefined;
 }
 
+/**
+ * A sub-agent turn number from an event, or `undefined` when the field is
+ * missing or malformed (the step rule then files the write under the agent's
+ * latest turn).
+ */
+function turnOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
 /** What the caller has to do after routing an event. */
 export interface SseRouteOutcome {
   /** Store actions to dispatch, in order. */
   actions: ChatAction[];
   /** Sub-agent text that must be coalesced and flushed by the caller. */
-  subagentChunk?: { toolCallId: string; agentId: string; text: string; owner?: number };
+  subagentChunk?: {
+    toolCallId: string;
+    agentId: string;
+    type: SubagentChunkKind;
+    /** Absent when the server sent none (an older server): the store resolves it. */
+    turn?: number;
+    text: string;
+    owner?: number;
+  };
   /**
    * The sub-agent (of that call) whose streamed output was dropped by the
    * server (its turn failed with a transient provider error and is
@@ -240,12 +258,14 @@ export function routeSseEvent(
 
     case 'subagent_output': {
       const outputAgentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
+      const outputTurn = turnOf(data.turn);
       actions.push(
         {
           type: 'SUBAGENT_OUTPUT',
           toolCallId: typeof data.toolCallId === 'string' ? data.toolCallId : '',
           agentId: outputAgentId,
           message: typeof data.message === 'string' ? data.message : String(data.message ?? ''),
+          ...(outputTurn === undefined ? {} : { turn: outputTurn }),
           ...(targetSessionId === undefined ? {} : { targetSessionId }),
         },
         {
@@ -260,6 +280,7 @@ export function routeSseEvent(
     case 'subagent_chunk': {
       const agentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
       const text = typeof data.text === 'string' ? data.text : String(data.text ?? '');
+      const chunkTurn = turnOf(data.turn);
       actions.push({
         type: 'SET_ACTIVE_SUBAGENT',
         agentId,
@@ -272,6 +293,8 @@ export function routeSseEvent(
         subagentChunk: {
           toolCallId: typeof data.toolCallId === 'string' ? data.toolCallId : '',
           agentId,
+          type: data.type === 'thinking' ? 'thinking' : 'content',
+          ...(chunkTurn === undefined ? {} : { turn: chunkTurn }),
           text,
           ...(subagentOwner === undefined ? {} : { owner: subagentOwner }),
         },
@@ -279,38 +302,33 @@ export function routeSseEvent(
     }
 
     case 'clear_subagent': {
-      // The sub-agent's turn failed with a transient provider error and is
-      // re-issued, so the text the failed attempt streamed must go — but the
-      // text of the agent's EARLIER turns must STAY (a sub-agent is a
-      // multi-turn loop and only the re-issued turn streams its text
-      // again).
-      //
-      // The server already worked out what remains and sends it in the
-      // event, so the client REPLACES the bubble's content with it. That
-      // also makes the live bubble byte-identical to the text the server
-      // persists for that agent.
+      // The sub-agent's turn failed (a transient provider error, or a
+      // context limit) and is re-issued, so what that turn streamed must go —
+      // but the agent's EARLIER turns, and the failed turn's notices, STAY.
+      // The server names the turn; the store drops it with the same rule the
+      // server used (`applySubagentStepEvent`), so the live trace matches the
+      // saved one. A clear with no usable turn changes nothing in the store.
       const agentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
       const toolCallId = typeof data.toolCallId === 'string' ? data.toolCallId : '';
-      const content = typeof data.content === 'string' ? data.content : String(data.content ?? '');
-      actions.push(
-        {
+      const dropTurn = turnOf(data.dropTurn);
+      if (dropTurn !== undefined) {
+        actions.push({
           type: 'CLEAR_SUBAGENT_CONTENT',
           toolCallId,
           agentId,
-          content,
+          dropTurn,
           ...(targetSessionId === undefined ? {} : { targetSessionId }),
-        },
-        {
-          type: 'SET_ACTIVE_SUBAGENT',
-          agentId,
-          ...(targetSessionId === undefined ? {} : { targetSessionId }),
-        }
-      );
+        });
+      }
+      actions.push({
+        type: 'SET_ACTIVE_SUBAGENT',
+        agentId,
+        ...(targetSessionId === undefined ? {} : { targetSessionId }),
+      });
       // The caller owns the coalescing buffer, so it has to drop this
       // agent's pending text — the store action alone would leave the
-      // failed attempt's partial text to be flushed AFTER the clear. The
-      // text that is dropped is part of the `content` the server sent, so
-      // nothing is lost by dropping it.
+      // failed attempt's partial text to be flushed AFTER the clear. Only the
+      // failed turn is ever buffered at this point, so nothing else is lost.
       return { actions, clearedSubagent: { toolCallId, agentId } };
     }
 

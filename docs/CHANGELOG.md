@@ -1,3 +1,31 @@
+- 2026-12-14: sub-agent bubbles, Phase 1 — a sub-agent's trace is a list of steps (`docs/SUBAGENT_BUBBLES_PLAN.md`)
+  - Files:
+    - new: `src/services/subagentSteps.ts`, `src/components/ChatMessageBubble/SubagentStepList/` (tsx, scss, index), `tests/subagent-steps.test.mjs`;
+    - code: `src/services/adapters/llmAdapter.ts` (`SubagentStep`, `SubagentNoticeTone`; `SubagentTrace.content` optional, `steps`, `finalTurn`), `src/services/llm.ts`, `src/services/subagentTraces.ts`, `src/services/chatMessageGuard.ts`, `src/services/textUtils.ts`, `src/services/history.ts`, `src/tools/toolOutput.ts`, `src/tools/impl/subAgentTool.ts`, `src/app/api/chat/route.ts`, `src/types/sse.ts`, `src/app/lib/sseRouting.ts`, `src/app/lib/subagentTextBuffer.ts`, `src/app/hooks/useChatStream.ts`, `src/app/lib/chatStore.ts`, `src/components/ChatMessageBubble/SubagentTraceBubble/`, `src/components/ChatMessageBubble/ToolMessageBubble/ToolMessageBubble.tsx`;
+    - tests: `chat-store`, `sse-routing`, `subagent-text-buffer`, `subagent-traces`, `subagent-traces-route`, `subagent-transient-retry`;
+    - docs: `CLAUDE.md`, `CONFIRMATIONS.md` (C-060), the plan.
+  - What changes for the user: a sub-agent's trace shows its turns ("Turn 1", "Turn 2"…). Reasoning sits behind the same "Show reasoning" toggle as the main chat, reply text is formatted markdown, and the agent's own lines (progress, retries, warnings) are plain notices. Live and after a reload alike. Traces saved before this change are drawn as before.
+  - **One rule, two users.** `applySubagentStepEvent` (`src/services/subagentSteps.ts`, pure, type imports only) turns a write into steps. The server's `SubagentTraceBook` (what is saved) and the page's store (what is shown) both use it, so the live trace and the saved one cannot drift:
+    - a chunk extends the last step when it is the same kind and turn, else starts a new one (reasoning and reply never merge);
+    - consecutive lines of one turn are one notice, joined by newlines;
+    - a dropped turn loses its thinking and text steps; its notices stay;
+    - an update replaces only the last step, and an event that changes nothing returns the same array (memo).
+  - **Turns.** Every model call of a sub-agent gets a new turn number, a re-issued (retried) call included. `withAgentTurn` (`subAgentTool.ts`) stamps every write of the agent — its lines, its streamed text, the drop, and its tools' progress lines — with the current number, so no call site threads it. The `subagent_chunk` and `subagent_output` events carry the turn the server filed the write under.
+  - **The re-issue drop is by turn, not by characters.** `clear_subagent` now carries `dropTurn` instead of the remaining text. The re-issue has its own number, so a replayed clear cannot reach it. A clear from an older server (no turn) changes no trace.
+  - **Steps only (owner's decision D1).** A trace is saved as `{ agentId, steps }` in the existing `subagent_traces` column; no schema change and no flat text alongside. The loader, the request check (`isChatMessage`) and the sanitiser accept steps or the legacy `content`; a step of an unknown kind is dropped, not the trace. The sanitiser cleans step text per the "Strip Special Model Tokens" setting (tool names and ids always).
+  - **Text buffer.** A piece of another kind or turn flushes the agent's pending text first, so reasoning is never joined to reply text.
+  - **Store.** A trace update that changes nothing (a clear with nothing to drop) now leaves the message alone instead of copying it.
+  - Removed: `SubagentTraceBook.dropTail` and `appendSubagentLineText` (the flat-text rules), and the trailing newline the sub-agent loop streamed after each turn (it only separated turns in the flat text, and would now be a blank step).
+  - Not done here, on purpose: the size limits of plan §3.5 (tool caps belong to Phase 2; the step cap is decision D3) and `flattenSteps` (nothing needs it yet; `/dump` does not print traces).
+  - Verification:
+    - `tsc --noEmit` and ESLint clean.
+    - `subagent-steps` (new, 28 tests), `subagent-traces` (33, with a real database round trip of steps and of a legacy trace), `chat-store` (132), `sse-routing` (62), `subagent-text-buffer` (15) and `message-memo` pass.
+    - Full suite on Node 22: the same 31 suites fail as on the committed code; 2,475 tests pass.
+    - Full suite on Node 26.15.0, compared test by test with the commit before (same `node_modules`): no new failures. The suites that open SQLite fail in both, because `better-sqlite3` is still built for Node 22. Six sub-agent suites that could not load on Node 22 pass: `subagent-output`, `subagent-compaction-history`, `subagent-repeat-calls`, `subagent-working-directory`, `subagent-context-limit`, `subagent-failure-reporting`.
+    - The real sub-agent loop was run outside Jest (`tsx`, fake Ollama server, a real `SubagentTraceBook`): reasoning then reply, a mid-stream failure and re-issue, and a multi-turn agent whose second turn fails all saved the expected steps.
+    - `subagent-transient-retry` ran on Node 26: 68 of 69 pass, including the new turn checks; the failure is C-058's context-usage test, which fails the same way on the commit before.
+    - After `better-sqlite3` was rebuilt for Node 26: `subagent-traces-route` (7, the real chat and compact routes), `subagent-traces` and `subagent-log-migration` pass, 54 tests. The route suite's event filter now skips SSE frames with no event name (it had never loaded before).
+    - Not run: a browser check (C-060).
 - 2026-12-14: replies no longer lose the words "thought", "final", "analysis" and "commentary"; special-token stripping becomes a setting
   - Files:
     - new: `src/services/specialTokenSetting.ts`, `tests/special-token-setting.test.mjs`;

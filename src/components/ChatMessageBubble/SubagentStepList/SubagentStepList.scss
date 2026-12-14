@@ -1,0 +1,49 @@
+// ================================================================
+//  Component: SubagentStepList
+// ================================================================
+
+.subagent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-primary);
+
+  &-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    & + & {
+      border-top: 1px solid var(--border-subagent-toggle);
+      padding-top: 6px;
+    }
+  }
+
+  &-turn-heading {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  &-plain {
+    white-space: pre-wrap;
+  }
+
+  // The agent's own lines: progress, retries, warnings.
+  &-notice {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+    color: var(--text-secondary);
+
+    &-warning {
+      color: var(--color-warning);
+    }
+
+    &-error {
+      color: var(--color-error);
+    }
+  }
+}

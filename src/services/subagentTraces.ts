@@ -1,5 +1,5 @@
 /**
- * The server's copy of what the sub-agents of each `run_subagents` call printed.
+ * The server's copy of what the sub-agents of each `run_subagents` call did.
  *
  * WHY IT EXISTS. While a batch runs, the page shows each agent's output live
  * (the `subagent_*` SSE events). The page's copy goes away when the turn ends —
@@ -13,58 +13,80 @@
  * 9, or in two calls of one assistant message); keyed by the agent id alone they
  * all landed in one bucket. A call's agents live only inside that call.
  *
- * THE TEXT RULES are the client's, exactly. The page builds its bubble with
- * `appendSubagentLineText` (a newline BETWEEN two lines, none before the first)
- * and appends streamed chunks raw. The clear that drops a failed turn's output
- * REPLACES the page's text with this copy, so the two have to hold the same
- * characters in the same order at every point.
+ * THE STEP RULES are the page's, exactly: both apply every write through
+ * `applySubagentStepEvent` (src/services/subagentSteps.ts), and the events the
+ * route sends carry the turn this book resolved, so the trace the user watched
+ * is the trace that is saved.
  */
 
-import type { SubagentTrace } from '@/services/adapters/llmAdapter';
+import type { SubagentStep, SubagentTrace } from '@/services/adapters/llmAdapter';
 
-import { appendSubagentLineText } from '@/tools/toolOutput';
+import {
+  applySubagentStepEvent,
+  lastTurnOf,
+  type SubagentChunkKind,
+} from '@/services/subagentSteps';
 
 export class SubagentTraceBook {
-  /** call id → agent id → text. `Map` keeps first-write order, which is the order shown. */
-  private readonly calls = new Map<string, Map<string, string>>();
+  /** call id → agent id → steps. `Map` keeps first-write order, which is the order shown. */
+  private readonly calls = new Map<string, Map<string, SubagentStep[]>>();
 
-  /** One logical line of an agent's own output. */
-  appendLine(callId: string, agentId: string, line: string): void {
+  /**
+   * One logical line of an agent's own output, as a notice. Returns the turn it
+   * was filed under (the line's own, or the agent's latest when it has none),
+   * so the event the page receives names the same turn.
+   */
+  appendLine(callId: string, agentId: string, line: string, turn?: number): number {
     const agents = this.agentsOf(callId);
-    agents.set(agentId, appendSubagentLineText(agents.get(agentId) ?? '', line));
+    const steps = agents.get(agentId) ?? [];
+    const resolved = turn ?? lastTurnOf(steps);
+    agents.set(
+      agentId,
+      applySubagentStepEvent(steps, { kind: 'line', turn: resolved, text: line })
+    );
+    return resolved;
   }
 
-  /** Streamed model text (thinking or content), appended raw. */
-  appendChunk(callId: string, agentId: string, text: string): void {
+  /** Streamed model text (thinking or content). Returns the turn it was filed under. */
+  appendChunk(
+    callId: string,
+    agentId: string,
+    type: SubagentChunkKind,
+    text: string,
+    turn?: number
+  ): number {
     const agents = this.agentsOf(callId);
-    agents.set(agentId, (agents.get(agentId) ?? '') + text);
+    const steps = agents.get(agentId) ?? [];
+    const resolved = turn ?? lastTurnOf(steps);
+    agents.set(
+      agentId,
+      applySubagentStepEvent(steps, { kind: 'chunk', type, turn: resolved, text })
+    );
+    return resolved;
   }
 
   /**
-   * Drop the last `dropChars` characters of an agent's text: the turn that
-   * failed with a transient provider error and is being re-issued streamed
-   * exactly that much, and the re-issue streams it again. Earlier turns of the
-   * same agent are kept.
-   *
-   * Returns the text that remains, or `null` when nothing changed (nothing to
-   * drop, or the agent has no text) — the caller then sends no event, because a
-   * no-op replacement would still rewrite the page's bubble with this copy.
-   * An agent whose text is dropped entirely is removed.
+   * Drop the thinking and text a failed turn streamed (its notices stay).
+   * Returns whether anything was dropped — when nothing was, the caller sends
+   * no event. An agent left with no steps at all is removed.
    */
-  dropTail(callId: string, agentId: string, dropChars: number): string | null {
+  dropTurn(callId: string, agentId: string, turn: number): boolean {
     const agents = this.calls.get(callId);
-    if (!agents) return null;
-    const current = agents.get(agentId) ?? '';
-    const drop = Math.max(0, Number.isFinite(dropChars) ? dropChars : 0);
-    if (drop === 0) return null;
-    const remaining = current.slice(0, Math.max(0, current.length - drop));
-    if (remaining === current) return null;
-    if (remaining) {
-      agents.set(agentId, remaining);
+    const steps = agents?.get(agentId);
+    if (!agents || !steps) return false;
+    const next = applySubagentStepEvent(steps, { kind: 'dropTurn', turn });
+    if (next === steps) return false;
+    if (next.length > 0) {
+      agents.set(agentId, next);
     } else {
       agents.delete(agentId);
     }
-    return remaining;
+    return true;
+  }
+
+  /** The latest turn an agent has written in, or 0. */
+  latestTurn(callId: string, agentId: string): number {
+    return lastTurnOf(this.calls.get(callId)?.get(agentId) ?? []);
   }
 
   /** The traces of one call, in the order the agents first wrote. The call is forgotten. */
@@ -72,10 +94,10 @@ export class SubagentTraceBook {
     const agents = this.calls.get(callId);
     this.calls.delete(callId);
     if (!agents) return [];
-    return [...agents].map(([agentId, content]) => ({ agentId, content }));
+    return [...agents].map(([agentId, steps]) => ({ agentId, steps }));
   }
 
-  private agentsOf(callId: string): Map<string, string> {
+  private agentsOf(callId: string): Map<string, SubagentStep[]> {
     let agents = this.calls.get(callId);
     if (!agents) {
       agents = new Map();
