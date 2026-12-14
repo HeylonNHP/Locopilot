@@ -692,6 +692,15 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   - (5) Switch the setting off, chat with a model that leaks tokens (the `beam` model did once), and check the next turn is accepted and answered normally.
 - **Needs:** Node 24 for (1); a browser and a provider for (2) and (A).
 
+### C-062 — Sub-agent bubbles, Phase 3 (final report): what was not run
+
+- **Status:** Not verified (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 3.
+- **Claim:** when a sub-agent finishes with text, its trace ends with a highlighted "Final report" (open, with a copy button) and every turn above folds to one summary line; a running, failed, stopped or empty agent is drawn unfolded.
+- **Verified here (Node 26.15.0):** type check, ESLint, Prettier; the real sub-agent loop marks the right turn in the normal, re-issued and empty-last-turn cases and marks nothing for a failed agent or a stopped batch; the real chat route saves `finalTurn` equal to the live `subagent_final` event; the store, routing, trace book and summary tests.
+- **Not run:** nothing was looked at in a browser. In particular not checked: the copy button inside the trace; how the folded lines and the report look in the light and dark themes; where the trace box is scrolled when it folds (the box stays at its bottom and the fold does not scroll it again, so a report taller than the box probably opens at its END, not its start; the scroll is Phase 4); that a long summary line wraps rather than overflows.
+- **How to confirm:** in the app, run a `run_subagents` batch of two agents that search the web. While they run, the traces are unfolded. When each finishes, its turns fold to lines such as "Turn 1 · reasoning · 2 tool calls (web_search, fetch_url)" and its answer shows as "Final report" with its FIRST lines visible (not only its last); a click on a line opens that turn; "Copy" puts the report's markdown on the clipboard. Reload the conversation: the same. Stop a batch mid-way: the stopped agent is not folded and has no report. An older conversation (traces saved before this change) is drawn unfolded.
+- **Needs:** a browser and a configured provider.
+
 ### C-061 — Sub-agent bubbles, Phase 2 (tool cards): what was not run
 
 - **Status:** Not verified (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 2.

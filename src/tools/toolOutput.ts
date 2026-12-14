@@ -52,6 +52,12 @@ export interface ToolOutputSink {
   /** Optional: the tool of that card finished; `result.text` is what the agent's model read. */
   finishAgentTool?(agentId: string, nestedCallId: string, result: SubagentToolResult): void;
   /**
+   * Optional: the agent finished, and `turn` is the turn whose text is the
+   * report it returned (Phase 3). Not called for an agent that was stopped or
+   * returned no text.
+   */
+  markAgentFinal?(agentId: string, turn: number): void;
+  /**
    * Optional: called with raw LLM token chunks during a sub-agent turn so
    * callers (e.g. the web SSE route) can stream thinking/content live.
    * The default terminal sink ignores this — it only shows finalised output.

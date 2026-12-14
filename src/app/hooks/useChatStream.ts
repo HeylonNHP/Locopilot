@@ -312,7 +312,8 @@ export function useChatStream(
         if (
           action.type === 'SUBAGENT_OUTPUT' ||
           action.type === 'SUBAGENT_TOOL_CALL' ||
-          action.type === 'SUBAGENT_TOOL_RESULT'
+          action.type === 'SUBAGENT_TOOL_RESULT' ||
+          action.type === 'SUBAGENT_FINAL'
         ) {
           subagentText.flushAgent(owner, action.toolCallId, action.agentId);
         }

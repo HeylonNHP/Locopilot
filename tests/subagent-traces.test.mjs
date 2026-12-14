@@ -98,6 +98,33 @@ const chatter = (count, label = 'm') =>
     content: `Message ${index + 1}.\n${lines(`${label}${index}`, 14)}`,
   }));
 
+describe('SubagentTraceBook: the final report’s turn (Phase 3)', () => {
+  test('a marked agent’s trace carries finalTurn; an unmarked one does not', () => {
+    const book = new SubagentTraceBook();
+    book.appendChunk('c', 'a', 'content', 'REPORT', 2);
+    book.appendChunk('c', 'b', 'content', 'NOT DONE', 1);
+    expect(book.markFinal('c', 'a', 2)).toBe(true);
+    const traces = book.take('c');
+    expect(traces[0]).toStrictEqual({ agentId: 'a', steps: textSteps('REPORT', 2), finalTurn: 2 });
+    expect(traces[1]).not.toHaveProperty('finalTurn');
+  });
+
+  test('an agent that wrote nothing cannot be marked', () => {
+    const book = new SubagentTraceBook();
+    expect(book.markFinal('c', 'ghost', 1)).toBe(false);
+    expect(book.take('c')).toStrictEqual([]);
+  });
+
+  test('take forgets the mark with the trace', () => {
+    const book = new SubagentTraceBook();
+    book.appendChunk('c', 'a', 'content', 'X', 1);
+    book.markFinal('c', 'a', 1);
+    book.take('c');
+    book.appendChunk('c', 'a', 'content', 'Y', 1);
+    expect(book.take('c')[0]).not.toHaveProperty('finalTurn');
+  });
+});
+
 describe('SubagentTraceBook: the server’s copy, per call', () => {
   test('an agent id reused in another call is a trace of its own', () => {
     const book = new SubagentTraceBook();

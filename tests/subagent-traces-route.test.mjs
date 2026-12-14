@@ -281,6 +281,23 @@ describe('a turn that calls run_subagents', () => {
     expect(tool.subagentTraces[0].steps).toStrictEqual(live);
   });
 
+  test('the saved trace marks the turn of the final report, as the live event did (Phase 3)', () => {
+    const callId = events.find(([event]) => event === 'tool_call')?.[1]?.toolCallId;
+    const finals = events.filter(([event]) => event === 'subagent_final');
+    expect(finals).toHaveLength(1);
+    expect(finals[0][1]).toMatchObject({ toolCallId: callId, agentId: 'researcher' });
+    const trace = saved.find((message) => message.role === 'tool').subagentTraces[0];
+    expect(trace.finalTurn).toBe(finals[0][1].turn);
+    // The marked turn is the one whose text is the report the parent read.
+    const reportText = trace.steps
+      .filter((step) => step.kind === 'text' && step.turn === trace.finalTurn)
+      .map((step) => step.text)
+      .join('');
+    expect(reportText).toContain(SUBAGENT_TEXT);
+    // Turn 1 called read_file, so the report is a LATER turn.
+    expect(trace.finalTurn).toBeGreaterThan(1);
+  });
+
   test('the saved order is user, call, result, answer — no separate log row', () => {
     expect(saved.map((message) => message.role)).toStrictEqual([
       'user',
@@ -335,6 +352,8 @@ describe('a manual /compact after that turn', () => {
     const events = await runTurn();
     const sessionId = events.find(([event]) => event === 'session_created')?.[1]?.sessionId;
     const turn = loadSessionMessages(sessionId);
+    const finalTurn = turn.find((message) => message.role === 'tool').subagentTraces[0].finalTurn;
+    expect(finalTurn).toBeGreaterThan(0);
 
     // Older chatter first, so the sub-agent turn is the RECENT part that is kept.
     const older = Array.from({ length: 14 }, (_, i) => ({
@@ -362,6 +381,8 @@ describe('a manual /compact after that turn', () => {
     const tool = after.find((message) => message.role === 'tool');
     expect(tool?.subagentTraces?.[0]?.agentId).toBe('researcher');
     expect(replyTextOf(tool?.subagentTraces?.[0])).toContain(SUBAGENT_TEXT);
+    // The final report's mark survives the compaction (Phase 3).
+    expect(tool?.subagentTraces?.[0]?.finalTurn).toBe(finalTurn);
     // The conversation still ends with the model's own answer, not with a log.
     expect(after.at(-1)).toMatchObject({ role: 'assistant', content: FINAL_TEXT });
     // And the compacted history the page receives carries the same trace.
@@ -381,6 +402,8 @@ describe('auto-compaction in the middle of a later turn', () => {
     const first = await runTurn();
     const sessionId = first.find(([event]) => event === 'session_created')?.[1]?.sessionId;
     const turn = loadSessionMessages(sessionId);
+    const finalTurn = turn.find((message) => message.role === 'tool').subagentTraces[0].finalTurn;
+    expect(finalTurn).toBeGreaterThan(0);
 
     // About 7,500 tokens of older chatter in an 8,192-token window crosses the
     // compaction trigger before the next model call.
@@ -401,6 +424,8 @@ describe('auto-compaction in the middle of a later turn', () => {
     const after = loadSessionMessages(sessionId);
     const tool = after.find((message) => message.role === 'tool');
     expect(replyTextOf(tool?.subagentTraces?.[0])).toContain(SUBAGENT_TEXT);
+    // The final report's mark survives the automatic compaction (Phase 3).
+    expect(tool?.subagentTraces?.[0]?.finalTurn).toBe(finalTurn);
     expect(after.at(-1)).toMatchObject({ role: 'assistant', content: FINAL_TEXT });
   }, 60_000);
 });

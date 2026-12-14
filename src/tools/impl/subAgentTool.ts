@@ -404,6 +404,9 @@ export function withAgentTurn(base: ToolOutputSink, currentTurn: () => number): 
     sink.finishAgentTool = (agentId, nestedCallId, result) =>
       base.finishAgentTool?.(agentId, nestedCallId, result);
   }
+  if (base.markAgentFinal) {
+    sink.markAgentFinal = (agentId, turn) => base.markAgentFinal?.(agentId, turn);
+  }
   if (base.writeAgentChunk) {
     sink.writeAgentChunk = (agentId, type, text) =>
       base.writeAgentChunk?.(agentId, type, text, currentTurn());
@@ -1284,6 +1287,9 @@ async function runSingleAgent(
   });
 
   let finalContent = '';
+  // The turn whose text is `finalContent`: the last turn with text, which is
+  // not always the last turn (an empty final reply keeps an earlier one).
+  let finalTurn: number | undefined;
   const repeatCalls = new RepeatCallGuard();
   // How many times this sub-agent's own auto-compaction has fired. Surfaced
   // in the post-compaction notice so the model can adapt when it repeatedly
@@ -1760,6 +1766,7 @@ async function runSingleAgent(
 
       if (assistantMessage.content.trim().length > 0) {
         finalContent = assistantMessage.content.trim();
+        finalTurn = turn;
       }
 
       if (!assistantMessage.tool_calls || assistantMessage.tool_calls.length === 0) {
@@ -1921,6 +1928,12 @@ async function runSingleAgent(
       }
       messages.push(assistantMessage, ...toolResults);
       reportContext(usedAfterTurn);
+    }
+    // The trace marks the turn the report came from, so the page can show it
+    // as the final report. Only an agent that FINISHED has one: a stopped
+    // batch, or an agent that returned no text, keeps its trace unmarked.
+    if (finalContent && finalTurn !== undefined && !isInterruptOrAbort(signal)) {
+      output.markAgentFinal?.(agent.id, finalTurn);
     }
     return finalContent;
   } catch (err) {

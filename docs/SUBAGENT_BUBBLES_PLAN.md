@@ -5,7 +5,8 @@ Status (2026-12-14):
 - **Phase 0 done.** See its "Outcome" note below and the CHANGELOG entry of the same date.
 - **Phase 1 done** (not yet checked in a browser: CONFIRMATIONS C-060). See its "Outcome" note below.
 - **Phase 2 done** (not yet checked in a browser, size not measured: C-061). See its "Outcome" note below.
-- **Phases 3–5 not started.**
+- **Phase 3 done** (not yet checked in a browser: C-062). See its "Outcome" note below.
+- **Phases 4–5 not started.**
 - **D1 decided (2026-12-14): steps only**, no flat `content` saved alongside.
 - **D5 decided (2026-12-14): the limits are DISPLAY limits, and the full text is saved in the trace.** A tool card shows the first 2,000 characters of a result, the first 4,000 of its arguments and the last 8,000 of its progress, each with a "Show all (N characters)" control that expands it in place. Nothing is cut when the trace is saved, so the full text is always there to show. The owner chose this over a separate table loaded on click, accepting that a conversation's saved traces (and what the page loads when it opens) grow with everything its sub-agents read. This replaces the preview-only saving in 3.5.
 
@@ -523,6 +524,15 @@ and the turns are visible.
   - the empty-last-turn edge case;
   - an interrupted batch (traces kept, no final);
   - a failed agent.
+
+**Outcome (2026-12-14):**
+
+1. **Done, with these deviations:**
+   - **The sink method is `markAgentFinal`**, called once at the end of `runSingleAgent` and only for an agent that finished with text; the book's `markFinal` refuses an agent with no trace, so the event is sent only when the mark was recorded.
+   - **Every turn folds, the report's turn included**: the report's TEXT is pulled out and drawn last; the rest of that turn (its reasoning, tool cards, notices) stays behind its fold. The plan said "earlier turns"; a later empty turn (the empty-last-turn case) folds too.
+   - **A failed agent is drawn unfolded** rather than with a separate prominent error block: its "Sub-agent stopped" line is already a red notice (Phase 2 tones) and stays in view because nothing folds.
+   - **The summary line** is `summariseTurn` (`src/app/lib/subagentTurnSummary.ts`): reasoning, text, tool calls with their names and failures, and notices by tone.
+2. **Not done, on purpose:** stick-to-bottom scrolling, a taller box (D4) and measuring a large trace (Phase 4); `/dump` (D2).
 
 ### Phase 4: rendering performance and polish
 

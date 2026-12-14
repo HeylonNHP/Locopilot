@@ -109,6 +109,8 @@ export interface SseEventPayloadMap {
     name: string;
     arguments: string;
   };
+  /** A sub-agent finished; `turn` is the turn whose text is its final report (Phase 3). */
+  subagent_final: { toolCallId: string; agentId: string; turn: number };
   /** The tool of that card finished. `result.text` is the full text the agent's model read. */
   subagent_tool_result: {
     toolCallId: string;

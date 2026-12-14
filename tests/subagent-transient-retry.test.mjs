@@ -245,6 +245,40 @@ function respondWithMultiTurn({ firstTurnText, failedTurnText, finalTexts }) {
 }
 
 /**
+ * Answer a run whose LAST turn is empty: request 1 streams `firstTurnText`
+ * and asks for a tool; every later request answers with NO text and no tool
+ * call. The empty-response recovery retries, then accepts the empty reply, so
+ * the agent's report is the text of its FIRST turn (Phase 3 edge case).
+ */
+function respondWithTextThenEmpty(firstTurnText) {
+  return (index, res) => {
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+    const message =
+      index === 1
+        ? {
+            role: 'assistant',
+            content: firstTurnText,
+            tool_calls: [{ id: 'call_1', function: { name: 'noop_tool', arguments: {} } }],
+          }
+        : { role: 'assistant', content: '' };
+    res.write(`${JSON.stringify({ message, done: false })}\n`);
+    res.write(`${JSON.stringify({ done: true })}\n`);
+    res.end();
+  };
+}
+
+/**
+ * Answer a run that writes text in its FIRST turn (and asks for a tool), then
+ * fails for good: every later request is an HTTP `status` error. The agent has
+ * text but did not finish, so it must not get a final report (Phase 3).
+ */
+function respondWithTextThenError(firstTurnText, status) {
+  const text = respondWithTextThenEmpty(firstTurnText);
+  const error = respondWithError(status, { error: 'the turn failed for good' });
+  return (index, res) => (index === 1 ? text(index, res) : error(index, res));
+}
+
+/**
  * Answer a MULTI-TURN run whose SECOND turn fails with a gateway 500 BEFORE
  * it streamed anything:
  *
@@ -417,6 +451,15 @@ function createSink(options = {}) {
     finishAgentTool(agentId, nestedCallId, result) {
       events.push({ kind: 'toolFinish', agentId, nestedCallId, result });
       apply(agentId, { kind: 'toolResult', callId: nestedCallId, result });
+    },
+    markAgentFinal(agentId, turn) {
+      events.push({ kind: 'final', agentId, turn });
+    },
+    /** The turns marked as the agent's final report (Phase 3), in order. */
+    finalsOf(agentId) {
+      return events
+        .filter((event) => event.kind === 'final' && event.agentId === agentId)
+        .map((event) => event.turn);
     },
     writeAgentChunk(agentId, type, text, turn) {
       const chunk = { agentId, type, text, turn };
@@ -955,6 +998,123 @@ describe('the sub-agent transient-failure retry', () => {
     });
   });
 
+  describe('the agent’s final report is marked with its turn (Phase 3)', () => {
+    /** The text of one turn's text steps, as the page would draw the report. */
+    const textOfTurn = (steps, turn) =>
+      steps
+        .filter((step) => step.kind === 'text' && step.turn === turn)
+        .map((step) => step.text)
+        .join('');
+
+    test('a one-turn agent: its only turn is the report', async () => {
+      const provider = await startFakeProvider(respondWithOk('ONE-TURN-REPORT'));
+      try {
+        const run = await runSubAgent(provider);
+        expect(run.sink.finalsOf('retry-agent')).toStrictEqual([1]);
+        expect(textOfTurn(run.sink.stepsOf('retry-agent'), 1)).toBe('ONE-TURN-REPORT');
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test('a multi-turn agent with a re-issued turn: the LAST turn is the report, marked once', async () => {
+      const provider = await startFakeProvider(
+        respondWithMultiTurn({
+          firstTurnText: 'TURN-ONE-TEXT',
+          failedTurnText: 'TURN-TWO-TEXT',
+          finalTexts: ['DONE'],
+        })
+      );
+      try {
+        const run = await runSubAgent(provider);
+        // Turn 2 died and was re-issued as turn 3, which wrote the report.
+        expect(run.sink.finalsOf('retry-agent')).toStrictEqual([3]);
+        expect(textOfTurn(run.sink.stepsOf('retry-agent'), 3)).toBe('DONE');
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test('the mark comes after everything else the agent wrote', async () => {
+      const provider = await startFakeProvider(respondWithOk('LAST'));
+      try {
+        const run = await runSubAgent(provider);
+        expect(run.sink.events.at(-1)).toMatchObject({ kind: 'final', turn: 1 });
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test('an empty last turn: the EARLIER turn whose text was returned is the report', async () => {
+      const provider = await startFakeProvider(respondWithTextThenEmpty('EARLY-REPORT'));
+      try {
+        const run = await runSubAgent(provider);
+        expect(run.result.content).toContain('EARLY-REPORT');
+        expect(run.sink.finalsOf('retry-agent')).toStrictEqual([1]);
+        // The later (empty) turns exist; the mark still names turn 1.
+        expect(provider.requests).toBeGreaterThan(1);
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test('a failed agent (no text) is not marked', async () => {
+      const provider = await startFakeProvider(
+        respondWithError(500, { error: 'upstream gateway exploded' })
+      );
+      try {
+        const run = await runSubAgent(provider);
+        expect(run.result.content).toMatch(/returned NO summary/);
+        expect(run.sink.finalsOf('retry-agent')).toStrictEqual([]);
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test.each([
+      ['a transient 500, retries exhausted', 500],
+      ['a 400 that is not retried', 400],
+    ])('an agent that wrote text and then failed (%s) is not marked', async (_name, status) => {
+      const provider = await startFakeProvider(respondWithTextThenError('PROGRESS-NOTE', status));
+      try {
+        const run = await runSubAgent(provider);
+        expect(run.result.content).toMatch(/returned NO summary/);
+        expect(run.sink.liveText('retry-agent')).toContain('PROGRESS-NOTE');
+        expect(run.sink.finalsOf('retry-agent')).toStrictEqual([]);
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test('a stopped batch is not marked, and keeps its trace', async () => {
+      // Turn 1 writes text and asks for a tool; the stop lands while the tool
+      // runs, so the agent has text but did not finish.
+      const provider = await startFakeProvider(respondWithTextThenEmpty('BEFORE-THE-STOP'));
+      const controller = new AbortController();
+      const sink = createSink();
+      const start = sink.startAgentTool;
+      sink.startAgentTool = (...args) => {
+        start(...args);
+        controller.abort();
+      };
+      try {
+        await new SubAgentTool()
+          .execute(
+            { agents: [{ id: 'retry-agent', prompt: 'Report what you found.' }] },
+            undefined,
+            sink,
+            buildContext(provider.baseUrl),
+            controller.signal
+          )
+          .catch(() => {});
+        expect(sink.finalsOf('retry-agent')).toStrictEqual([]);
+        expect(sink.liveText('retry-agent')).toContain('BEFORE-THE-STOP');
+      } finally {
+        await provider.close();
+      }
+    });
+  });
+
   describe('the turn stamp forwards every optional sink method', () => {
     test('a wrapped sink keeps each method the base has, stamped with the turn', () => {
       const calls = [];
@@ -967,6 +1127,7 @@ describe('the sub-agent transient-failure retry', () => {
         clearAgentContent: (...args) => calls.push(['clear', ...args]),
         startAgentTool: (...args) => calls.push(['start', ...args]),
         finishAgentTool: (...args) => calls.push(['finish', ...args]),
+        markAgentFinal: (...args) => calls.push(['final', ...args]),
         reportTps: (...args) => calls.push(['tps', ...args]),
         reportAgentContext: (...args) => calls.push(['context', ...args]),
       };
@@ -975,10 +1136,12 @@ describe('the sub-agent transient-failure retry', () => {
       sink.writeAgentLine('a', 'x', undefined, { tone: 'warning', nestedCallId: '4.0' });
       sink.startAgentTool('a', '4.0', 'web_search', '{}');
       sink.finishAgentTool('a', '4.0', { text: 'r', isError: false });
+      sink.markAgentFinal('a', 3);
       expect(calls).toStrictEqual([
         ['line', 'a', 'x', 4, { tone: 'warning', nestedCallId: '4.0' }],
         ['start', 'a', '4.0', 'web_search', '{}', 4],
         ['finish', 'a', '4.0', { text: 'r', isError: false }],
+        ['final', 'a', 3],
       ]);
     });
 

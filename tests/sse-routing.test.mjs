@@ -218,6 +218,23 @@ describe('sub-agent events', () => {
     expect(actions.map((action) => action.type)).toStrictEqual(['SET_ACTIVE_SUBAGENT']);
   });
 
+  test('subagent_final marks the report’s turn; a malformed turn marks nothing (Phase 3)', () => {
+    expect(
+      actionsFor('subagent_final', { toolCallId: 'call-1', agentId: 'research', turn: 3 })
+    ).toStrictEqual([
+      {
+        type: 'SUBAGENT_FINAL',
+        toolCallId: 'call-1',
+        agentId: 'research',
+        turn: 3,
+        targetSessionId: 7,
+      },
+    ]);
+    expect(
+      actionsFor('subagent_final', { toolCallId: 'call-1', agentId: 'research', turn: 'x' })
+    ).toStrictEqual([]);
+  });
+
   test('subagent_tool_result sets the result; a malformed one is ignored', () => {
     const [good] = actionsFor('subagent_tool_result', {
       toolCallId: 'call-1',

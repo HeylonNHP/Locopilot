@@ -1,3 +1,22 @@
+- 2026-12-14: sub-agent bubbles, Phase 3 — the final report (`docs/SUBAGENT_BUBBLES_PLAN.md`)
+  - Files:
+    - new: `src/app/lib/subagentTurnSummary.ts`, `tests/subagent-turn-summary.test.mjs`;
+    - code: `src/tools/impl/subAgentTool.ts`, `src/tools/toolOutput.ts` (`markAgentFinal`), `src/services/subagentTraces.ts` (`markFinal`), `src/app/api/chat/route.ts`, `src/types/sse.ts`, `src/services/sseNames.ts`, `src/app/lib/sseRouting.ts`, `src/app/lib/chatStore.ts` (`SUBAGENT_FINAL`), `src/app/hooks/useChatStream.ts`, `SubagentStepList` (`.tsx`, `.scss`), `SubagentTraceBubble.tsx`, `ToolMessageBubble.tsx`;
+    - tests: `subagent-transient-retry`, `subagent-traces`, `subagent-traces-route`, `chat-store`, `sse-routing`;
+    - docs: `CLAUDE.md`, `CONFIRMATIONS.md` (C-062), the plan.
+  - What changes for the user: when a sub-agent finishes, its answer is drawn at the bottom of its trace as a highlighted "Final report", open, with a copy button. Every turn above it folds to one line that says what it holds ("Turn 2 · reasoning · 2 tool calls (web_search, fetch_url), 1 failed · 1 warning"); a click opens it. The report's own turn keeps its reasoning and tool cards behind its fold. An agent that is still running, failed, was stopped or returned no text has no report and is drawn unfolded, as before, so its "Sub-agent stopped" line stays in view.
+  - **Which turn is the report.** The loop records the turn whose text it returns (`finalTurn`, set where `finalContent` is set), so an empty last reply that falls back to an earlier turn's text marks that earlier turn. It marks only an agent that FINISHED with text: not a stopped batch, not one that returned nothing. The mark is `finalTurn` on the saved trace (the field existed since Phase 1; loading and validation already kept it) and the new `subagent_final` event live, both applied to the trace's own record, never guessed from position.
+  - Traces saved before this change have no `finalTurn` and are drawn unfolded.
+  - Folding is also the first rendering saving: a folded turn draws none of its steps.
+  - Not done here: Phase 4 (stick-to-bottom scrolling, a taller or resizable box, measuring a large trace), `/dump` (D2).
+  - Verification:
+    - `tsc --noEmit`, ESLint and Prettier clean on every changed file.
+    - The real sub-agent loop (`subagent-transient-retry`): a one-turn agent is marked turn 1; a multi-turn agent whose turn 2 died and was re-issued is marked turn 3, once, as the last thing it writes; an empty last reply marks the earlier turn whose text was returned; a failed agent and a stopped batch are not marked (the stopped one keeps its trace); the turn stamp forwards `markAgentFinal`.
+    - The real chat route (`subagent-traces-route`): one `subagent_final` event, the saved trace's `finalTurn` equals it, and that turn's text is the report.
+    - Store, routing, trace book and turn summary tests; the replayed turn in `chat-store` now carries a final mark.
+    - Also pinned: an agent that wrote text and then failed for good (a 500 after the retries, or a 400) is not marked; `finalTurn` survives a manual `/compact` and an automatic compaction (route tests).
+    - Full suite: 2,935 passed, 46 failed, 2 skipped. The failing suites are the known ones (C-058's test, plus browser, shell and file-path suites), plus `session-order` and `session-title-push`, which failed only to DELETE their temporary folder (Windows `EPERM` while the parallel run held a file) and pass alone (18 of 18).
+    - Not run: a browser check (C-062).
 - 2026-12-14: sub-agent bubbles, Phase 2 — a tool a sub-agent runs is a card in its trace (`docs/SUBAGENT_BUBBLES_PLAN.md`)
   - Files:
     - new: `src/app/lib/clipText.ts`, `src/components/ChatMessageBubble/SubagentStepList/SubagentToolCard.tsx`, `.../ClippedText.tsx`, `tests/clip-text.test.mjs`;

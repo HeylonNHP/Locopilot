@@ -322,6 +322,23 @@ export function routeSseEvent(
       break;
     }
 
+    case 'subagent_final': {
+      // The agent finished: mark the turn of its report. A malformed turn
+      // marks nothing (the trace is then drawn without a final report).
+      const agentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
+      const finalTurn = turnOf(data.turn);
+      if (finalTurn !== undefined) {
+        actions.push({
+          type: 'SUBAGENT_FINAL',
+          toolCallId: typeof data.toolCallId === 'string' ? data.toolCallId : '',
+          agentId,
+          turn: finalTurn,
+          ...(targetSessionId === undefined ? {} : { targetSessionId }),
+        });
+      }
+      break;
+    }
+
     case 'subagent_tool_result': {
       const agentId = typeof data.agentId === 'string' ? data.agentId : '__subagent__';
       const result = toolResultOf(data.result);

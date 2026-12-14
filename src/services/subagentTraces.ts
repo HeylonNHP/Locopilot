@@ -35,6 +35,8 @@ import {
 export class SubagentTraceBook {
   /** call id → agent id → steps. `Map` keeps first-write order, which is the order shown. */
   private readonly calls = new Map<string, Map<string, SubagentStep[]>>();
+  /** call id → agent id → the turn of the agent's final report (Phase 3). */
+  private readonly finals = new Map<string, Map<string, number>>();
 
   /**
    * One logical line of an agent's own output: a notice, or a progress line of
@@ -145,6 +147,21 @@ export class SubagentTraceBook {
     return true;
   }
 
+  /**
+   * The agent finished, and `turn` produced its report. False (and nothing
+   * recorded) for an agent that wrote nothing: there is no trace to mark.
+   */
+  markFinal(callId: string, agentId: string, turn: number): boolean {
+    if (!this.calls.get(callId)?.has(agentId)) return false;
+    let agents = this.finals.get(callId);
+    if (!agents) {
+      agents = new Map();
+      this.finals.set(callId, agents);
+    }
+    agents.set(agentId, turn);
+    return true;
+  }
+
   /** The latest turn an agent has written in, or 0. */
   latestTurn(callId: string, agentId: string): number {
     return lastTurnOf(this.calls.get(callId)?.get(agentId) ?? []);
@@ -153,9 +170,14 @@ export class SubagentTraceBook {
   /** The traces of one call, in the order the agents first wrote. The call is forgotten. */
   take(callId: string): SubagentTrace[] {
     const agents = this.calls.get(callId);
+    const finals = this.finals.get(callId);
     this.calls.delete(callId);
+    this.finals.delete(callId);
     if (!agents) return [];
-    return [...agents].map(([agentId, steps]) => ({ agentId, steps }));
+    return [...agents].map(([agentId, steps]) => {
+      const finalTurn = finals?.get(agentId);
+      return finalTurn === undefined ? { agentId, steps } : { agentId, steps, finalTurn };
+    });
   }
 
   private agentsOf(callId: string): Map<string, SubagentStep[]> {

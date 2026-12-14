@@ -2761,6 +2761,14 @@ export async function POST(req: NextRequest): Promise<Response> {
                     dropTurn,
                   });
                 },
+                markAgentFinal(agentId: string, turn: number): void {
+                  // The turn whose text is the agent's report: the page draws
+                  // it as the final report and folds the turns before it.
+                  const cleanAgentId = traceAgentId(agentId);
+                  if (subagentTraces.markFinal(tc.id, cleanAgentId, turn)) {
+                    sendEvent('subagent_final', { toolCallId: tc.id, agentId: cleanAgentId, turn });
+                  }
+                },
                 reportTps(tps: number | null): void {
                   sendEvent('status', { phase: 'subagent', tps });
                 },

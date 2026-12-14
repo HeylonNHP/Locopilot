@@ -490,6 +490,17 @@ describe('tool cards in the store (Phase 2)', () => {
     ]);
   });
 
+  test('the final mark sets the trace’s finalTurn; a repeat or a stranger changes nothing (Phase 3)', () => {
+    const mark = (state, agentId, turn) =>
+      chatReducer(state, { type: 'SUBAGENT_FINAL', toolCallId: 'call-1', agentId, turn });
+    const before = toolCall(onCard(), '1.0');
+    const marked = mark(before, 'research', 2);
+    expect(tracesOf(marked)[0].finalTurn).toBe(2);
+    expect(steps(marked)).toBe(steps(before));
+    expect(mark(marked, 'research', 2).messages).toBe(marked.messages);
+    expect(mark(before, 'nobody', 2).messages).toBe(before.messages);
+  });
+
   test('a result for a card that does not exist leaves the messages untouched', () => {
     const state = toolCall(onCard(), '1.0');
     expect(toolResult(state, '9.9', 'x').messages).toBe(state.messages);
@@ -634,6 +645,7 @@ const TURN = [
     'subagent_output',
     { toolCallId: 'sub-1', agentId: 'researcher', message: '⚠ slow', turn: 2, tone: 'warning' },
   ],
+  ['subagent_final', { toolCallId: 'sub-1', agentId: 'researcher', turn: 2 }],
   // The result is applied at once, but streamed text is held for a moment: a
   // chunk that arrives AFTER the result card exists must still reach the live card.
   ['tool_result', { name: 'run_subagents', result: 'done', duration: 9, toolCallId: 'sub-1' }],

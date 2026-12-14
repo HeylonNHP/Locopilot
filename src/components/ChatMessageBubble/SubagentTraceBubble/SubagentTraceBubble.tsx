@@ -19,6 +19,8 @@ interface Props {
   contextUsage?: SubagentContextUsage | undefined;
   /** True on the live card of a running call; false on a saved result. */
   live: boolean;
+  /** The turn of the agent's final report, once it has one (Phase 3). */
+  finalTurn?: number | undefined;
 }
 
 /**
@@ -26,7 +28,14 @@ interface Props {
  * it streams. A trace with steps is drawn step by step; a legacy trace (flat
  * text only) is drawn as it always was.
  */
-export function SubagentTraceBubble({ agentId, steps, content, contextUsage, live }: Props) {
+export function SubagentTraceBubble({
+  agentId,
+  steps,
+  content,
+  contextUsage,
+  live,
+  finalTurn,
+}: Props) {
   const [subagentCollapsed, setSubagentCollapsed] = useState(false);
   const traceRef = useRef<HTMLDivElement>(null);
   const contextLabel = contextUsage ? describeSubagentContext(contextUsage) : null;
@@ -67,7 +76,7 @@ export function SubagentTraceBubble({ agentId, steps, content, contextUsage, liv
         {!subagentCollapsed && (
           <div ref={traceRef} className="bubble-subagent-scroll">
             {steps && steps.length > 0 ? (
-              <SubagentStepList steps={steps} live={live} />
+              <SubagentStepList steps={steps} live={live} finalTurn={finalTurn} />
             ) : (
               <pre className="bubble-subagent-log">{content || 'Waiting...'}</pre>
             )}

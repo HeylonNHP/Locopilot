@@ -518,6 +518,14 @@ export type ChatAction =
       targetSessionId?: number;
     }
   | {
+      type: 'SUBAGENT_FINAL';
+      toolCallId: string;
+      agentId: string;
+      /** The turn whose text is the agent's final report. */
+      turn: number;
+      targetSessionId?: number;
+    }
+  | {
       type: 'SUBAGENT_TOOL_RESULT';
       toolCallId: string;
       agentId: string;
@@ -1451,6 +1459,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           arguments: action.arguments,
           ...(action.turn === undefined ? {} : { turn: action.turn }),
         })
+      );
+    }
+    case 'SUBAGENT_FINAL': {
+      // The agent finished: the page draws that turn's text as the final
+      // report. An agent with no trace has nothing to mark, and a repeat of
+      // the same mark changes nothing.
+      return withSubagentTrace(
+        state,
+        action.targetSessionId,
+        action.toolCallId,
+        action.agentId,
+        (trace) => (trace.finalTurn === action.turn ? trace : { ...trace, finalTurn: action.turn }),
+        false
       );
     }
     case 'SUBAGENT_TOOL_RESULT': {
