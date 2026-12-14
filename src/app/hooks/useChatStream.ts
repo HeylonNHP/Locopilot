@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type ChatAction, type ChatMessage, useChat } from '@/app/lib/chatStore';
 import { retryBodyForSession, streamChatTurn } from '@/app/lib/chatTurn';
@@ -15,8 +15,9 @@ import {
   ownerOf,
   type StreamState,
 } from '@/app/lib/streamMachine';
+import { createSubagentTextBuffer, type PendingSubagentText } from '@/app/lib/subagentTextBuffer';
 import { type Attachment, langFromFilename } from '@/components/ChatInput';
-import { DEFAULT_SESSION_NAME } from '@/constants';
+import { DEFAULT_SESSION_NAME, SUBAGENT_TEXT_WINDOW_MS } from '@/constants';
 import {
   compactionSelectionToPair,
   inheritDefaultCompactionSelection,
@@ -30,29 +31,6 @@ const trace = (label: string, data?: Record<string, unknown>) => {
     console.warn(`[trace] ${label}`, data ?? {});
   }
 };
-
-/**
- * Sub-agent text that is still being coalesced before it is flushed to the
- * store. Keyed by session, tool call AND agent: the agent ids are names the
- * model picks ("researcher"), so two conversations running batches at once —
- * or two calls of one conversation — can use the same one, and text must never
- * be flushed into another call's trace.
- */
-interface PendingSubagentText {
-  toolCallId: string;
-  agentId: string;
-  sessionId: number | undefined;
-  text: string;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-function subagentBufferKey(
-  sessionId: number | undefined,
-  toolCallId: string,
-  agentId: string
-): string {
-  return `${sessionId ?? ''}\u0000${toolCallId}\u0000${agentId}`;
-}
 
 /** The error a failed turn shows, from whatever its stream threw. */
 function turnErrorMessage(err: unknown): string {
@@ -100,7 +78,6 @@ export function useChatStream(
   // failed) live in `streamMachine.ts` as pure functions over one state
   // object.
   const streamStateRef = useRef<StreamState>(createStreamState());
-  const subagentBufferRef = useRef<Map<string, PendingSubagentText>>(new Map());
 
   // ── Retry payloads, one per conversation ───────────────────────────────
   // A failed turn keeps the request it sent so the banner's Retry can send
@@ -197,10 +174,6 @@ export function useChatStream(
   /** Push a session's coalesced sub-agent text into the store. */
   const flushSubagentText = useCallback(
     (entry: PendingSubagentText) => {
-      if (entry.timer) clearTimeout(entry.timer);
-      subagentBufferRef.current.delete(
-        subagentBufferKey(entry.sessionId, entry.toolCallId, entry.agentId)
-      );
       dispatchOwned(
         {
           type: 'SUBAGENT_CHUNK',
@@ -213,6 +186,17 @@ export function useChatStream(
       );
     },
     [dispatchOwned]
+  );
+  // The buffer is created once; it reaches the current flush function
+  // through a ref, so it never holds a stale `dispatchOwned`.
+  const flushSubagentTextRef = useRef(flushSubagentText);
+  useEffect(() => {
+    flushSubagentTextRef.current = flushSubagentText;
+  }, [flushSubagentText]);
+  const [subagentText] = useState(() =>
+    createSubagentTextBuffer((pending) => flushSubagentTextRef.current(pending), {
+      windowMs: SUBAGENT_TEXT_WINDOW_MS,
+    })
   );
 
   const handleEvent = useCallback(
@@ -240,18 +224,7 @@ export function useChatStream(
           });
         }
         streamStateRef.current = migrateSessionKey(streamStateRef.current, realId);
-        for (const entry of subagentBufferRef.current.values()) {
-          if (entry.sessionId === NEW_SESSION_KEY || entry.sessionId === undefined) {
-            subagentBufferRef.current.delete(
-              subagentBufferKey(entry.sessionId, entry.toolCallId, entry.agentId)
-            );
-            entry.sessionId = realId;
-            subagentBufferRef.current.set(
-              subagentBufferKey(realId, entry.toolCallId, entry.agentId),
-              entry
-            );
-          }
-        }
+        subagentText.adoptSession(NEW_SESSION_KEY, realId);
         // The stored retry payload has to point at the session this turn was
         // saved to. It was sent without a session id — the server assigned
         // one just now — so a retry would otherwise make the server create a
@@ -331,6 +304,11 @@ export function useChatStream(
       }
 
       for (const action of outcome.actions) {
+        // A sub-agent's line must not overtake the text the server streamed
+        // before it: dispatch that agent's buffered text first.
+        if (action.type === 'SUBAGENT_OUTPUT') {
+          subagentText.flushAgent(owner, action.toolCallId, action.agentId);
+        }
         dispatchOwned(action, owner);
       }
 
@@ -345,34 +323,16 @@ export function useChatStream(
         // Dropping it loses nothing: the server's replacement content
         // already includes those characters (the server counted them when
         // it truncated its own bucket).
-        const key = subagentBufferKey(
+        subagentText.discardAgent(
           owner,
           outcome.clearedSubagent.toolCallId,
           outcome.clearedSubagent.agentId
         );
-        const pending = subagentBufferRef.current.get(key);
-        if (pending) {
-          if (pending.timer) clearTimeout(pending.timer);
-          subagentBufferRef.current.delete(key);
-        }
       }
 
       if (outcome.subagentChunk) {
         const { toolCallId, agentId, text, owner: chunkOwner } = outcome.subagentChunk;
-        const key = subagentBufferKey(chunkOwner, toolCallId, agentId);
-        let entry = subagentBufferRef.current.get(key);
-        if (entry) {
-          entry.text += text;
-          if (entry.timer) clearTimeout(entry.timer);
-        } else {
-          entry = { toolCallId, agentId, sessionId: chunkOwner, text, timer: null };
-          subagentBufferRef.current.set(key, entry);
-        }
-        // The timer reads the entry it was given, not a captured session id,
-        // so a placeholder entry that was re-pointed at its real session by
-        // `session_created` flushes into the real session.
-        const pendingEntry = entry;
-        pendingEntry.timer = setTimeout(() => flushSubagentText(pendingEntry), 50);
+        subagentText.append(chunkOwner, toolCallId, agentId, text);
       }
 
       if (outcome.clearRates) {
@@ -382,7 +342,7 @@ export function useChatStream(
         clearTpsReadout(owner);
       }
     },
-    [dispatch, dispatchOwned, clearTokenRates, clearTpsReadout, flushSubagentText, setRetryPayload]
+    [dispatch, dispatchOwned, clearTokenRates, clearTpsReadout, setRetryPayload, subagentText]
   );
 
   /**
@@ -399,11 +359,7 @@ export function useChatStream(
 
       // Flush the sub-agent text that is still coalescing, against the
       // session that owns it.
-      for (const entry of subagentBufferRef.current.values()) {
-        if (entry.sessionId === ownerId || entry.sessionId === undefined) {
-          flushSubagentText(entry);
-        }
-      }
+      subagentText.flushSession(ownerId);
 
       if (ownerId !== undefined) {
         abortControllersRef.current.delete(ownerId);
@@ -453,10 +409,10 @@ export function useChatStream(
       abortControllersRef,
       clearTokenRates,
       clearTpsReadout,
-      flushSubagentText,
       loadSessionMessages,
       loadSessions,
       setRetryPayload,
+      subagentText,
     ]
   );
 

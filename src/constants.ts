@@ -111,6 +111,13 @@ export const DEFAULT_SESSION_NAME = 'New chat';
  */
 export const BACKGROUND_UPDATE_INTERVAL_MS = 1000;
 
+/**
+ * How long a sub-agent's streamed text may wait before it is dispatched to the
+ * store (`src/app/lib/subagentTextBuffer.ts`). A FIXED window from the first
+ * piece, so an agent that never pauses still updates on screen this often.
+ */
+export const SUBAGENT_TEXT_WINDOW_MS = 50;
+
 // ── Stream & keepalive timeouts ────────────────────────────────────────────
 
 /** SSE keepalive interval for the chat stream. Emits a `: \n\n` comment. */

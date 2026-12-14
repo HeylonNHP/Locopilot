@@ -1,11 +1,12 @@
 'use client';
 import dynamic from 'next/dynamic';
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 
 import { type ChatMessage } from '@/app/lib/chatStore';
 
 import { CopyMarkdownButton } from './CopyMarkdownButton';
 import { MarkdownErrorBoundary } from './MarkdownErrorBoundary';
+import { ReasoningBlock } from './ReasoningBlock';
 import { SystemMessageBubble } from './SystemMessageBubble';
 import { ToolMessageBubble } from './ToolMessageBubble';
 import { UserMessageBubble } from './UserMessageBubble';
@@ -43,6 +44,8 @@ interface Props {
  */
 function ChatMessageBubble({ message, onDeletePrompt, canDelete, isDeletingPrompt }: Props) {
   const [showThinking, setShowThinking] = useState(false);
+  // Stable, so the memoised ReasoningBlock does not redraw on every chunk.
+  const toggleThinking = useCallback(() => setShowThinking((prev) => !prev), []);
   const hasThinking = Boolean(message.thinking?.trim());
   const hasContent = Boolean(message.content?.trim());
   // An assistant message that has no text, no reasoning, and no tool calls
@@ -102,40 +105,21 @@ function ChatMessageBubble({ message, onDeletePrompt, canDelete, isDeletingPromp
         <div className="bubble-ai-wrap">
           <CopyMarkdownButton content={message.content ?? ''} disabled={!hasContent} />
           {hasThinking && (
-            <div className="mb-4">
-              <button
-                onClick={() => setShowThinking(!showThinking)}
-                className="bubble-thinking-btn"
-              >
-                {showThinking ? 'Hide' : 'Show'} reasoning ({message.thinking?.length ?? 0} chars)
-              </button>
-              {showThinking && (
-                <div className="bubble-thinking-box">
-                  {markdownMounted ? (
-                    <MarkdownErrorBoundary>
-                      <MarkdownMessage
-                        source={message.thinking ?? ''}
-                        className="markdown-message--thinking"
-                      />
-                    </MarkdownErrorBoundary>
-                  ) : (
-                    <div className="markdown-message--thinking" style={{ minHeight: '1.5em' }} />
-                  )}
-                </div>
-              )}
-            </div>
+            <ReasoningBlock
+              text={message.thinking ?? ''}
+              open={showThinking}
+              onToggle={toggleThinking}
+            />
           )}
           {hasContent || !hasThinking || !showThinking ? (
             <div
-              onClick={
-                hasThinking && !hasContent ? () => setShowThinking((prev) => !prev) : undefined
-              }
+              onClick={hasThinking && !hasContent ? toggleThinking : undefined}
               onKeyDown={
                 hasThinking && !hasContent
                   ? (event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
-                        setShowThinking((prev) => !prev);
+                        toggleThinking();
                       }
                     }
                   : undefined

@@ -1,0 +1,33 @@
+// ================================================================
+//  Component: ReasoningBlock
+//
+//  The "Show/Hide reasoning" toggle and the box the reasoning is drawn
+//  in. Moved here from ChatMessageBubble.scss unchanged.
+// ================================================================
+
+.bubble-thinking {
+  &-btn {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 4px 0;
+    transition: color 0.2s ease;
+
+    &:hover {
+      color: var(--accent);
+    }
+  }
+
+  &-box {
+    padding: 8px 12px;
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: var(--radius-card);
+    font-size: 13px;
+    color: var(--text-secondary);
+    border-left: 3px solid var(--accent);
+    margin-top: 4px;
+    backdrop-filter: blur(var(--blur-chip));
+  }
+}

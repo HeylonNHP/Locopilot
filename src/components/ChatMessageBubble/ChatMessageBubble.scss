@@ -2,9 +2,9 @@
 //  Component: ChatMessageBubble
 //
 //  This file owns only the classes for the AI assistant bubble (its
-//  wrap, message body, and the reasoning toggle) plus the cross-cutting
-//  hover/focus rule that reveals CopyMarkdownButton. The other role
-//  bubbles and CopyMarkdownButton each own their own SCSS file.
+//  wrap and message body) plus the cross-cutting hover/focus rule that
+//  reveals CopyMarkdownButton. The other role bubbles, ReasoningBlock
+//  and CopyMarkdownButton each own their own SCSS file.
 // ================================================================
 
 @use '../../app/styles/mixins' as *;
@@ -41,33 +41,5 @@
 
   &:hover {
     opacity: 1;
-  }
-}
-
-// ── Thinking toggle ──────────────────────────────────────────
-.bubble-thinking {
-  &-btn {
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    cursor: pointer;
-    font-size: 12px;
-    padding: 4px 0;
-    transition: color 0.2s ease;
-
-    &:hover {
-      color: var(--accent);
-    }
-  }
-
-  &-box {
-    padding: 8px 12px;
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: var(--radius-card);
-    font-size: 13px;
-    color: var(--text-secondary);
-    border-left: 3px solid var(--accent);
-    margin-top: 4px;
-    backdrop-filter: blur(var(--blur-chip));
   }
 }

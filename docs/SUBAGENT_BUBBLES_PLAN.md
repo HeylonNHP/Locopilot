@@ -1,6 +1,9 @@
 # Plan: structured sub-agent traces ("bubbles inside a sub-agent")
 
-Status: **proposed, not started** (2026-12-14). Nothing in this file is implemented yet.
+Status (2026-12-14):
+
+- **Phase 0 done.** See its "Outcome" note below and the CHANGELOG entry of the same date.
+- **Phases 1–5 not started.**
 
 ## 1. Goal
 
@@ -365,6 +368,17 @@ Small, low-risk, and makes the later phases cleaner.
   - a unit test for the coalescer's flush timing (fake clock, `tests/helpers/fakeClock.mjs`);
   - route test: a chunk carrying a special token is cleaned in both the event and the saved trace.
 - Docs: CHANGELOG entry; `CLAUDE.md` if the coalescer rule is documented.
+
+**Outcome (2026-12-14):**
+
+1. **Done.** `ReasoningBlock` is controlled (`text`, `open`, `onToggle`) and memoised. The assistant bubble keeps the open state, because its "..." placeholder also toggles it. A sub-agent turn will need a small wrapper that holds its own open state.
+2. **Done, with one deviation from the plan.**
+   - The cleaning is in `writeTurnChunk` (`subAgentTool.ts`), NOT in the route. `turnChunkChars` must equal what the sink appended, and cleaning in the route would have broken the re-issue clear.
+   - It does NOT use the old per-chunk `sanitizeAssistantTextFragment`, which turned out to drop ordinary words (C-059B, confirmed on a local model). That rule is now removed from both loops; a chunk only has special tokens stripped, per the "Strip Special Model Tokens" setting.
+3. **Confirmed and fixed.**
+   - The timer was a debounce. It is now a fixed window, in `src/app/lib/subagentTextBuffer.ts` (fake-clock tests in `tests/subagent-text-buffer.test.mjs`).
+   - Also found and fixed: a sub-agent LINE could overtake text streamed before it. Lines were dispatched at once while text waited in the buffer; a line now flushes its agent's text first.
+4. **Answered: steers are NOT in the trace.** `applySteerToSubAgent` pushes the steer into the agent's in-memory history only. The page shows it as a user bubble in the MAIN transcript, and it appears not to be saved (C-059 finding A). Phase 2 should add a `notice`-style step, e.g. `↪ steer: …`, to the agent's trace, saved with it, and stop echoing it into the main transcript.
 
 ### Phase 1: the step model, plus reasoning vs text (live and saved)
 
