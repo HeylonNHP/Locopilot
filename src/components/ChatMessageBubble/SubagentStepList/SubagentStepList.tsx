@@ -8,6 +8,12 @@ import { summariseTurn } from '@/app/lib/subagentTurnSummary';
 import { CopyMarkdownButton } from '@/components/ChatMessageBubble/CopyMarkdownButton';
 import { MarkdownErrorBoundary } from '@/components/ChatMessageBubble/MarkdownErrorBoundary';
 import { ReasoningBlock } from '@/components/ChatMessageBubble/ReasoningBlock';
+import {
+  groupStepsByTurn,
+  isBlankStep,
+  labelTurnGroups,
+  type SubagentTurnGroup,
+} from '@/services/subagentSteps';
 
 import { SubagentToolCard } from './SubagentToolCard';
 
@@ -29,34 +35,8 @@ interface Props {
   finalTurn?: number | undefined;
 }
 
-/** One turn's steps, with where each sits in the whole list (its React key). */
-interface TurnGroup {
-  turn: number;
-  first: number;
-  steps: SubagentStep[];
-}
-
-/** Consecutive steps of one turn form a group; steps are appended in turn order. */
-function groupByTurn(steps: SubagentStep[]): TurnGroup[] {
-  const groups: TurnGroup[] = [];
-  steps.forEach((step, index) => {
-    const current = groups.at(-1);
-    if (current && current.turn === step.turn) {
-      current.steps.push(step);
-    } else {
-      groups.push({ turn: step.turn, first: index, steps: [step] });
-    }
-  });
-  return groups;
-}
-
-/** A step that would draw nothing (a reply piece that is only whitespace). */
-function isBlank(step: SubagentStep): boolean {
-  return (step.kind === 'text' || step.kind === 'thinking') && step.text.trim() === '';
-}
-
 /** The text of the final report: the reply pieces of its turn, joined. */
-function reportTextOf(group: TurnGroup | undefined): string {
+function reportTextOf(group: SubagentTurnGroup | undefined): string {
   if (!group) return '';
   return group.steps
     .map((step) => (step.kind === 'text' ? step.text : ''))
@@ -91,7 +71,7 @@ export function SubagentStepList({ steps, live, finalTurn }: Props) {
     setMarkdownReady(true);
   }, []);
 
-  const groups = groupByTurn(steps);
+  const groups = groupStepsByTurn(steps);
   // The report's turn: the LAST group with that number (a re-issued turn has
   // its own number, so in practice there is one).
   const reportGroup =
@@ -100,12 +80,12 @@ export function SubagentStepList({ steps, live, finalTurn }: Props) {
   // No text found for the mark (it should not happen): draw the trace unfolded.
   const folding = report !== '';
 
-  let position = 0;
+  const labels = labelTurnGroups(groups);
   return (
     <div className="subagent-steps">
-      {groups.map((group) => {
-        if (group.steps.every(isBlank)) return null;
-        const label = group.turn > 0 ? `Turn ${(position += 1)}` : 'Before the first turn';
+      {groups.map((group, index) => {
+        const label = labels[index];
+        if (label === null || label === undefined) return null;
         const key = `${group.turn}:${group.first}`;
         if (folding) {
           // The report's text is drawn below, so its turn folds without it.
@@ -113,7 +93,7 @@ export function SubagentStepList({ steps, live, finalTurn }: Props) {
             group === reportGroup
               ? group.steps.filter((step) => step.kind !== 'text')
               : group.steps;
-          if (rest.every(isBlank)) return null;
+          if (rest.every(isBlankStep)) return null;
           return (
             <FoldedTurn
               key={key}

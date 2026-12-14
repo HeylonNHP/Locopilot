@@ -1,3 +1,18 @@
+- 2026-12-14: sub-agent bubbles, Phase 5 — `/dump` prints sub-agent traces (`docs/SUBAGENT_BUBBLES_PLAN.md`)
+  - Files:
+    - new: `src/services/subagentTraceDump.ts`, `src/services/markdownFence.ts`, `tests/subagent-trace-dump.test.mjs`;
+    - code: `src/services/historyDump.ts`, `src/services/subagentSteps.ts` (`groupStepsByTurn`), `SubagentStepList.tsx` (uses it);
+    - tests: `tests/dump-route-provider.test.mjs` (one new case);
+    - docs: `CLAUDE.md`, `CONFIRMATIONS.md` (C-064), the plan.
+  - What changes for the user: a `/dump` file now contains what each sub-agent did. Before, it had none of it. Under the tool message of a `run_subagents` call, each agent gets a heading, then its turns in order (numbered as on the page, with "final report" on the turn whose text the agent returned). Each step is a labelled block: reasoning, reply, notices (with "warning" or "error"), and every tool the agent ran with its arguments, progress lines and result. The summary at the top counts the traces.
+  - **Results are in full** (owner's decision D2, 2026-12-14). A dump is a debug export, so nothing is cut: a tool result that was a whole web page (up to about 135,000 characters) is in the file whole. The page's 2,000-character display limit does not apply. A dump therefore contains everything the sub-agents read: check it before sharing.
+  - **D3 decided: no step cap** (owner's decision, 2026-12-14). The size of a real sweep's saved traces is still unmeasured (C-061).
+  - The turn grouping and numbering moved from `SubagentStepList` to `groupStepsByTurn` and `labelTurnGroups` in `subagentSteps.ts`, so the page and the dump number turns the same way (a whitespace-only turn is not shown and takes no number in either). The fence helper moved to `markdownFence.ts`.
+  - The browser checks still open for Phases 1 to 5 are collected into one session's checklist (C-064).
+  - Verification:
+    - `tsc --noEmit`, ESLint and Prettier clean on the changed files; `tests/subagent-trace-dump.test.mjs` (16 tests) and the new route case pass, as do `subagent-steps`, `message-memo` and `subagent-turn-summary`.
+    - Full suite: 2,979 passed, 49 failed, 2 skipped. The failing suites are the Phase 4 ones, plus three that timed out under the full run's load and pass alone (`openai-adapter-retry`, `mcp-oauth-issuer`, `special-token-setting`: 27 of 27). None of them touches the dump.
+    - Not run: `/dump` from the page (C-064).
 - 2026-12-14: sub-agent bubbles, Phase 4 — scrolling, a resizable trace box, and how fast a long trace draws (`docs/SUBAGENT_BUBBLES_PLAN.md`)
   - Files:
     - new: `src/app/lib/subagentTraceBox.ts`, `src/components/ChatMessageBubble/SubagentTraceBubble/TraceResizeHandle.tsx`, `.../useTraceHeight.ts`, `scripts/measure-subagent-trace.mjs`, `tests/subagent-trace-box.test.mjs`;

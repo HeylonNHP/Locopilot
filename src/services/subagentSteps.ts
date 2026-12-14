@@ -61,6 +61,54 @@ export function lastTurnOf(steps: readonly SubagentStep[]): number {
   return steps.at(-1)?.turn ?? 0;
 }
 
+/** One turn's steps, with the index of its first step in the whole list. */
+export interface SubagentTurnGroup {
+  turn: number;
+  first: number;
+  steps: SubagentStep[];
+}
+
+/**
+ * Consecutive steps of one turn form a group; steps are appended in turn
+ * order. The trace on the page and `/dump` group the same way, so "Turn 3"
+ * means the same steps in both.
+ */
+export function groupStepsByTurn(steps: readonly SubagentStep[]): SubagentTurnGroup[] {
+  const groups: SubagentTurnGroup[] = [];
+  steps.forEach((step, index) => {
+    const current = groups.at(-1);
+    if (current && current.turn === step.turn) {
+      current.steps.push(step);
+    } else {
+      groups.push({ turn: step.turn, first: index, steps: [step] });
+    }
+  });
+  return groups;
+}
+
+/** A reply or reasoning piece that holds only whitespace: it draws nothing. */
+export function isBlankStep(step: SubagentStep): boolean {
+  return (step.kind === 'text' || step.kind === 'thinking') && step.text.trim() === '';
+}
+
+/**
+ * The heading of each turn group, in order, or `null` for a group that is
+ * all blank and is not shown. Turns are numbered by POSITION, counting only
+ * the groups shown: every model call has its own stored number, a retried one
+ * included, so stored numbers skip. Turn 0 (lines written before the first
+ * model call) is "Before the first turn". The ONE rule for the page and
+ * `/dump`, so a turn has the same number in both.
+ */
+export function labelTurnGroups(groups: readonly SubagentTurnGroup[]): (string | null)[] {
+  let position = 0;
+  return groups.map((group) => {
+    if (group.steps.every(isBlankStep)) return null;
+    if (group.turn === 0) return 'Before the first turn';
+    position += 1;
+    return `Turn ${position}`;
+  });
+}
+
 /** Apply one event. Returns the SAME array when nothing changed. */
 export function applySubagentStepEvent(
   steps: SubagentStep[],

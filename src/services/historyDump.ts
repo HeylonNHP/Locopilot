@@ -1,5 +1,8 @@
 import type { ChatMessage } from './llm';
 
+import { fencedBlock } from './markdownFence';
+import { countSubagentTraces, renderSubagentTraces } from './subagentTraceDump';
+
 export interface ConversationDumpInput {
   sessionId?: number | null | undefined;
   sessionName?: string | undefined;
@@ -19,35 +22,6 @@ export interface ConversationDumpInput {
   messages: ChatMessage[];
   config?: unknown;
   webCompactionDebug?: string[];
-}
-
-function normalizeLineEndings(text: string): string {
-  return text.replaceAll('\r\n', '\n');
-}
-
-function longestBacktickRun(text: string): number {
-  let maxRun = 0;
-  let currentRun = 0;
-
-  for (const char of text) {
-    if (char === '`') {
-      currentRun += 1;
-      if (currentRun > maxRun) {
-        maxRun = currentRun;
-      }
-    } else {
-      currentRun = 0;
-    }
-  }
-
-  return maxRun;
-}
-
-function fencedBlock(text: string, language = 'text'): string {
-  const normalized = normalizeLineEndings(text);
-  const fenceLength = Math.max(3, longestBacktickRun(normalized) + 1);
-  const fence = '`'.repeat(fenceLength);
-  return `${fence}${language}\n${normalized}\n${fence}`;
 }
 
 function safeJsonStringify(value: unknown): string {
@@ -193,6 +167,11 @@ function renderMessageSection(message: ChatMessage, index: number): string {
     );
   }
 
+  const traces = renderSubagentTraces(message.subagentTraces);
+  if (traces !== '') {
+    sections.push('', traces);
+  }
+
   if (message.images?.length) {
     sections.push(
       '',
@@ -233,6 +212,7 @@ export function buildConversationDumpMarkdown(input: ConversationDumpInput): str
     `- Role Counts: ${summarizeRoles(input.messages)}`,
     `- Tool Calls: ${countToolCalls(input.messages)}`,
     `- Images: ${countImages(input.messages)}`,
+    `- Sub-agent Traces: ${countSubagentTraces(input.messages)}`,
   ];
 
   const sections = [
@@ -269,7 +249,7 @@ export function buildConversationDumpMarkdown(input: ConversationDumpInput): str
     '',
     '## Transcript',
     '',
-    'The transcript below preserves the stored message order. Message content, thinking, tool calls, and tool responses are emitted verbatim in fenced blocks.',
+    'The transcript below preserves the stored message order. Message content, thinking, tool calls, tool responses and the sub-agent traces on a tool response are emitted verbatim in fenced blocks.',
     '',
     renderTranscript(input.messages)
   );

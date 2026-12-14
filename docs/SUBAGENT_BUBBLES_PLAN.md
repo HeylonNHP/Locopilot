@@ -7,9 +7,10 @@ Status (2026-12-14):
 - **Phase 2 done** (not yet checked in a browser, size not measured: C-061). See its "Outcome" note below.
 - **Phase 3 done** (not yet checked in a browser: C-062). See its "Outcome" note below.
 - **Phase 4 done** (not yet checked in a browser by a person: C-063). See its "Outcome" note below.
-- **Phase 5 not started.**
+- **Phase 5 done** (2026-12-14). See its "Outcome" note below. The browser checks of Phases 1 to 5 are collected in CONFIRMATIONS C-064.
 - **D4 decided (2026-12-14): resizable, with a taller default.**
-- **D3, for drawing: no cap needed** (measured, Phase 4). Whether to cap steps to limit the size of SAVED traces is still the owner's call.
+- **D3 decided (2026-12-14): no step cap.** Drawing does not need one (measured, Phase 4), and the owner chose not to cap the size of SAVED traces either. The size cost of a real sweep is still unmeasured (C-061 (2)).
+- **D2 decided (2026-12-14): `/dump` prints steps, with tool results in FULL** (not the cards' 2,000-character display limit).
 - **D1 decided (2026-12-14): steps only**, no flat `content` saved alongside.
 - **D5 decided (2026-12-14): the limits are DISPLAY limits, and the full text is saved in the trace.** A tool card shows the first 2,000 characters of a result, the first 4,000 of its arguments and the last 8,000 of its progress, each with a "Show all (N characters)" control that expands it in place. Nothing is cut when the trace is saved, so the full text is always there to show. The owner chose this over a separate table loaded on click, accepting that a conversation's saved traces (and what the page loads when it opens) grow with everything its sub-agents read. This replaces the preview-only saving in 3.5.
 
@@ -582,13 +583,21 @@ and the turns are visible.
    bullet, the new events, the step module, the caps.
 4. Close or update the `CONFIRMATIONS.md` entries created along the way.
 
+**Outcome (2026-12-14):**
+
+1. **D1:** already done in Phase 1 (steps only); nothing left. `flattenSteps` was never needed and was not written.
+2. **`/dump` (D2).** `src/services/subagentTraceDump.ts` prints the traces of a tool message inside that message's section: one heading per agent (with its number of model calls and tool calls, and whether it has a final report), one per turn, numbered by position as on the page (the stored number is added when a retry made them differ), and the report's turn marked "final report". Each step is a labelled fenced block: reasoning, reply (as markdown), notice (with its tone), and each tool with its arguments, progress and FULL result, its state (finished, failed, or no result) and its image count. A trace saved before steps existed is printed as its flat text. The request body is read through `normaliseSubagentTrace`, so a malformed trace is skipped. The summary counts the traces. The turn grouping and numbering moved to `groupStepsByTurn` and `labelTurnGroups` (`subagentSteps.ts`), now shared by the page and the dump, and the fence helper to `src/services/markdownFence.ts`. Before this, `/dump` printed no traces at all. Covered by `tests/subagent-trace-dump.test.mjs` and a case in `tests/dump-route-provider.test.mjs`.
+3. **`CLAUDE.md`:** the trace bullet now also covers `/dump`, and the phase tags were dropped from its feature descriptions.
+4. **CONFIRMATIONS:** C-060 to C-063 stay open (they need a person and a browser); C-064 collects them into one session's checklist, with `/dump`.
+5. **D3:** no cap, the owner's decision.
+
 ## 5. Decisions needed from the owner
 
 | #   | Question                                                             | Recommendation                                 |
 | --- | -------------------------------------------------------------------- | ---------------------------------------------- |
 | D1  | Keep writing the flat `content` next to `steps`?                     | No; derive it with `flattenSteps` when needed. |
-| D2  | Should `/dump` show steps or flat text?                              | Steps, as indented markdown.                   |
-| D3  | A cap on steps per trace, and its size?                              | Measure in Phase 4 first; decide then.         |
+| D2  | Should `/dump` show steps or flat text?                              | Decided: steps, results in full.               |
+| D3  | A cap on steps per trace, and its size?                              | Decided: no cap.                               |
 | D4  | Keep the 300 px box, make it taller, or make it resizable?           | Resizable, with a taller default.              |
 | D5  | Tool result preview size (2,000 chars proposed).                     | Confirm, or pick another number.               |
 | D6  | Should the main chat's tool cards later use the same `ToolCallCard`? | Out of scope; revisit after Phase 2.           |

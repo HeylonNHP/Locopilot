@@ -151,6 +151,25 @@ describe('POST /api/dump', () => {
     expect(text).toContain('- Runtime num_ctx: (unknown)');
   });
 
+  test('prints the sub-agent traces the page sends, as steps (bubbles Phase 5, D2)', async () => {
+    const trace = {
+      agentId: 'reviewer',
+      finalTurn: 1,
+      steps: [{ kind: 'text', turn: 1, text: 'All good.' }],
+    };
+    const { status, text } = await dump({
+      providerId: 'ollama-cloud',
+      messages: [
+        { role: 'user', content: 'review it' },
+        { role: 'tool', content: 'done', tool_call_id: 'c1', subagentTraces: [trace] },
+      ],
+    });
+    expect(status).toBe(200);
+    expect(text).toContain('- Sub-agent Traces: 1');
+    expect(text).toContain('##### Turn 1 — final report');
+    expect(text).toContain('All good.');
+  });
+
   test('a malformed request is still a 400: that is a bad request, not a bad configuration', async () => {
     const noModel = await dump({ model: '' });
     expect(noModel.status).toBe(400);

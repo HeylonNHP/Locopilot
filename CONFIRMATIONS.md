@@ -692,6 +692,25 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   - (5) Switch the setting off, chat with a model that leaks tokens (the `beam` model did once), and check the next turn is accepted and answered normally.
 - **Needs:** Node 24 for (1); a browser and a provider for (2) and (A).
 
+### C-064 — Sub-agent bubbles, Phase 5 (`/dump`), and ONE browser session for C-060 to C-063
+
+- **Status:** Not verified in the app (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 5.
+- **Claim:** `/dump` now writes each sub-agent trace under its tool message, as steps, turn by turn, with every tool result in full and the final report's turn marked; before this it wrote no traces at all.
+- **Verified here (Node 26.15.0):** type check, ESLint, Prettier; `tests/subagent-trace-dump.test.mjs` (every step kind, order, a 200,000-character result written whole, a result containing a fence, a card with no result, a legacy flat trace, malformed input); the real dump route in-process (`tests/dump-route-provider.test.mjs`, a body with a trace).
+- **Not run:** `/dump` from the page. The page sends its own copy of the conversation (`refs.messagesRef.current`), which holds the traces after the end-of-turn reload; that it does was read from the code, not observed. Not measured: how large a dump of a big research sweep gets, and whether the browser download copes (every tool result is in it, uncut).
+- **Privacy note:** a dump now contains everything the sub-agents read (whole files, pages, command output). It is a local file, but check it before sharing it, as for the rest of the dump.
+- **One session for all the open bubbles checks.** Needs a browser and a configured provider. In the app:
+  1. Run a `run_subagents` batch of two agents on a model that reasons, asking them to search the web and run a command (YOLO off for step 5).
+  2. While they stream (C-060, C-063): turns are headed "Turn 1", "Turn 2"; reasoning is closed until clicked; the trace follows new output; scroll it up with the wheel and with the scroll bar: it stays put; scroll back down: it follows again.
+  3. Tool cards (C-061 (1)): name and state; "Arguments" opens; a long result shows "Show all (N characters)"; a command card shows "receiving stdout..." once per run of output.
+  4. When each agent finishes (C-062, C-063): its turns fold to summary lines; "Final report" shows its FIRST lines at the top of the box; "Copy" copies it. Check both themes.
+  5. With YOLO off, the approval for a sub-agent's command shows on that command's card (C-061 (3)).
+  6. Resize (C-063): drag the bar under a trace, reload: every trace keeps the height; double-click: back to the default; Tab to the bar and use the arrows.
+  7. After the turn ends, the traces look as they did live. Open an older conversation with traces from before Phase 1: it shows the plain text box.
+  8. Run `/dump` (this entry): the file's summary has "Sub-agent Traces: 2", and each agent's turns, tool results and "final report" mark match what the page showed.
+  9. Size (C-061 (2)): `SELECT length(subagent_traces) FROM messages ORDER BY length(subagent_traces) DESC LIMIT 5`, and how long the conversation takes to open. D3 is decided (no cap); if this is slow or large, that decision may need revisiting.
+  - Record the result in each entry (C-060 to C-064) and move what passed to _Confirmed_.
+
 ### C-063 — Sub-agent bubbles, Phase 4 (scrolling, resizing): what was not run
 
 - **Status:** Not verified by hand (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`, Phase 4.
