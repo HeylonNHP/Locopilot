@@ -97,8 +97,9 @@ import {
 import { classifyContextLimitError } from '@/services/llmContextLimit';
 import { RepeatCallGuard } from '@/services/repeatCallGuard';
 import { abortableSleep, isRetryableError, retryableErrorStatus } from '@/services/retryable';
+import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 import { subAgentContextUsage } from '@/services/subagentContextUsage';
-import { sanitizeChatMessage } from '@/services/textUtils';
+import { maybeStripSpecialTokens, sanitizeChatMessage } from '@/services/textUtils';
 import { countMessagesTokens } from '@/services/tokenizer';
 import { LiveThroughputMeter } from '@/services/tokenThroughput';
 import { canonicalSubagentId, noopToolOutputSink, type ToolOutputSink } from '@/tools/toolOutput';
@@ -1306,7 +1307,15 @@ async function runSingleAgent(
       // match EXACTLY what the sink appended: the chat route only appends a
       // NON-EMPTY chunk, so only those count — and a sink that does not
       // stream chunks at all has nothing to clear, so it counts nothing.
-      const writeTurnChunk = (type: 'thinking' | 'content', text: string): void => {
+      //
+      // The chunk is cleaned HERE, before it is written and counted, so the
+      // live trace matches the saved one and the count stays exact. Special
+      // tokens are stripped when the `stripSpecialTokens` setting is on (read
+      // once per turn, as the main loop does once per call); nothing else is
+      // removed — a word a model streams as a chunk of its own is kept.
+      const stripTokens = isSpecialTokenStrippingEnabled();
+      const writeTurnChunk = (type: 'thinking' | 'content', rawText: string): void => {
+        const text = maybeStripSpecialTokens(rawText, stripTokens);
         if (!text) {
           return;
         }
@@ -1638,7 +1647,7 @@ async function runSingleAgent(
       // turn are visually separated from the streamed response text.
       writeTurnChunk('content', '\n');
 
-      const assistantMessage = sanitizeChatMessage(response.message);
+      const assistantMessage = sanitizeChatMessage(response.message, { stripTokens });
 
       if (assistantMessage.content.trim().length > 0) {
         finalContent = assistantMessage.content.trim();
@@ -1735,12 +1744,15 @@ async function runSingleAgent(
         }
 
         toolResults.push(
-          sanitizeChatMessage({
-            role: 'tool',
-            content: toolResult.content,
-            tool_call_id: toolCall.id,
-            ...(toolResult.images ? { images: toolResult.images } : {}),
-          })
+          sanitizeChatMessage(
+            {
+              role: 'tool',
+              content: toolResult.content,
+              tool_call_id: toolCall.id,
+              ...(toolResult.images ? { images: toolResult.images } : {}),
+            },
+            { stripTokens }
+          )
         );
       }
 

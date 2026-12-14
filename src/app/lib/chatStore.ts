@@ -356,6 +356,8 @@ export interface ChatState {
   citeSources: boolean;
   /** `Config.redactSecrets` for the persisted counterpart. */
   redactSecrets: boolean;
+  /** `Config.stripSpecialTokens` for the persisted counterpart. */
+  stripSpecialTokens: boolean;
   /**
    * The conversation on screen's own compaction selection — ONE value, so it
    * cannot be a compaction model without the provider that serves it.
@@ -2119,6 +2121,7 @@ export const initialState: ChatState = {
   promptTimestamps: true,
   citeSources: true,
   redactSecrets: true,
+  stripSpecialTokens: true,
   compaction: inheritDefaultCompactionSelection(),
   chatTimeoutMs: DEFAULT_OLLAMA_CHAT_TIMEOUT_MS,
   webSearch: { ...DEFAULT_WEB_SEARCH_SETTINGS },

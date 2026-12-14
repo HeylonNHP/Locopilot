@@ -44,6 +44,7 @@ export function buildFreshConfig(): Config {
     promptTimestamps: true,
     citeSources: true,
     redactSecrets: true,
+    stripSpecialTokens: true,
     webSearch: { ...DEFAULT_WEB_SEARCH_SETTINGS },
     completionMode: 'normal',
     maxPromptLoopIterations: DEFAULT_MAX_PROMPT_LOOP_ITERATIONS,

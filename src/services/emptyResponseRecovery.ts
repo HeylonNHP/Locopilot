@@ -46,10 +46,14 @@ export const MAX_RECOVERY_NUDGE_TOOL_NAMES = 24;
 const CHANNEL_LABEL_ONLY_PATTERN = /^\s*(?:thought|analysis|final|commentary)\s*$/i;
 
 /**
- * Clean a streamed/complete assistant text fragment for display or
- * meaningfulness checks: strip special LLM tokens and blank out content
- * that is only a channel label. Exported because the chat route also uses
- * it to sanitise streaming chunks before they reach the client.
+ * Clean a COMPLETE assistant text for a meaningfulness check: strip special
+ * LLM tokens and blank out text that is only a channel label.
+ *
+ * NOT for streamed chunks: providers such as Ollama stream one word per
+ * chunk, so a chunk that is only ` thought` or ` final` is usually an
+ * ordinary word, and blanking it turned "I thought the final analysis was
+ * fine." into "I the was fine." — live AND in the saved reply. Streamed
+ * chunks only have special tokens stripped (`maybeStripSpecialTokens`).
  */
 export function sanitizeAssistantTextFragment(text: string): string {
   const cleaned = stripSpecialTokens(text ?? '');

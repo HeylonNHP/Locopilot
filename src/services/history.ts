@@ -25,6 +25,7 @@ import {
   type SessionSelection,
   type SessionSelectionColumns,
 } from '@/services/sessionSelection';
+import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 
 import { type ChatMessage, type SubagentTrace } from './llm';
 import { emitSessionEvent } from './sessionEvents';
@@ -687,8 +688,9 @@ export function updateSessionMessages(
     let persistIndex = 0;
     let persistToolCount = 0;
     let persistToolWithCallIdCount = 0;
+    const stripTokens = isSpecialTokenStrippingEnabled();
     for (const msg of persistableMessages) {
-      const sanitizedMessage = sanitizeChatMessage(msg);
+      const sanitizedMessage = sanitizeChatMessage(msg, { stripTokens });
       const role = sanitizedMessage.role;
       const content = sanitizedMessage.content ?? '';
       const thinking = sanitizedMessage.thinking ?? '';
@@ -820,6 +822,7 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
 
   let loadToolCount = 0;
   let loadToolEmptyCallIdCount = 0;
+  const stripTokens = isSpecialTokenStrippingEnabled();
 
   const loaded = rows.map((row, index) => {
     const rowId = row.id as number;
@@ -898,7 +901,7 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
     } else if (row.tool_call_id) {
       msg.tool_call_id = row.tool_call_id;
     }
-    return sanitizeChatMessage(msg);
+    return sanitizeChatMessage(msg, { stripTokens });
   });
 
   // Drop display-only tool messages that were incorrectly persisted by

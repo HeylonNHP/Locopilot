@@ -658,7 +658,7 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 - **Confirmed live (2026-12-09), with the owner's OK:** ONE `POST https://ollama.com/api/web_search` with the `Ollama Cloud` provider's key, body `{"query":"capital city of Australia","max_results":3}`. Answer: HTTP 200 in about 1.0 s; the body is `{"results":[{"title","url","content"}, ...]}` (top-level key `results` only, 3 results, no `snippet` field); the response carried NO rate-limit headers (only `content-type: text/html; charset=utf-8`, which is wrong for a JSON body, and `x-request-id`); the body did not contain the key. `content` is the WHOLE page text, not an excerpt: 3,894, 79,815 and 134,880 characters for the three results (one result was a PDF). So the engine keeps 500 characters as the snippet, and Locopilot still downloads each page itself, which duplicates work Ollama already did; using `content` as the page text is a possible later saving, not done. The owner is on the Ollama Cloud PRO plan (their statement, 2026-12-09), so the free-tier quota is not the one that applies to them; the pricing page read earlier lists Pro as $20/month with 3 concurrent requests (the same concurrency as the free plan, so the 2-at-a-time search limit still fits), and Pro's search quota is NOT VERIFIED. STILL UNCONFIRMED: the 401 and 429 response bodies, the quota that applies to a Pro account (nothing in the response says), and what happens at the 3-concurrent limit.
 - **Needs:** a period with no searches from this IP (DuckDuckGo), and, for Ollama, the 401/429 bodies and the quota. Do not make requests with a deliberately bad key or in a burst without the owner's OK.
 
-### C-050 — The sub-agent trace header's context usage was not run end to end
+### C-058 — The sub-agent trace header's context usage was not run end to end
 
 - **Status:** Not verified (2026-12-14).
 - **Claim:** a running sub-agent's trace header shows `≈used / window tokens (N%) · compacts at T` (see the 2026-12-14 changelog entry): reported before its first turn, after each tool-call turn and after each compaction, through the `subagent_context` SSE event. Verified by the type checker, ESLint, and the reducer, routing, memo and label tests. NOT run: the loop-level test in `tests/subagent-transient-retry.test.mjs` ("the context usage is reported at start, after the tool turn and after the compaction"), because that whole file fails to load on this machine's Node 22 (jsdom ESM) with or without the change; and nothing was checked in a browser.
@@ -666,7 +666,39 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 - **How to confirm:** (1) on Node 24 (as CI), run `npm test -- tests/subagent-transient-retry` and check that test passes. (2) In the app, ask for a `run_subagents` batch on a model with a small context window (e.g. 8192) and check that each agent's header shows the usage before its first output, that it grows after each tool turn, turns amber near "compacts at", and drops after the `⚡ Context at N% — auto-compacting` line; switch to another conversation and back mid-batch and check the header is still there. The header disappears at the end of the turn (live-only, by design).
 - **Needs:** Node 24 for (1); a browser and a configured provider for (2).
 
+### C-059 — Sub-agent bubbles, Phase 0: what was not run, and two findings read from the code
+
+- **Status:** Not verified (2026-12-14). Plan: `docs/SUBAGENT_BUBBLES_PLAN.md`.
+- **Not run.**
+  - (1) The new loop test "streamed chunks are cleaned of special model tokens before they are written" in `tests/subagent-transient-retry.test.mjs` cannot load on Node 22 (jsdom ESM; the whole file fails with or without the change).
+  - (2) Nothing was looked at in a browser:
+    - the reasoning toggle, now `ReasoningBlock`, should look and behave exactly as before;
+    - a sub-agent's live text should now update while it streams, instead of only when it pauses;
+    - a progress line should no longer appear above text streamed before it.
+- **Finding A (inferred from code, not observed).** A steer sent to a SUB-AGENT is pushed only into that agent's in-memory history (`applySteerToSubAgent`, `src/app/api/chat/route.ts`). The client then echoes it as a user bubble in the MAIN transcript (`steer_applied` in `src/app/lib/sseRouting.ts`). It is not in the agent's trace and does not appear to be saved, so it would vanish at the end-of-turn reload. Input for Phase 2 of the plan.
+- **Finding B (the dropped words): confirmed and fixed.** It moved to _Confirmed_ (C-059B). What remains open:
+  - (3) The per-chunk label rule is REMOVED (the owner's decision). A leaked harmony label now shows: `<|channel|>` is stripped (when the setting is on), but the `final` / `analysis` after it is not. The old rule hid it.
+    - Evidence of how often this happens is thin. In the HeylonHome database (19,629 saved replies), one `beam` reply has a stray `<|message|>`. No saved reply starts with a bare label. Saved text was already cleaned, so the old rule's catches cannot be counted.
+  - (4) `<|message|>`, the harmony token that follows a label, is not in `SPECIAL_LLM_TOKENS`, so a full harmony leak would still show it. That is unchanged by this fix.
+  - (5) The "Strip Special Model Tokens" setting (`stripSpecialTokens`) is for the owner to trial off vs on. What switching it off does to a provider was not tried: the tokens are then sent back in later turns, and whether any provider rejects or misreads them is unknown.
+- **How to confirm:**
+  - (1) On Node 24, run `npm test -- tests/subagent-transient-retry`.
+  - (2) In the app:
+    - open a reply with reasoning and toggle it;
+    - run a `run_subagents` batch on a fast model and watch the trace fill while it streams.
+  - (A) Steer a running sub-agent; after the turn ends, check whether the steer is still in the transcript.
+  - (3)/(4) If a reply shows a stray `final`, `analysis` or `<|message|>`, capture the raw stream (the adapter's chunks) for that model. The fix belongs in the reply stream only, matching the WHOLE leaked sequence. It must NOT go into `SPECIAL_LLM_TOKENS`, which is also applied to tool results and would alter files and pages that contain these tokens legitimately.
+  - (5) Switch the setting off, chat with a model that leaks tokens (the `beam` model did once), and check the next turn is accepted and answered normally.
+- **Needs:** Node 24 for (1); a browser and a provider for (2) and (A).
+
 ## Confirmed
+
+- **C-059B — The streamed-chunk label rule dropped ordinary words (2026-12-14; fixed).**
+  - Evidence: a local Ollama model (`qwen3:0.6b`, nothing left the machine), asked to repeat "I thought the final analysis and commentary were fine.", streamed one word per chunk: `["I"," thought"," the"," final"," analysis"," and"," commentary"," were"," fine","."]`. The per-chunk rule (`sanitizeAssistantTextFragment`) blanked four of them, giving "I the and were fine."
+  - The main route builds the saved reply from the cleaned chunks, so the words were lost from the database too.
+  - Fix (the owner's decision): the per-chunk label rule is removed from the main route and the sub-agent loop. Chunks only have special tokens stripped, and only when the new "Strip Special Model Tokens" setting is on. The whole-message emptiness check is unchanged.
+  - Pinned by `tests/special-token-setting.test.mjs`, which replays that exact split and checks neither loop filters chunks for labels.
+  - Open residuals: C-059 (3), (4) and (5).
 
 - **C-056 — Sub-agents: repeat calls were refused for an agent's whole life, and agents started in the home folder (2026-12-13).** Both read from the code, then fixed; evidence: `tests/subagent-repeat-calls.test.mjs` and `tests/subagent-working-directory.test.mjs`. Neither has been tried against a real model.
 

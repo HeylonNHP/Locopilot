@@ -211,6 +211,15 @@ export interface Config {
    * stripped either way.
    */
   redactSecrets?: boolean;
+  /**
+   * Whether special model tokens (`<|endoftext|>`, `<|channel|>`, `<|fim_*|>`
+   * — the list in `src/services/textUtils.ts`) are stripped from the text of
+   * replies, reasoning, tool results and tool-call arguments, live and as
+   * saved. Defaults to true (absent means true). The token counter always
+   * strips them, whatever this says: tiktoken refuses to encode them. Read by
+   * `src/services/specialTokenSetting.ts`.
+   */
+  stripSpecialTokens?: boolean;
   webSearch?: {
     maxQueries: number;
     resultsPerQuery: number;

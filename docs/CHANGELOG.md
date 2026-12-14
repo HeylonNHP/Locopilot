@@ -1,3 +1,56 @@
+- 2026-12-14: replies no longer lose the words "thought", "final", "analysis" and "commentary"; special-token stripping becomes a setting
+  - Files:
+    - new: `src/services/specialTokenSetting.ts`, `tests/special-token-setting.test.mjs`;
+    - code: `src/services/textUtils.ts`, `src/services/emptyResponseRecovery.ts`, `src/services/history.ts`, `src/app/api/chat/route.ts`, `src/tools/impl/subAgentTool.ts`, `src/app/api/config/route.ts`, `src/services/configManager.ts`, `src/types/chatConfig.ts`, `src/app/lib/chatStore.ts`, `src/app/hooks/useDataLoaders.ts`, `src/components/SettingsModal/SettingsModal.tsx`;
+    - tests: `empty-response-recovery`, `subagent-transient-retry`;
+    - docs: `CONFIRMATIONS.md` (C-059B confirmed and fixed; residuals in C-059), `CLAUDE.md`, `docs/CHANGELOG.md`.
+  - **The bug.** Since 2026-05-01 (`1e9e0510`) the chat route ran every streamed chunk through `sanitizeAssistantTextFragment`, which blanks a chunk that is only one of those four words.
+    - Ollama streams one word per chunk, so the ordinary words went too. Measured with a local model: "I thought the final analysis and commentary were fine." became "I the and were fine."
+    - The reply is saved from the cleaned chunks, so the loss was permanent.
+  - **Why the rule existed.** The commit was Copilot-assisted, and its only recorded reason is to strip "leaked control tokens/channel markers": the harmony leak `<|channel|>` then `final`. No sample, bug report or model was recorded.
+    - Evidence of real leaks: in the HeylonHome database (19,629 saved replies), one `beam` reply holds a stray `<|message|>`. Saved text was already cleaned, so how often the rule fired cannot be counted.
+    - Even in that case the rule did not clean the leak, because `<|message|>` is not on the strip list.
+  - **Fix (owner's decision): the per-chunk label rule is REMOVED**, in the main loop and the sub-agent loop alike. A short-lived narrower version (drop a label only straight after a marker) was built and taken out the same day.
+    - Unchanged: `sanitizeAssistantTextFragment` / `hasMeaningfulAssistantContent` still treat a WHOLE reply that is only a label as empty, for the empty-response retry.
+  - **New setting: "Strip Special Model Tokens"** (Settings, a dropdown: Enabled / Disabled; `config.json` `stripSpecialTokens`, absent = enabled, so behaviour is unchanged until it is switched off). It exists so the owner can trial both.
+    - It covers streamed chunks (main and sub-agent) and every `sanitizeChatMessage`: the reply built at the end of a call, sub-agent replies and tool results, and the database save and load (`history.ts`).
+    - It covers the text fields: content, reasoning, tool-call arguments and sub-agent trace text.
+    - Always stripped, whatever the setting:
+      - tool names and sub-agent ids (identifiers matched against other values);
+      - the token counter (tiktoken refuses to encode its own special tokens);
+      - the whole-reply emptiness check (it only reads).
+    - Read synchronously from `config.json` with a 2-second cache (`isSpecialTokenStrippingEnabled`), because the database code is synchronous. A missing or unreadable file means enabled. `PUT /api/config` clears the cache, so a change applies from the next model call.
+    - The main loop reads it once per model call and the sub-agent loop once per turn, so a reply is never half-stripped.
+    - Disabled means the tokens are also sent back to the model in later turns.
+  - Verification:
+    - `tsc --noEmit` and ESLint clean.
+    - `special-token-setting` (new, 18 tests) passes: reading, cache, what each mode changes, the exact local-model split, a source check that neither loop filters chunks for labels, and the real `PUT /api/config` in a temporary folder (saved, applies at once, refused when not a boolean). `empty-response-recovery` passes.
+    - Full suite: the same 31 suites fail as on the committed code (Node 22 / jsdom and Windows-path failures), plus one order-dependent flake. `openai-adapter-logging` read a relative path while `subagent-repeat-calls` had changed the working directory; it passes on its own, and the flake predates this change.
+    - The sub-agent loop test is in the file that cannot load on Node 22 (C-059).
+    - Not run in a browser or against a live model through the route.
+- 2026-12-14: sub-agent bubbles, Phase 0 (groundwork; `docs/SUBAGENT_BUBBLES_PLAN.md`)
+  - Files:
+    - new: `src/components/ChatMessageBubble/ReasoningBlock/` (tsx, scss, index), `src/app/lib/subagentTextBuffer.ts`, `tests/subagent-text-buffer.test.mjs`;
+    - changed: `src/components/ChatMessageBubble/ChatMessageBubble.tsx` and `.scss`, `src/app/hooks/useChatStream.ts`, `src/tools/impl/subAgentTool.ts`, `src/constants.ts`, `tests/subagent-transient-retry.test.mjs`, `CONFIRMATIONS.md`, `docs/CHANGELOG.md`.
+  - Why: prepare for drawing a sub-agent's activity as separate blocks, and fix two live-display problems found while researching it.
+  - **The reasoning toggle is its own component**, `ReasoningBlock`.
+    - It is controlled: the parent owns open/closed, because the assistant bubble opens it by itself while there is reasoning but no reply, and its "..." placeholder also toggles it.
+    - It is memoised, with a stable `onToggle` (`useCallback`).
+    - The styles moved with it, unchanged. No visual change intended.
+  - **Sub-agent chunks are cleaned before they are written** (`writeTurnChunk`).
+    - The saved trace was already cleaned (`sanitizeChatMessage`), so the live trace could show `<|endoftext|>` and similar tokens that the reloaded one did not.
+    - Cleaning BEFORE writing keeps the re-issue clear exact: it drops the number of characters written.
+    - It strips special tokens only (as the main chat now does; see the entry above), and follows the "Strip Special Model Tokens" setting.
+  - **The sub-agent text buffer moved out of `useChatStream` into `subagentTextBuffer.ts`**, with injectable timers, and two fixes:
+    - (1) The 50 ms timer (`SUBAGENT_TEXT_WINDOW_MS`) is now a FIXED window from the first piece. It used to be restarted by every piece, so an agent streaming faster than one piece per 50 ms showed nothing until it paused.
+    - (2) A sub-agent line (`subagent_output`) now dispatches that agent's buffered text FIRST. Lines were dispatched at once while text waited, so a line could appear above text the server had sent before it; the saved trace, in server order, corrected it after a reload.
+  - Finding, not fixed: a steer sent to a sub-agent is not in its trace and appears not to be saved (C-059, finding A). It is an input for Phase 2.
+  - Also: my earlier entry about the context usage in the trace header used C-050, a number the Tavily work had already taken, so it is renumbered to C-058.
+  - Verification:
+    - `tsc --noEmit` and ESLint clean.
+    - `subagent-text-buffer` (new, 12 tests), `message-memo`, `update-batcher`, `chat-store`, `sse-routing`, `context-window`, `compact-cancel` and `provider-add` all pass.
+    - The new loop test in `subagent-transient-retry` does not run on Node 22 (C-059).
+    - Not run in a browser.
 - 2026-12-14: a sub-agent's trace header shows how full its context is
   - Files: `src/services/subagentContextUsage.ts`, `src/app/lib/subagentContextLabel.ts` (new); `src/tools/toolOutput.ts`, `src/tools/impl/subAgentTool.ts`, `src/app/api/chat/route.ts`, `src/types/sse.ts`, `src/services/sseNames.ts`, `src/services/adapters/llmAdapter.ts`, `src/services/llm.ts`, `src/app/lib/sseRouting.ts`, `src/app/lib/chatStore.ts`, `src/components/ChatMessageBubble/SubagentTraceBubble/` (tsx, scss), `src/components/ChatMessageBubble/ToolMessageBubble/ToolMessageBubble.tsx`; tests `subagent-context-label` (new), `chat-store`, `sse-routing`, `message-memo`, `subagent-transient-retry`; `CLAUDE.md`, `docs/CHANGELOG.md`
   - Why: the user wants to see a running sub-agent's context usage next to its id, to know when it is about to compact.
@@ -5,7 +58,7 @@
   - Reported through a new optional sink method `ToolOutputSink.reportAgentContext` and a new SSE event `subagent_context` (`toolCallId`, `agentId`, `usedTokens`, `windowTokens`, `compactAtTokens`), at loop boundaries only: before the first turn, after each tool-call turn (the count the budget note already computes, so no extra tokenisation there) and after a compaction (normal or forced by a provider 400). Never per chunk.
   - Client: `SUBAGENT_CONTEXT` sets `SubagentTrace.contextUsage` on the call's card (creating the trace if the agent has not written yet). `replaceSubagentTrace` now takes a whole-trace updater, so the text actions keep the usage.
   - LIVE-ONLY: the usage is not in `SubagentTraceBook`, not sanitised through, not saved; it disappears with the end-of-turn reload.
-  - Verification: `tsc --noEmit` and ESLint clean; `subagent-context-label` (new), `chat-store` (including a `subagent_context` frame in the leave-and-come-back replay), `sse-routing`, `message-memo` pass. The new loop test in `subagent-transient-retry` (at least three reports; the first before any chunk; the one just before the re-issue marker is smaller than the one before it and measured against the learned 4096 window) does NOT run on this machine (CONFIRMATIONS C-050): that whole file fails to load on Node 22 with or without this change (jsdom ESM). The same 29 failing suites, run with and without the change: 172 tests pass in both; the only extra failure is that new, unloadable test. Not run in a browser.
+  - Verification: `tsc --noEmit` and ESLint clean; `subagent-context-label` (new), `chat-store` (including a `subagent_context` frame in the leave-and-come-back replay), `sse-routing`, `message-memo` pass. The new loop test in `subagent-transient-retry` (at least three reports; the first before any chunk; the one just before the re-issue marker is smaller than the one before it and measured against the learned 4096 window) does NOT run on this machine (CONFIRMATIONS C-058): that whole file fails to load on Node 22 with or without this change (jsdom ESM). The same 29 failing suites, run with and without the change: 172 tests pass in both; the only extra failure is that new, unloadable test. Not run in a browser.
 - 2026-12-13: `share_summaries` inside an agent entry is now an error
   - Files: `src/tools/impl/subAgentTool.ts`, `tests/subagent-delegation-brief.test.mjs`
   - Why: it was silently ignored. Stored calls show 21 agent entries asking for `false` in batches that shared summaries anyway.

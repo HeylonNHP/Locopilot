@@ -733,6 +733,55 @@ describe('the sub-agent transient-failure retry', () => {
     });
   });
 
+  describe('streamed chunks are cleaned of special model tokens before they are written', () => {
+    // The saved trace already goes through `stripSpecialTokens`
+    // (`sanitizeChatMessage`); cleaning each chunk BEFORE it is written and
+    // counted keeps the live trace equal to the saved one AND keeps the
+    // re-issue clear exact (it drops the number of characters WRITTEN).
+    let run;
+
+    beforeAll(async () => {
+      const provider = await startFakeProvider(
+        respondWithPartialThenDie('PART<|endoftext|>IAL', [
+          // A chunk that is only a special token: nothing is written.
+          '<|channel|>',
+          'The',
+          // A word streamed as a chunk of its own: kept (no label rule).
+          ' final',
+          ' FULL<|endoftext|>-ANSWER',
+        ])
+      );
+
+      try {
+        run = await runSubAgent(provider);
+      } finally {
+        await provider.close();
+      }
+    });
+
+    test('no written chunk carries a special token', () => {
+      const chunks = run.sink.events.filter((event) => event.kind === 'chunk');
+      expect(chunks.length).toBeGreaterThan(0);
+      for (const chunk of chunks) {
+        expect(chunk.text).not.toMatch(/<\|endoftext\|>|<\|channel\|>/);
+      }
+    });
+
+    test('a chunk that is only a special token writes nothing at all', () => {
+      const chunks = run.sink.events.filter((event) => event.kind === 'chunk');
+      expect(chunks.every((chunk) => chunk.text.length > 0)).toBe(true);
+    });
+
+    test('a word streamed as a chunk of its own is kept', () => {
+      expect(run.sink.liveText('retry-agent').trim()).toBe('The final FULL-ANSWER');
+    });
+
+    test('the clear dropped exactly the CLEANED characters the failed turn wrote', () => {
+      const clear = run.sink.events.find((event) => event.kind === 'clear');
+      expect(clear.dropChars).toBe('PARTIAL'.length);
+    });
+  });
+
   describe('a multi-turn agent keeps the text of its earlier turns', () => {
     let provider, run, clears, clearIndex, live;
 

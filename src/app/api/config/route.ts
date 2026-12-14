@@ -21,6 +21,7 @@ import { getNormalizedProviders, resolveProvider } from '@/services/providerReso
 import { isFiniteInteger, isPlainObject, validateProvider } from '@/services/providerValidation';
 import { invalidateSamplingParamCache } from '@/services/samplingParamsCache';
 import { engineListProblem } from '@/services/searchEngineCatalog';
+import { clearSpecialTokenSettingCache } from '@/services/specialTokenSetting';
 import { invalidateVisionCache } from '@/services/visionCache';
 import {
   type CompletionMode,
@@ -49,6 +50,7 @@ const KNOWN_TOP_KEYS: Set<string> = new Set([
   'promptTimestamps',
   'citeSources',
   'redactSecrets',
+  'stripSpecialTokens',
   'webSearch',
   'skills',
   'tools',
@@ -238,6 +240,12 @@ function validateConfig(
       return { ok: false, error: "Invalid config: 'redactSecrets' must be a boolean" };
     }
     out.redactSecrets = input.redactSecrets;
+  }
+  if ('stripSpecialTokens' in input) {
+    if (typeof input.stripSpecialTokens !== 'boolean') {
+      return { ok: false, error: "Invalid config: 'stripSpecialTokens' must be a boolean" };
+    }
+    out.stripSpecialTokens = input.stripSpecialTokens;
   }
 
   if ('mcpToolSearch' in input) {
@@ -653,6 +661,9 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
     }
 
     await saveConfig(updatedConfig);
+    // The setting is read synchronously with a short cache; a change applies
+    // from the next model call, not a couple of seconds later.
+    clearSpecialTokenSettingCache();
     return NextResponse.json({ config: updatedConfig });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';

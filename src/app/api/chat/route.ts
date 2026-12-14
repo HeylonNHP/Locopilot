@@ -90,7 +90,6 @@ import {
   buildEmptyResponseRecoveryNudge,
   EmptyResponseRecoveryTracker,
   hasMeaningfulAssistantContent,
-  sanitizeAssistantTextFragment,
 } from '@/services/emptyResponseRecovery';
 import {
   createSession,
@@ -143,8 +142,9 @@ import {
   getEnabledSkills,
   loadSkillState,
 } from '@/services/skillManager';
+import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 import { SubagentTraceBook } from '@/services/subagentTraces';
-import { sanitizeChatMessage } from '@/services/textUtils';
+import { maybeStripSpecialTokens, sanitizeChatMessage } from '@/services/textUtils';
 import { generateSessionTitle, sanitizeContentForTitle } from '@/services/titleGeneration';
 import { generateFallbackTitle } from '@/services/titleUtils';
 import { recordTokenCalibrationSample } from '@/services/tokenCalibration';
@@ -2025,6 +2025,11 @@ export async function POST(req: NextRequest): Promise<Response> {
 
           let content = '';
           let thinking = '';
+          // Whether this call's text has special model tokens stripped (the
+          // `stripSpecialTokens` setting), read once per call so one reply is
+          // never half-stripped. Chunks are NOT filtered for channel labels:
+          // Ollama streams one word per chunk, and that rule dropped words.
+          const stripTokens = isSpecialTokenStrippingEnabled();
           let toolCalls: ChatMessage['tool_calls'] | undefined;
           // Guard-extracted metrics from this call's terminal chunk (empty
           // until a non-heartbeat terminal chunk arrives). Recorded into
@@ -2098,7 +2103,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
                 // Stream thinking token chunks (e.g. for deep-thinking models).
                 if (msg?.thinking) {
-                  const thinkingChunk = sanitizeAssistantTextFragment(msg.thinking);
+                  const thinkingChunk = maybeStripSpecialTokens(msg.thinking, stripTokens);
                   if (thinkingChunk) {
                     thinking += thinkingChunk;
                     sendEvent('thinking', { content: thinkingChunk });
@@ -2110,7 +2115,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
                 // Stream regular content chunks.
                 if (msg?.content) {
-                  const contentChunk = sanitizeAssistantTextFragment(msg.content);
+                  const contentChunk = maybeStripSpecialTokens(msg.content, stripTokens);
                   if (contentChunk) {
                     content += contentChunk;
                     sendEvent('chunk', { content: contentChunk });
@@ -2340,10 +2345,10 @@ export async function POST(req: NextRequest): Promise<Response> {
           }
 
           // -- Build the assistant message --------------------------
-          const assistantMessage = sanitizeChatMessage({
-            role: 'assistant',
-            content,
-          });
+          const assistantMessage = sanitizeChatMessage(
+            { role: 'assistant', content },
+            { stripTokens }
+          );
           if (thinking) {
             assistantMessage.thinking = thinking;
           }

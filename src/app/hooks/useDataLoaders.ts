@@ -501,6 +501,7 @@ export function useDataLoaders(refs: StableRefs) {
             promptTimestamps: config.promptTimestamps ?? state.promptTimestamps,
             citeSources: config.citeSources ?? state.citeSources,
             redactSecrets: config.redactSecrets ?? state.redactSecrets,
+            stripSpecialTokens: config.stripSpecialTokens ?? state.stripSpecialTokens,
             defaultCompactionModel: config.compactionModel ?? '',
             // The provider that serves the global compaction model. `null`
             // means "no global compaction provider" — compaction then runs on

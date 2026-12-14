@@ -67,6 +67,7 @@ export default function SettingsModal({ onClose }: Props) {
   const [promptTimestamps, setPromptTimestamps] = useState(state.promptTimestamps ?? true);
   const [citeSources, setCiteSources] = useState(state.citeSources ?? true);
   const [redactSecrets, setRedactSecrets] = useState(state.redactSecrets ?? true);
+  const [stripSpecialTokens, setStripSpecialTokens] = useState(state.stripSpecialTokens ?? true);
   // The conversation's own compaction selection — ONE value. The two local
   // fields below are its loose projection (a model name and a provider id),
   // because the dropdown needs both; what is WRITTEN is the union, so the
@@ -366,6 +367,7 @@ export default function SettingsModal({ onClose }: Props) {
       promptTimestamps,
       citeSources,
       redactSecrets,
+      stripSpecialTokens,
       chatTimeoutMs: parsedChatTimeoutMs,
       webSearch: {
         maxQueries: parsedWebMaxQueries,
@@ -498,6 +500,7 @@ export default function SettingsModal({ onClose }: Props) {
           promptTimestamps,
           citeSources,
           redactSecrets,
+          stripSpecialTokens,
           chatTimeoutMs: parsedChatTimeoutMs,
           webSearch: {
             maxQueries: parsedWebMaxQueries,
@@ -849,6 +852,30 @@ export default function SettingsModal({ onClose }: Props) {
                 verbatim output, with local models or when a false positive mangles what you need.
                 The text is also saved in this conversation's history. Terminal escape codes are
                 always stripped.
+              </span>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <label className="settings-label" htmlFor="strip-special-tokens-select">
+              Strip Special Model Tokens
+            </label>
+            <div className="flex flex-col gap-4">
+              <select
+                id="strip-special-tokens-select"
+                value={stripSpecialTokens ? 'enabled' : 'disabled'}
+                onChange={(e) => setStripSpecialTokens(e.target.value === 'enabled')}
+                className="settings-input"
+              >
+                <option value="enabled">Enabled (stripped)</option>
+                <option value="disabled">Disabled (kept as the model wrote them)</option>
+              </select>
+              <span className="font-12 text-secondary">
+                Removes control codes such as &lt;|endoftext|&gt; and &lt;|channel|&gt; from replies,
+                reasoning, tool results and tool-call arguments, live and as saved. Disabled keeps
+                them, so you can see what a model really sends; they are then also sent back to the
+                model in later turns. Applies from the next model call. The token count always
+                ignores them, whatever this says.
               </span>
             </div>
           </div>

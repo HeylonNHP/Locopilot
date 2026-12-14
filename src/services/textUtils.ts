@@ -50,14 +50,37 @@ export function stripSpecialTokens(text: string): string {
   return text.replace(SPECIAL_LLM_TOKENS_PATTERN, '');
 }
 
-export function sanitizeChatMessage(message: ChatMessage): ChatMessage {
+/** `stripSpecialTokens` when `enabled`, the text unchanged otherwise. */
+export function maybeStripSpecialTokens(text: string, enabled: boolean): string {
+  return enabled ? stripSpecialTokens(text) : text;
+}
+
+export interface SanitizeOptions {
+  /**
+   * Strip special model tokens from the text fields. Defaults to true; the
+   * server passes the `stripSpecialTokens` setting
+   * (`src/services/specialTokenSetting.ts`).
+   */
+  stripTokens?: boolean;
+}
+
+/**
+ * A clean copy of a message: only the known fields, and (unless
+ * `stripTokens` is false) no special model tokens in its text.
+ */
+export function sanitizeChatMessage(
+  message: ChatMessage,
+  options: SanitizeOptions = {}
+): ChatMessage {
+  const strip = options.stripTokens ?? true;
+  const clean = (text: string): string => maybeStripSpecialTokens(text, strip);
   const sanitizedMessage: ChatMessage = {
     role: message.role,
-    content: stripSpecialTokens(message.content ?? ''),
+    content: clean(message.content ?? ''),
   };
 
   if (message.thinking !== undefined) {
-    sanitizedMessage.thinking = stripSpecialTokens(message.thinking);
+    sanitizedMessage.thinking = clean(message.thinking);
   }
 
   if (message.images?.length) {
@@ -72,18 +95,21 @@ export function sanitizeChatMessage(message: ChatMessage): ChatMessage {
     sanitizedMessage.tool_calls = message.tool_calls.map((toolCall) => ({
       id: toolCall.id,
       function: {
+        // An identifier, matched against the tool registry: always cleaned,
+        // whatever the setting.
         name: stripSpecialTokens(toolCall.function.name),
-        arguments: stripSpecialTokensFromValue(
-          toolCall.function.arguments
-        ) as ToolCall['function']['arguments'],
+        arguments: (strip
+          ? stripSpecialTokensFromValue(toolCall.function.arguments)
+          : toolCall.function.arguments) as ToolCall['function']['arguments'],
       },
     })) as [ToolCall, ...ToolCall[]];
   }
 
   if (message.subagentTraces && message.subagentTraces.length > 0) {
     sanitizedMessage.subagentTraces = message.subagentTraces.map((trace) => ({
+      // An identifier (the trace's key): always cleaned, whatever the setting.
       agentId: stripSpecialTokens(trace.agentId),
-      content: stripSpecialTokens(trace.content ?? ''),
+      content: clean(trace.content ?? ''),
     }));
   }
 
