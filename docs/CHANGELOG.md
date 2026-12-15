@@ -1,3 +1,10 @@
+- 2026-12-15: reasoning dropdowns get a "Model default" level
+  - Files: `src/types/chatConfig.ts` (`default` first in `REASONING_EFFORTS`, label "Model default"), `src/services/reasoningLevels.ts` (always offered, first, never counted as a published level), `src/services/adapters/ollamaAdapter.ts` (`ollamaThinkValue`), `src/services/adapters/openaiCompatibleAdapter.ts`; tests: `reasoning-levels`, `ollama-think`, `openai-reasoning-mandatory`, `session-model-selection`.
+  - What changes for the user: every reasoning dropdown (main model, compaction model, Settings "new chats") has "Model default" at the top. It sends NO reasoning setting, so the model runs as it would with none. It is offered for every model, because sending nothing is always accepted.
+  - It is a real level, not the "inherit the global setting" state (a null pin, unchanged). It is not Off: Off still sends `effort: 'none'` / `think: false`. Nothing else changed: the global default is still Off, and existing conversations and config keep their values.
+  - Because it is a level, every caller (main chat, sub-agents, compaction, titles, judge and critic) handles it in the two adapters; no route needed a change. A caller's own `think` flag (web-page compaction) still applies under it.
+  - A model that always reasons will reason during auto-compaction and titles when its compaction level is Model default.
+  - Not run: the dropdowns in a browser.
 - 2026-12-14: sub-agent bubbles, Phase 5 — `/dump` prints sub-agent traces (`docs/SUBAGENT_BUBBLES_PLAN.md`)
   - Files:
     - new: `src/services/subagentTraceDump.ts`, `src/services/markdownFence.ts`, `tests/subagent-trace-dump.test.mjs`;

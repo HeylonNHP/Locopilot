@@ -41,7 +41,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function reasoningEfforts(values: unknown[]): ReasoningEffort[] {
   return values.filter(
     (value): value is ReasoningEffort =>
-      isReasoningEffort(value) && value !== 'off' && value !== 'none'
+      isReasoningEffort(value) && value !== 'default' && value !== 'off' && value !== 'none'
   );
 }
 
@@ -104,11 +104,13 @@ export function reasoningEffortOptions({
   selected: ReasoningEffort;
 }): ReasoningEffortOption[] {
   const shown = displayedEffort(selected);
-  const offered = new Set<ReasoningEffort>(
-    levels
+  // `default` is always offered: it sends no level, so every model accepts it.
+  const offered = new Set<ReasoningEffort>([
+    'default',
+    ...(levels
       ? [...(levels.canDisable ? (['off'] as const) : []), ...levels.efforts]
-      : placeholderEfforts(provider)
-  );
+      : placeholderEfforts(provider)),
+  ]);
   return REASONING_EFFORTS.filter((effort) => offered.has(effort) || effort === shown).map(
     (value) => ({
       value,

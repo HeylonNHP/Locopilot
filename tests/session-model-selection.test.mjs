@@ -226,10 +226,10 @@ describe('the selection vocabulary', () => {
       reasoningEffort: null,
     });
     expect(validateSessionSelection({ model: 'm', reasoningEffort: 'loud' })).toBe(
-      'reasoningEffort must be one of: off, none, minimal, low, medium, high, xhigh, max'
+      'reasoningEffort must be one of: default, off, none, minimal, low, medium, high, xhigh, max'
     );
     expect(validateSessionSelection({ model: 'm', compactionReasoningEffort: 'loud' })).toBe(
-      'compactionReasoningEffort must be one of: off, none, minimal, low, medium, high, xhigh, max'
+      'compactionReasoningEffort must be one of: default, off, none, minimal, low, medium, high, xhigh, max'
     );
   });
 
@@ -255,7 +255,7 @@ describe('the selection vocabulary', () => {
       'The model selection patch must contain at least one field'
     );
     expect(validateSessionSelectionPatch({ reasoningEffort: 'loud' })).toBe(
-      'reasoningEffort must be one of: off, none, minimal, low, medium, high, xhigh, max'
+      'reasoningEffort must be one of: default, off, none, minimal, low, medium, high, xhigh, max'
     );
   });
 

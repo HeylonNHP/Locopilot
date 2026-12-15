@@ -1324,7 +1324,8 @@ export function buildResponseParams(
   // Reasoning effort — maps to the `reasoning.effort` field.
   // `summary: 'auto'` asks the Responses API to return visible reasoning text
   // instead of encrypted reasoning tokens.
-  if (params.reasoningEffort !== undefined) {
+  // `default` sends no level, so the model runs with its own setting.
+  if (params.reasoningEffort !== undefined && params.reasoningEffort !== 'default') {
     const effort = params.reasoningEffort === 'off' ? 'none' : params.reasoningEffort;
     payload.reasoning = {
       effort,

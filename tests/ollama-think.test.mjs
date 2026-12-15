@@ -71,6 +71,12 @@ describe('the think field', () => {
     ['off, whatever the caller flag says', { reasoningEffort: 'off', think: true }, false],
     ['only the flag', { think: false }, false],
     ['neither', {}, undefined],
+    ['model default sends no level', { reasoningEffort: 'default' }, undefined],
+    [
+      'model default leaves the caller flag alone',
+      { reasoningEffort: 'default', think: false },
+      false,
+    ],
   ])('%s', async (_name, extra, expected) => {
     await send(extra);
     expect(bodies[0].think).toBe(expected);

@@ -18,7 +18,7 @@ import {
 } from '../src/services/reasoningLevels.ts';
 
 const values = (options) => options.map((o) => o.value);
-const ALL = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const ALL = ['default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 describe('parsers', () => {
   test.each([
@@ -73,7 +73,7 @@ describe('dropdown options', () => {
       provider: 'ollama',
       selected: 'low',
     });
-    expect(values(options)).toEqual(['low', 'xhigh']);
+    expect(values(options)).toEqual(['default', 'low', 'xhigh']);
   });
 
   test('a model that cannot switch reasoning off marks a saved Off', () => {
@@ -82,7 +82,17 @@ describe('dropdown options', () => {
       provider: 'ollama',
       selected: 'off',
     });
-    expect(options[0]).toEqual({ value: 'off', label: 'Off (not supported by this model)' });
+    expect(options[0]).toEqual({ value: 'default', label: 'Model default' });
+    expect(options[1]).toEqual({ value: 'off', label: 'Off (not supported by this model)' });
+  });
+
+  test('Model default is offered first, even when the list leaves out everything else', () => {
+    const options = reasoningEffortOptions({
+      levels: { efforts: ['high'], canDisable: false },
+      provider: 'openai-compatible',
+      selected: 'high',
+    });
+    expect(options[0]).toEqual({ value: 'default', label: 'Model default' });
   });
 
   test('a saved None is shown as Off, which is the only way to switch off', () => {
@@ -101,7 +111,7 @@ describe('dropdown options', () => {
       provider: 'openai-compatible',
       selected: 'medium',
     });
-    expect(values(options)).toEqual(['off', 'low', 'medium', 'high']);
+    expect(values(options)).toEqual(['default', 'off', 'low', 'medium', 'high']);
     expect(options.find((o) => o.value === 'medium').label).toBe(
       'Medium (not supported by this model)'
     );

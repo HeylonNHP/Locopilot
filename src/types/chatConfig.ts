@@ -21,9 +21,12 @@ export type LlmProvider = 'ollama' | 'openai-compatible';
  * The level is the only reasoning control: `off` and `none` both switch
  * reasoning off, on every call. OpenAI-compatible providers receive the level
  * as `reasoning.effort`, Ollama in its top-level `think` field. 'off' is the
- * default.
+ * default. 'default' ("Model default") sends NO level at all, so the model
+ * reasons as it would with no setting; it is not the same as inheriting the
+ * global setting (a null pin) and not the same as 'off'.
  */
 export const REASONING_EFFORTS = [
+  'default',
   'off',
   'none',
   'minimal',
@@ -38,6 +41,7 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 /** Human-readable labels for each reasoning-effort level (UI display). */
 export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  default: 'Model default',
   off: 'Off',
   none: 'None',
   minimal: 'Minimal',

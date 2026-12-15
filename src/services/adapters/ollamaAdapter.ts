@@ -68,7 +68,8 @@ export function ollamaThinkValue(
   reasoningEffort: ReasoningEffort | undefined,
   think: boolean | undefined
 ): ReasoningEffort | boolean | undefined {
-  if (reasoningEffort === undefined) return think;
+  // `default` is "send no level": the caller's own `think` flag, if any, applies.
+  if (reasoningEffort === undefined || reasoningEffort === 'default') return think;
   return reasoningEffort === 'off' || reasoningEffort === 'none' ? false : reasoningEffort;
 }
 

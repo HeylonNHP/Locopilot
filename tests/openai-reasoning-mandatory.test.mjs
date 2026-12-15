@@ -98,6 +98,14 @@ describe('a model that requires reasoning', () => {
     expect(bodies.map((body) => body.reasoning.effort)).toEqual(['none']);
   });
 
+  test('`default` sends no reasoning field at all (so this model rejects it too)', async () => {
+    await quietly(() =>
+      expect(openaiCompatibleAdapter.sendChat(ctx(), params('default'))).rejects.toThrow(MESSAGE)
+    );
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toHaveProperty('reasoning');
+  });
+
   test('the streaming path fails the same way', async () => {
     const drain = async () => {
       for await (const _chunk of openaiCompatibleAdapter.sendChatStream(ctx(), params('off'))) {
