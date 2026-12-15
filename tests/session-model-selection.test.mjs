@@ -229,7 +229,7 @@ describe('the selection vocabulary', () => {
       'reasoningEffort must be one of: default, off, none, minimal, low, medium, high, xhigh, max'
     );
     expect(validateSessionSelection({ model: 'm', compactionReasoningEffort: 'loud' })).toBe(
-      'compactionReasoningEffort must be one of: default, off, none, minimal, low, medium, high, xhigh, max'
+      'compactionReasoningEffort must be one of: default, off, none, minimal, low, medium, high, xhigh, max, same-as-main'
     );
   });
 

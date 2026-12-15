@@ -19,7 +19,12 @@ import type {
 import type { ReasoningLevels } from '@/services/reasoningLevels';
 import type { VisionSupportState } from '@/services/visionCache';
 import type { ToolCallArguments } from '@/tools/tools';
-import type { CompletionMode, ProviderConfig, ReasoningEffort } from '@/types/chatConfig';
+import type {
+  CompactionReasoningEffort,
+  CompletionMode,
+  ProviderConfig,
+  ReasoningEffort,
+} from '@/types/chatConfig';
 
 import { positiveInteger, withProviderNumCtx } from '@/app/lib/contextWindow';
 import { randomId } from '@/app/lib/randomId';
@@ -114,7 +119,7 @@ export interface Session {
   /** The main model's reasoning level, or `null` to inherit the global default. */
   reasoning_effort: ReasoningEffort | null;
   /** The compaction model's reasoning level, or `null` to inherit the global default. */
-  compaction_reasoning_effort: ReasoningEffort | null;
+  compaction_reasoning_effort: CompactionReasoningEffort | null;
   created_at: string;
   updated_at: string;
 }
@@ -341,7 +346,7 @@ export interface ChatState {
    * Same pin/default split as {@link reasoningEffort}. `null` means it
    * inherits {@link defaultCompactionReasoningEffort}.
    */
-  compactionReasoningEffort: ReasoningEffort | null;
+  compactionReasoningEffort: CompactionReasoningEffort | null;
   /**
    * The reasoning levels a NEW conversation starts with. These are global
    * settings (they live in `config.json`), and they are what the Settings
@@ -349,7 +354,7 @@ export interface ChatState {
    * them; the StatusBar popover pins the conversation on screen.
    */
   defaultReasoningEffort: ReasoningEffort;
-  defaultCompactionReasoningEffort: ReasoningEffort;
+  defaultCompactionReasoningEffort: CompactionReasoningEffort;
   /**
    * When true, the server-side chat route prepends a `[Sent …]` header to
    * each user-role message before sending it to the LLM. The

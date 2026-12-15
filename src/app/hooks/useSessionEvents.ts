@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { useChat } from '@/app/lib/chatStore';
 import { parseCompactionSelection, type SessionSelection } from '@/services/sessionSelection';
 import { SESSIONS_SSE_EVENT_NAME } from '@/services/sseNames';
-import { isReasoningEffort } from '@/types/chatConfig';
+import { isCompactionReasoningEffort, isReasoningEffort } from '@/types/chatConfig';
 
 /**
  * Keeps the session list live by subscribing to
@@ -86,7 +86,7 @@ export function parseSessionEvent(
           reasoningEffort: isReasoningEffort(payload.reasoningEffort)
             ? payload.reasoningEffort
             : null,
-          compactionReasoningEffort: isReasoningEffort(payload.compactionReasoningEffort)
+          compactionReasoningEffort: isCompactionReasoningEffort(payload.compactionReasoningEffort)
             ? payload.compactionReasoningEffort
             : null,
         },

@@ -11,8 +11,21 @@ import {
 } from '@/app/lib/sessionSelectionClient';
 import { resolveCompactionRule } from '@/services/compactionRule';
 import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
-import { type SessionDefaults, type SessionSelection } from '@/services/sessionSelection';
-import { type ProviderConfig, type ReasoningEffort } from '@/types/chatConfig';
+import {
+  type SessionDefaults,
+  type SessionDefaultsPatch,
+  type SessionSelection,
+  type SessionSelectionPatch,
+} from '@/services/sessionSelection';
+import {
+  type CompactionReasoningEffort,
+  isReasoningEffort,
+  type ProviderConfig,
+  REASONING_EFFORT_LABELS,
+  type ReasoningEffort,
+  resolveCompactionReasoningEffort,
+  SAME_AS_MAIN_REASONING,
+} from '@/types/chatConfig';
 
 import './ReasoningEffortSelector.scss';
 
@@ -74,8 +87,13 @@ export default function ReasoningEffortSelector({
   // The level the conversation actually runs at: its own pin, or the global
   // default it inherits.
   const effectiveReasoningEffort = reasoningEffort ?? defaultReasoningEffort;
-  const effectiveCompactionReasoningEffort =
-    compactionReasoningEffort ?? defaultCompactionReasoningEffort;
+  // The compaction CHOICE is a level or "same as main model"; the level it
+  // runs at now follows the main level for the latter.
+  const effectiveCompactionChoice = compactionReasoningEffort ?? defaultCompactionReasoningEffort;
+  const effectiveCompactionReasoningEffort = resolveCompactionReasoningEffort(
+    effectiveCompactionChoice,
+    effectiveReasoningEffort
+  );
 
   // Resolve the active provider for the main model from `providers[]` +
   // `activeProviderId` (the legacy top-level `state.provider` field is stale
@@ -120,6 +138,15 @@ export default function ReasoningEffortSelector({
     provider: compactionProvider?.provider,
     selected: effectiveCompactionReasoningEffort,
   });
+  // "Same as main model" leads the compaction list, labelled with the level it
+  // resolves to. Only this dropdown offers it: the main model has no such choice.
+  const compactionChoiceOptions: { value: CompactionReasoningEffort; label: string }[] = [
+    {
+      value: SAME_AS_MAIN_REASONING,
+      label: `Same as main model (${REASONING_EFFORT_LABELS[displayedEffort(effectiveReasoningEffort)]})`,
+    },
+    ...compactionOptions,
+  ];
 
   // Position the dropdown above the anchor when opened. Prefer the recorded
   // click coordinates (which always reflect the exact point the user clicked)
@@ -177,22 +204,24 @@ export default function ReasoningEffortSelector({
    * not know about is a level that is lost on the next reload.
    */
   const persistLevel = useCallback(
-    async (field: 'reasoningEffort' | 'compactionReasoningEffort', level: ReasoningEffort) => {
-      const selectionPatch =
-        field === 'reasoningEffort'
-          ? { reasoningEffort: level }
-          : { compactionReasoningEffort: level };
+    async (
+      field: 'reasoningEffort' | 'compactionReasoningEffort',
+      level: CompactionReasoningEffort
+    ) => {
+      // A main-model pick is always a real level; only the compaction dropdown
+      // can carry "same as main model".
+      const mainPick = field === 'reasoningEffort' && isReasoningEffort(level) ? level : null;
+      const selectionPatch: SessionSelectionPatch =
+        mainPick === null ? { compactionReasoningEffort: level } : { reasoningEffort: mainPick };
       // A pick is also what the next new conversation starts with.
-      const defaultsPatch =
-        field === 'reasoningEffort'
-          ? { reasoningEffort: level }
-          : { compactionReasoningEffort: level };
+      const defaultsPatch: SessionDefaultsPatch =
+        mainPick === null ? { compactionReasoningEffort: level } : { reasoningEffort: mainPick };
 
       const selection: SessionSelection = {
         model,
         providerId: activeProviderId,
         compaction,
-        reasoningEffort: field === 'reasoningEffort' ? level : reasoningEffort,
+        reasoningEffort: mainPick ?? reasoningEffort,
         compactionReasoningEffort:
           field === 'compactionReasoningEffort' ? level : compactionReasoningEffort,
       };
@@ -201,7 +230,7 @@ export default function ReasoningEffortSelector({
         providerId: defaultProviderId,
         compactionModel: defaultCompactionModel,
         compactionProviderId: defaultCompactionProviderId,
-        reasoningEffort: field === 'reasoningEffort' ? level : defaultReasoningEffort,
+        reasoningEffort: mainPick ?? defaultReasoningEffort,
         compactionReasoningEffort:
           field === 'compactionReasoningEffort' ? level : defaultCompactionReasoningEffort,
       };
@@ -262,7 +291,7 @@ export default function ReasoningEffortSelector({
 
   const handleChangeCompaction = useCallback(
     (e: React.ChangeEvent<HTMLSelectElement>) => {
-      void persistLevel('compactionReasoningEffort', e.target.value as ReasoningEffort);
+      void persistLevel('compactionReasoningEffort', e.target.value as CompactionReasoningEffort);
     },
     [persistLevel]
   );
@@ -307,11 +336,15 @@ export default function ReasoningEffortSelector({
             Compaction model
             <select
               className="reasoning-effort-selector-select"
-              value={displayedEffort(effectiveCompactionReasoningEffort)}
+              value={
+                effectiveCompactionChoice === SAME_AS_MAIN_REASONING
+                  ? SAME_AS_MAIN_REASONING
+                  : displayedEffort(effectiveCompactionChoice)
+              }
               onChange={handleChangeCompaction}
               disabled={!compactionSupported}
             >
-              {compactionOptions.map((l) => (
+              {compactionChoiceOptions.map((l) => (
                 <option key={l.value} value={l.value}>
                   {l.label}
                 </option>

@@ -18,7 +18,13 @@ import {
   legacyCompactionFallbackModel,
 } from '@/services/sessionSelection';
 import { generateSessionTitle } from '@/services/titleGeneration';
-import { isReasoningEffort, type ReasoningEffort } from '@/types/chatConfig';
+import {
+  type CompactionReasoningEffort,
+  isCompactionReasoningEffort,
+  isReasoningEffort,
+  type ReasoningEffort,
+  resolveCompactionReasoningEffort,
+} from '@/types/chatConfig';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,18 +54,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     compactionProviderId: body.compactionProviderId,
   };
   const sessionId = body.sessionId;
-  const reasoningEffortRaw: unknown = body.reasoningEffort;
+  // Title generation runs the COMPACTION model, so the compaction choice is
+  // the one that applies; "same as main model" needs the main level too.
   const compactionReasoningEffortRaw: unknown = body.compactionReasoningEffort;
-  // Title generation runs the COMPACTION model, so the compaction level is
-  // the one that applies. The main field is kept as a legacy fallback for a
-  // client that has not been updated yet.
-  const reasoningEffort: ReasoningEffort | undefined = isReasoningEffort(
-    compactionReasoningEffortRaw
-  )
-    ? compactionReasoningEffortRaw
-    : isReasoningEffort(reasoningEffortRaw)
-      ? reasoningEffortRaw
+  const compactionReasoningEffort: CompactionReasoningEffort | undefined =
+    isCompactionReasoningEffort(compactionReasoningEffortRaw)
+      ? compactionReasoningEffortRaw
       : undefined;
+  const mainReasoningEffortRaw: unknown = body.reasoningEffort;
+  const mainReasoningEffort: ReasoningEffort | undefined = isReasoningEffort(mainReasoningEffortRaw)
+    ? mainReasoningEffortRaw
+    : undefined;
 
   if (typeof model !== 'string' || !model.trim()) {
     return NextResponse.json({ error: 'Model name is required.' }, { status: 400 });
@@ -190,7 +195,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       conversationMessages,
       compactionNumCtx,
       undefined,
-      reasoningEffort ?? savedConfig.config.compactionReasoningEffort ?? 'off'
+      resolveCompactionReasoningEffort(
+        compactionReasoningEffort ?? savedConfig.config.compactionReasoningEffort ?? 'off',
+        mainReasoningEffort ?? savedConfig.config.reasoningEffort ?? 'off'
+      )
     );
 
     await enqueueSessionRename(parsedSessionId, title);

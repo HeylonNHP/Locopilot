@@ -121,6 +121,8 @@ function buildCompactRequestBody(
     // Omitted when the conversation inherits the default, so the
     // server's own body -> config resolution decides.
     compactionReasoningEffort: refs.compactionReasoningEffortRef.current ?? undefined,
+    // The MAIN level, for "same as main model". Omitted when inherited.
+    reasoningEffort: refs.reasoningEffortRef.current ?? undefined,
     sessionId: compactSessionId,
     // The text after `/compact`, if any: what the summary should
     // keep. Omitted entirely when absent so the request body (and

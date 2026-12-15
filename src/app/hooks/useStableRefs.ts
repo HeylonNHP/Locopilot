@@ -10,7 +10,12 @@ import type {
   WebSearchConfig,
 } from '@/app/lib/chatStore';
 import type { CompactionSelection } from '@/services/sessionSelection';
-import type { CompletionMode, ProviderConfig, ReasoningEffort } from '@/types/chatConfig';
+import type {
+  CompactionReasoningEffort,
+  CompletionMode,
+  ProviderConfig,
+  ReasoningEffort,
+} from '@/types/chatConfig';
 
 /** A mutable ref container (the writable counterpart to React 19's read-only RefObject). */
 export type WritableRef<T> = { current: T };
@@ -38,7 +43,7 @@ export interface StableRefs {
   activeProviderIdRef: WritableRef<string | null>;
   yoloRef: WritableRef<boolean>;
   reasoningEffortRef: WritableRef<ReasoningEffort | null>;
-  compactionReasoningEffortRef: WritableRef<ReasoningEffort | null>;
+  compactionReasoningEffortRef: WritableRef<CompactionReasoningEffort | null>;
   /**
    * The conversation on screen's compaction selection — ONE value, so a
    * compaction model can never travel without the provider that serves it.
@@ -61,7 +66,7 @@ export interface StableRefs {
   defaultCompactionProviderIdRef: WritableRef<string | null>;
   /** The global reasoning defaults a new conversation starts with. */
   defaultReasoningEffortRef: WritableRef<ReasoningEffort>;
-  defaultCompactionReasoningEffortRef: WritableRef<ReasoningEffort>;
+  defaultCompactionReasoningEffortRef: WritableRef<CompactionReasoningEffort>;
   chatTimeoutMsRef: WritableRef<number>;
   webSearchRef: WritableRef<WebSearchConfig>;
   completionModeRef: WritableRef<CompletionMode>;
@@ -88,12 +93,12 @@ interface StableRefsInput {
   activeProviderId: string | null;
   yolo: boolean;
   reasoningEffort: ReasoningEffort | null;
-  compactionReasoningEffort: ReasoningEffort | null;
+  compactionReasoningEffort: CompactionReasoningEffort | null;
   compaction: CompactionSelection;
   defaultCompactionModel: string;
   defaultCompactionProviderId: string | null;
   defaultReasoningEffort: ReasoningEffort;
-  defaultCompactionReasoningEffort: ReasoningEffort;
+  defaultCompactionReasoningEffort: CompactionReasoningEffort;
   chatTimeoutMs: number;
   webSearch: WebSearchConfig;
   completionMode: CompletionMode;

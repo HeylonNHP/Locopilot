@@ -26,9 +26,11 @@ import { invalidateVisionCache } from '@/services/visionCache';
 import {
   type CompletionMode,
   type Config,
+  isCompactionReasoningEffort,
   isReasoningEffort,
   type ProviderConfig,
   REASONING_EFFORTS,
+  SAME_AS_MAIN_REASONING,
 } from '@/types/chatConfig';
 
 const KNOWN_TOP_KEYS: Set<string> = new Set([
@@ -213,10 +215,10 @@ function validateConfig(
 
   if ('compactionReasoningEffort' in input) {
     const v = input.compactionReasoningEffort;
-    if (!isReasoningEffort(v)) {
+    if (!isCompactionReasoningEffort(v)) {
       return {
         ok: false,
-        error: `Invalid config: 'compactionReasoningEffort' must be one of: ${REASONING_EFFORTS.join(', ')}`,
+        error: `Invalid config: 'compactionReasoningEffort' must be one of: ${[...REASONING_EFFORTS, SAME_AS_MAIN_REASONING].join(', ')}`,
       };
     }
     out.compactionReasoningEffort = v;

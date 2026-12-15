@@ -70,6 +70,8 @@ export const titleCommand: SlashCommandHandler = async (_args, ctx) => {
         // that model's level. Omitted when the conversation inherits
         // the default, which the server then resolves.
         compactionReasoningEffort: refs.compactionReasoningEffortRef.current ?? undefined,
+        // The MAIN level, for "same as main model". Omitted when inherited.
+        reasoningEffort: refs.reasoningEffortRef.current ?? undefined,
       },
       abortController.signal
     );

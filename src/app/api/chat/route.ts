@@ -180,10 +180,13 @@ import { findOllamaSearchTarget } from '@/tools/web/ollamaSearch';
 import { tavilyKeyFromEnv } from '@/tools/web/tavilySearch';
 import { getAgentWorkingDirectory, WorkingDirectoryScope } from '@/tools/workingDirectory';
 import {
+  type CompactionReasoningEffort,
   type Config,
+  isCompactionReasoningEffort,
   isReasoningEffort,
   type ProviderConfig,
   type ReasoningEffort,
+  resolveCompactionReasoningEffort,
 } from '@/types/chatConfig';
 
 import { createSseStream, isRetryableError } from './sseStream';
@@ -312,11 +315,10 @@ export async function POST(req: NextRequest): Promise<Response> {
     ? reasoningEffortRaw
     : undefined;
   const compactionReasoningEffortRaw: unknown = body.compactionReasoningEffort;
-  const compactionReasoningEffort: ReasoningEffort | undefined = isReasoningEffort(
-    compactionReasoningEffortRaw
-  )
-    ? compactionReasoningEffortRaw
-    : undefined;
+  const compactionReasoningEffort: CompactionReasoningEffort | undefined =
+    isCompactionReasoningEffort(compactionReasoningEffortRaw)
+      ? compactionReasoningEffortRaw
+      : undefined;
 
   /**
    * The level a turn runs at: the conversation's own pin from the body, then
@@ -325,7 +327,9 @@ export async function POST(req: NextRequest): Promise<Response> {
    */
   const resolveReasoningEffort = (cfg: Config | null): ReasoningEffort =>
     reasoningEffort ?? cfg?.reasoningEffort ?? 'off';
-  const resolveCompactionReasoningEffort = (cfg: Config | null): ReasoningEffort =>
+  // The compaction choice itself (a level, or "same as main model"). It is
+  // turned into a level once the main level is known, at turn start.
+  const compactionReasoningChoice = (cfg: Config | null): CompactionReasoningEffort =>
     compactionReasoningEffort ?? cfg?.compactionReasoningEffort ?? 'off';
   const chatTimeoutMs: number | undefined = body.chatTimeoutMs as number | undefined;
   const completionMode: string | undefined = body.completionMode as string | undefined;
@@ -368,7 +372,10 @@ export async function POST(req: NextRequest): Promise<Response> {
   // default (or a mid-turn model switch) does not move a turn that is already
   // under way — the same policy as the saved context window at turn start.
   const turnReasoningEffort = resolveReasoningEffort(savedConfig.config);
-  const turnCompactionReasoningEffort = resolveCompactionReasoningEffort(savedConfig.config);
+  const turnCompactionReasoningEffort = resolveCompactionReasoningEffort(
+    compactionReasoningChoice(savedConfig.config),
+    turnReasoningEffort
+  );
   // The conversation's own compaction selection — ONE value. The body carries
   // it; the global pair comes from the saved config. A body that names a
   // compaction model WITHOUT the provider that serves it is REFUSED (400):

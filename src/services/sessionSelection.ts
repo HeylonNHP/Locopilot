@@ -32,7 +32,14 @@
  * unrepresentable: see {@link CompactionSelection}.
  */
 
-import { isReasoningEffort, REASONING_EFFORTS, type ReasoningEffort } from '@/types/chatConfig';
+import {
+  type CompactionReasoningEffort,
+  isCompactionReasoningEffort,
+  isReasoningEffort,
+  REASONING_EFFORTS,
+  type ReasoningEffort,
+  SAME_AS_MAIN_REASONING,
+} from '@/types/chatConfig';
 
 /**
  * The conversation's compaction selection: ONE value with THREE states.
@@ -395,7 +402,7 @@ export interface SessionSelectionColumns {
   /** The main model's reasoning level, or `null` to inherit the global default. */
   reasoning_effort: ReasoningEffort | null;
   /** The compaction model's reasoning level, or `null` to inherit the global default. */
-  compaction_reasoning_effort: ReasoningEffort | null;
+  compaction_reasoning_effort: CompactionReasoningEffort | null;
 }
 
 /** The selection as the code speaks about it. */
@@ -412,7 +419,7 @@ export interface SessionSelection {
   /** The main model's reasoning level, or `null` to inherit the global default. */
   reasoningEffort: ReasoningEffort | null;
   /** The compaction model's reasoning level, or `null` to inherit the global default. */
-  compactionReasoningEffort: ReasoningEffort | null;
+  compactionReasoningEffort: CompactionReasoningEffort | null;
 }
 
 /**
@@ -432,7 +439,7 @@ export interface SessionSelectionPatch {
   providerId?: string | null;
   compaction?: CompactionSelection;
   reasoningEffort?: ReasoningEffort | null;
-  compactionReasoningEffort?: ReasoningEffort | null;
+  compactionReasoningEffort?: CompactionReasoningEffort | null;
 }
 
 /**
@@ -471,7 +478,7 @@ export interface SessionDefaults {
   /** The main model's reasoning level a new conversation starts with. */
   reasoningEffort: ReasoningEffort;
   /** The compaction model's reasoning level a new conversation starts with. */
-  compactionReasoningEffort: ReasoningEffort;
+  compactionReasoningEffort: CompactionReasoningEffort;
 }
 
 /** A field-preserving change to the global defaults. */
@@ -485,7 +492,7 @@ export interface SessionDefaultsPatch {
    */
   compactionProviderId?: string | null;
   reasoningEffort?: ReasoningEffort;
-  compactionReasoningEffort?: ReasoningEffort;
+  compactionReasoningEffort?: CompactionReasoningEffort;
 }
 
 /**
@@ -612,18 +619,33 @@ function normaliseProviderId(value: unknown): string | null {
  * The result is a discriminated object on purpose: a valid level is itself a
  * string (`'high'`), so "string means error" would reject every legal value.
  */
-function parseReasoningLevel(
+function parseReasoningLevel<T extends ReasoningEffort | CompactionReasoningEffort>(
   field: string,
-  value: unknown
-): { ok: true; value: ReasoningEffort | null } | { ok: false; error: string } {
+  value: unknown,
+  isAllowed: (value: unknown) => value is T,
+  allowedNames: readonly string[]
+): { ok: true; value: T | null } | { ok: false; error: string } {
   if (value === undefined || value === null) return { ok: true, value: null };
-  if (!isReasoningEffort(value)) {
+  if (!isAllowed(value)) {
     return {
       ok: false,
-      error: `${field} must be one of: ${REASONING_EFFORTS.join(', ')}`,
+      error: `${field} must be one of: ${allowedNames.join(', ')}`,
     };
   }
   return { ok: true, value };
+}
+
+/** The main model's level: a real level only. */
+function parseMainReasoningLevel(field: string, value: unknown) {
+  return parseReasoningLevel<ReasoningEffort>(field, value, isReasoningEffort, REASONING_EFFORTS);
+}
+
+/** The compaction model's level: a real level, or "same as main model". */
+function parseCompactionReasoningLevel(field: string, value: unknown) {
+  return parseReasoningLevel<CompactionReasoningEffort>(field, value, isCompactionReasoningEffort, [
+    ...REASONING_EFFORTS,
+    SAME_AS_MAIN_REASONING,
+  ]);
 }
 
 /**
@@ -665,9 +687,9 @@ export function validateSessionSelection(
     legacyCompactionFallbackModel(globalCompactionModel, payload.model)
   );
   if (!compaction.ok) return compaction.error;
-  const reasoningEffort = parseReasoningLevel('reasoningEffort', payload.reasoningEffort);
+  const reasoningEffort = parseMainReasoningLevel('reasoningEffort', payload.reasoningEffort);
   if (!reasoningEffort.ok) return reasoningEffort.error;
-  const compactionReasoningEffort = parseReasoningLevel(
+  const compactionReasoningEffort = parseCompactionReasoningLevel(
     'compactionReasoningEffort',
     payload.compactionReasoningEffort
   );
@@ -751,13 +773,13 @@ export function validateSessionSelectionPatch(value: unknown): SessionSelectionP
   }
 
   if ('reasoningEffort' in payload) {
-    const level = parseReasoningLevel('reasoningEffort', payload.reasoningEffort);
+    const level = parseMainReasoningLevel('reasoningEffort', payload.reasoningEffort);
     if (!level.ok) return level.error;
     patch.reasoningEffort = level.value;
     fieldCount++;
   }
   if ('compactionReasoningEffort' in payload) {
-    const level = parseReasoningLevel(
+    const level = parseCompactionReasoningLevel(
       'compactionReasoningEffort',
       payload.compactionReasoningEffort
     );
@@ -808,7 +830,7 @@ export function resolveCreationSelection(
   selection: SessionSelection,
   defaults: {
     reasoningEffort?: ReasoningEffort | undefined;
-    compactionReasoningEffort?: ReasoningEffort | undefined;
+    compactionReasoningEffort?: CompactionReasoningEffort | undefined;
   }
 ): SessionSelection {
   return {

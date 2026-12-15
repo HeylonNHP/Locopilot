@@ -58,6 +58,35 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
 }
 
 /**
+ * The compaction model's reasoning choice. Besides a real level it can say
+ * "use whatever level the MAIN model runs at". That is not a level, so it is
+ * never sent to an adapter: `resolveCompactionReasoningEffort` turns it into
+ * the main model's level at turn start. Stored in the same TEXT columns as a
+ * level, so it needs no schema change.
+ */
+export const SAME_AS_MAIN_REASONING = 'same-as-main' as const;
+
+export type CompactionReasoningEffort = ReasoningEffort | typeof SAME_AS_MAIN_REASONING;
+
+/** Type guard: a real level, or the "same as main model" choice. */
+export function isCompactionReasoningEffort(value: unknown): value is CompactionReasoningEffort {
+  return value === SAME_AS_MAIN_REASONING || isReasoningEffort(value);
+}
+
+/**
+ * The level a compaction runs at. `same-as-main` takes the main model's level
+ * (which may itself be `default`, sending nothing, or `off`). A real level is
+ * returned as it is. The one copy of this rule: callers pass the main level
+ * they resolved for the same turn.
+ */
+export function resolveCompactionReasoningEffort(
+  compaction: CompactionReasoningEffort,
+  mainEffort: ReasoningEffort
+): ReasoningEffort {
+  return compaction === SAME_AS_MAIN_REASONING ? mainEffort : compaction;
+}
+
+/**
  * Configuration for the openai-compatible adapter's transient-error
  * retry layer (429, 408, 409, 5xx, network). Retry runs INSIDE the
  * adapter so every caller — main chat, sub-agents, compaction,
@@ -188,8 +217,9 @@ export interface Config {
    * `sessions.compaction_reasoning_effort`). Same canonical value space as
    * `reasoningEffort`; threaded through the compaction pipeline to the
    * provider adapters. Defaults to 'off' (no explicit level forwarded).
+   * `same-as-main` makes every compaction use the main model's level.
    */
-  compactionReasoningEffort?: ReasoningEffort;
+  compactionReasoningEffort?: CompactionReasoningEffort;
   /**
    * When true, the chat route prepends a `[Sent YYYY-MM-DD HH:MM]` header
    * to each user-role message in the LLM-bound conversation. The

@@ -35,7 +35,7 @@
  */
 
 import type { CompactionSelection } from '@/services/sessionSelection';
-import type { ReasoningEffort } from '@/types/chatConfig';
+import type { CompactionReasoningEffort, ReasoningEffort } from '@/types/chatConfig';
 
 export type SessionEvent =
   | {
@@ -59,7 +59,7 @@ export type SessionEvent =
       /** The main model's reasoning level, or `null` when it inherits the global default. */
       reasoningEffort: ReasoningEffort | null;
       /** The compaction model's reasoning level, or `null` when it inherits the global default. */
-      compactionReasoningEffort: ReasoningEffort | null;
+      compactionReasoningEffort: CompactionReasoningEffort | null;
     };
 
 type Listener = (event: SessionEvent) => void;

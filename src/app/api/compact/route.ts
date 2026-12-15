@@ -32,7 +32,13 @@ import {
   legacyCompactionFallbackModel,
 } from '@/services/sessionSelection';
 import { getAgentWorkingDirectory } from '@/tools/workingDirectory';
-import { isReasoningEffort, type ReasoningEffort } from '@/types/chatConfig';
+import {
+  type CompactionReasoningEffort,
+  isCompactionReasoningEffort,
+  isReasoningEffort,
+  type ReasoningEffort,
+  resolveCompactionReasoningEffort,
+} from '@/types/chatConfig';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,10 +72,15 @@ export async function POST(request: NextRequest): Promise<Response> {
   const focusRaw: unknown = body.focus;
 
   const compactionReasoningEffortRaw: unknown = body.compactionReasoningEffort;
-  const compactionReasoningEffort: ReasoningEffort | undefined = isReasoningEffort(
-    compactionReasoningEffortRaw
-  )
-    ? compactionReasoningEffortRaw
+  const compactionReasoningEffort: CompactionReasoningEffort | undefined =
+    isCompactionReasoningEffort(compactionReasoningEffortRaw)
+      ? compactionReasoningEffortRaw
+      : undefined;
+  // The MAIN level of the conversation, for "same as main model". The client
+  // omits it when the conversation inherits the default.
+  const mainReasoningEffortRaw: unknown = body.reasoningEffort;
+  const mainReasoningEffort: ReasoningEffort | undefined = isReasoningEffort(mainReasoningEffortRaw)
+    ? mainReasoningEffortRaw
     : undefined;
 
   if (typeof model !== 'string' || !model.trim()) {
@@ -315,7 +326,10 @@ export async function POST(request: NextRequest): Promise<Response> {
           signal: request.signal,
           // The body's pin wins; a conversation that inherits falls back to
           // the saved default, and with neither, reasoning is off.
-          reasoningEffort: compactionReasoningEffort ?? config?.compactionReasoningEffort ?? 'off',
+          reasoningEffort: resolveCompactionReasoningEffort(
+            compactionReasoningEffort ?? config?.compactionReasoningEffort ?? 'off',
+            mainReasoningEffort ?? config?.reasoningEffort ?? 'off'
+          ),
           // Live compaction speed for the t/s badge.
           onTps: (tps: number) => {
             sendEvent('status', { phase: 'compacting', tps });

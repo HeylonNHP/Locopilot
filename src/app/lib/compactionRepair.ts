@@ -1,5 +1,5 @@
 import type { ChatAction } from '@/app/lib/chatStore';
-import type { ReasoningEffort } from '@/types/chatConfig';
+import type { CompactionReasoningEffort, ReasoningEffort } from '@/types/chatConfig';
 
 import { saveFailureMessage, type SaveResult } from '@/app/lib/sessionSelectionClient';
 import {
@@ -17,7 +17,7 @@ export interface CompactionRepairInput {
   model: string;
   activeProviderId: string | null;
   reasoningEffort: ReasoningEffort | null | undefined;
-  compactionReasoningEffort: ReasoningEffort | null | undefined;
+  compactionReasoningEffort: CompactionReasoningEffort | null | undefined;
 }
 
 export interface CompactionRepair {
