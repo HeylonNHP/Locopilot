@@ -17,6 +17,14 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-065 — `spawn powershell ENOENT`: two conversations are still unexplained
+
+- **Status:** Not verified. The check in `src/tools/workingDirectoryCheck.ts` (2026-12-16) covers every cause that was proven.
+- **Claim (inferred, not proven):** in session 564 (2026-09-04) and session 650 (2026-09-22) of the production `locopilot.db`, the saved working directory had been deleted by an earlier build or clean step. Both used valid paths in their arguments; the failing call came straight after a `dotnet build` / `Get-ChildItem` call.
+- **Proven for the others:** sessions 235 and 478 passed `cwd` as `/c/...`, session 345 as `/home/assistant`, and session 316's saved folder was deleted (Node 26 on Windows reproduces `spawn powershell ENOENT` for a missing `cwd`).
+- **How to confirm:** after some real use, search the database (read-only) for tool results containing `Command not run: the working directory`, and for any new `Spawn error: spawn ... ENOENT`. A spawn ENOENT that still appears with a valid folder means the shell program really is missing, or the folder vanished between the check and the start.
+- **Also not run:** the end-to-end cases of `tests/run-command-cwd.test.mjs` on real Linux or macOS.
+
 ### C-057 — Does the delegation checklist improve sub-agent briefs?
 
 - **Status:** Not verified.

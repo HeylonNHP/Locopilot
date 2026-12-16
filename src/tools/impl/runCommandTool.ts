@@ -31,6 +31,10 @@ import {
   setAgentWorkingDirectory,
   type WorkingDirectoryScope,
 } from '@/tools/workingDirectory';
+import {
+  checkWorkingDirectory,
+  formatWorkingDirectoryProblem,
+} from '@/tools/workingDirectoryCheck';
 
 const isWindows = os.platform() === 'win32';
 
@@ -125,6 +129,8 @@ interface ProcessEntry {
   spillEnabled: boolean;
   /** True when the command was interrupted instead of finishing on its own. */
   aborted: boolean;
+  /** True when the shell could not be started at all (no command ran). */
+  spawnFailed?: boolean;
   ttlTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -355,6 +361,12 @@ function buildOutput(entry: ProcessEntry, finished: boolean, processId: number |
       const code = entry.exitCode ?? 'unknown';
       if (code === 0) {
         parts.push(`exit_code: ${code}`);
+      } else if (entry.spawnFailed) {
+        // The command never ran, so "try a corrected command" and "do not
+        // repeat it" are both wrong: nothing about the command was judged.
+        parts.push(
+          `exit_code: ${code} (the shell could not be started; see the spawn error above)`
+        );
       } else {
         parts.push(
           `exit_code: ${code} (COMMAND FAILED — review stderr above and try a corrected command; ` +
@@ -400,6 +412,15 @@ export async function runCommand(
   const workingDirectory = trimmedCwd
     ? resolveAgentPath(scope, trimmedCwd)
     : getAgentWorkingDirectory(scope);
+
+  // Node reports a missing `cwd` as `spawn <shell> ENOENT`, which reads as a
+  // broken terminal. Check the folder first and say what is actually wrong.
+  const directoryProblem = checkWorkingDirectory(
+    workingDirectory,
+    trimmedCwd ? 'argument' : 'saved',
+    trimmedCwd
+  );
+  if (directoryProblem) return formatWorkingDirectoryProblem(directoryProblem);
 
   const workdirNonce = crypto.randomUUID
     ? crypto.randomUUID()
@@ -633,7 +654,15 @@ export async function runCommand(
         finalize(-1);
         return;
       }
-      entry.stderr.append(Buffer.from(`\nSpawn error: ${err.message}`));
+      entry.spawnFailed = true;
+      const detail =
+        (err as NodeJS.ErrnoException).code === 'ENOENT'
+          ? // The folder was checked before the start, so ENOENT now means the
+            // program was not found (or the folder vanished a moment ago).
+            `${err.message} (the program "${config.bin}" for shell "${effectiveShell}" was not ` +
+            `found, or the working directory "${workingDirectory}" was removed just before the start)`
+          : err.message;
+      entry.stderr.append(Buffer.from(`\nSpawn error: ${detail}`));
       onProgress?.('run_command: spawn error.');
       finalize(-1);
     });
