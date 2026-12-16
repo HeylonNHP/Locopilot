@@ -168,6 +168,10 @@ function applyCompactResult(
         evalCount: 0,
         totalTokens: compactData.stats.newTokenCount,
         ...(badgeLimit === null ? {} : { tokenLimit: badgeLimit }),
+        // Compaction invalidates the stored breakdown's Messages slice; the
+        // server clears it, and the in-memory copy is cleared here so the
+        // popover shows its degraded state until the next turn reports one.
+        contextBreakdown: null,
       },
       ...toCompactSession,
     });

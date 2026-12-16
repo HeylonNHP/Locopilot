@@ -111,6 +111,7 @@ export type DiagnosticPhase =
   | 'compaction_end'
   | 'empty_response_recovery'
   | 'context_limit_recovery'
+  | 'context_breakdown_failed'
   | 'transient_retry'
   | 'tool_call_dropped'
   | 'abort'

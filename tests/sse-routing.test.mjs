@@ -615,6 +615,9 @@ describe('compaction', () => {
           evalCount: 0,
           totalTokens: 100,
           tokenLimit: 4096,
+          // Compaction clears the stored breakdown (its Messages slice is
+          // stale); the popover shows its degraded state until the next turn.
+          contextBreakdown: null,
         },
         targetSessionId: 9,
       },

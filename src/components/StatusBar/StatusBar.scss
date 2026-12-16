@@ -21,6 +21,36 @@
     text-shadow: 0 0 8px rgba(var(--rgb-accent), 0.3);
   }
 
+  // The token readout is the trigger for the context-usage popover. Styled
+  // like the other clickable status-bar items, but it is a real <button> so
+  // it is reachable by keyboard; its colour/weight still come from the
+  // statusbar-token-* class beside it.
+  &-token-button {
+    appearance: none;
+    background: none;
+    border: none;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+    cursor: pointer;
+    user-select: none;
+    border-radius: 6px;
+    padding: 2px 6px;
+    margin: -2px -6px;
+    white-space: nowrap;
+    transition: background 0.2s ease;
+
+    &:hover {
+      background: rgba(var(--rgb-accent), 0.1);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+  }
+
   &-token {
     &-green {
       color: var(--status-success);

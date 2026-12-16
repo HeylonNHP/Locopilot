@@ -5,6 +5,7 @@ import type { CompactionSelection } from '@/services/sessionSelection';
 import type { ChatPhase, DoneReason, SubagentChunkType } from '@/services/sseNames';
 import type { ToolCallArguments } from '@/tools/tools';
 import type { ReasoningEffort } from '@/types/chatConfig';
+import type { ContextBreakdown } from '@/types/contextBreakdown';
 
 /**
  * Token statistics payload emitted on the `done` SSE event.
@@ -36,6 +37,12 @@ export interface SseTokenStats {
    * stop with no tool calls).
    */
   modelContextLimit?: number | null;
+  /**
+   * The reconciled context-window breakdown for this turn. `null` when the
+   * server could not compute one (no resolved window); absent on the transient
+   * `status` events, which must not clear the last completed turn's snapshot.
+   */
+  contextBreakdown?: ContextBreakdown | null;
 }
 
 /**

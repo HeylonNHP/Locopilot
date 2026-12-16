@@ -5,6 +5,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 
 import { enqueueSessionOperation } from '@/app/lib/sessionWriteQueue';
 import { loadConfig } from '@/services/configManager';
+import { parseStoredContextBreakdown } from '@/services/contextBreakdown';
 import { selectionWriteProblem } from '@/services/contextWindow/configProblem';
 import {
   deleteSession,
@@ -12,6 +13,7 @@ import {
   listSessions,
   loadSessionMessages,
   sessionExists,
+  toPublicSession,
   updateSessionSelection,
 } from '@/services/history';
 import {
@@ -51,8 +53,17 @@ export async function GET(
       promptEvalCount: session.last_prompt_eval_count,
       evalCount: session.last_eval_count,
       totalTokens: session.last_total_tokens,
+      // The last turn's context-window breakdown, parsed from the session row;
+      // null for a session that has never completed a turn since this feature
+      // existed (the popover then shows its degraded state).
+      contextBreakdown: parseStoredContextBreakdown(session.last_context_breakdown),
     };
-    return NextResponse.json({ session, messages, estimatedTokens, lastTokenStats });
+    return NextResponse.json({
+      session: toPublicSession(session),
+      messages,
+      estimatedTokens,
+      lastTokenStats,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json({ error: `Failed to load session: ${message}` }, { status: 500 });

@@ -384,6 +384,11 @@ export async function POST(request: NextRequest): Promise<Response> {
             {
               promptEvalCount: result.stats.newTokenCount,
               evalCount: 0,
+              // The stored snapshot describes the pre-compaction history; its
+              // Messages slice is now wrong. Clear it here and let the next
+              // completed turn store a fresh one (the popover shows its
+              // degraded state until then).
+              contextBreakdown: null,
             }
           );
         }

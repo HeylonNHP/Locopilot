@@ -17,6 +17,15 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-067 — Context-usage popover: no live turn has been seen in it yet
+
+- **Status:** Not verified with real turn data (2026-12-15). Feature: the context-window breakdown popover behind the status-bar token button (see the 2026-12-15 entry in `docs/CHANGELOG.md`).
+- **Claim:** after a completed turn, clicking the token readout shows the server-measured breakdown (Messages, System prompt, Skills, System tools, MCP tools, Other, Autocompact buffer, Free space) on a stacked bar with a compaction-trigger tick, with rows that sum to the used count; it persists across a reload of that conversation, and clears (degraded view) after `/compact`.
+- **Verified here (Node 24.11.0):** `tsc --noEmit`, ESLint and Prettier clean; `tests/context-breakdown.test.mjs` (25 tests, including the measurement path with a real system prompt/tools and the reconciliation invariants) and `tests/context-usage-format.test.mjs` (28 tests); affected existing suites (`sse-routing`, `chat-store`, `context-window`, `session-order`, `session-model-selection`, `recent-files-store`, `compact-receipt`, `compact-abort-route`, `message-memo`) pass. Real page in headless Chromium against the dev server on port 3001: the token button opens the degraded popover (no snapshot on those sessions) by mouse click and by keyboard Enter, Escape closes it and focus returns to the button, no console errors; `GET /api/sessions` omits the raw column and `GET /api/sessions/[id]` returns `lastTokenStats.contextBreakdown: null` for a session with no snapshot. The full-breakdown view was rendered from the real component with a synthetic snapshot in an isolated harness, light and dark themes (screenshots inspected).
+- **Not run:** a live completed turn feeding the popover; the values `computeTurnContextBreakdown` puts in the rows for a real request (especially the skills subtraction and the native/MCP split when Tool Search is on or off); reload of a real session returning the stored snapshot; the post-compaction clear in the app; the popover next to a narrow viewport edge.
+- **How to confirm:** in the app, send one message on a model that reports `prompt_eval_count` and wait for the reply; click the token readout: rows must sum (within rounding) to the headline used count and `used + buffer + free` to the window; compare with the status bar's percentage (the headline uses the INPUT count, not the reply's tokens, so it can differ slightly from the badge). Reload the conversation: the popover shows the same rows. Run `/compact`: the popover shows "The itemised breakdown appears after the next reply" until the next turn completes. Check both themes and a narrow window (popover must stay inside the viewport). On a Tool Search–on setup, MCP tools should appear as one MCP row.
+- **Needs:** a browser and a configured provider.
+
 ### C-066 — `run_command` multi-line and silent-result changes: what was not verified
 
 - **Status:** Not verified. Built and tested 2026-12-16 on Windows only.

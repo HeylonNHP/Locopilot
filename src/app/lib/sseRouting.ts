@@ -623,6 +623,10 @@ export function routeSseEvent(
             evalCount: 0,
             totalTokens: data.stats.newTokenCount,
             ...(tokenLimit === null ? {} : { tokenLimit }),
+            // The server clears the stored snapshot on compaction (the
+            // Messages slice is stale); clear the in-memory copy too so the
+            // popover shows its degraded state until the next turn.
+            contextBreakdown: null,
           },
           ...(compactOwner === undefined ? {} : { targetSessionId: compactOwner }),
         });

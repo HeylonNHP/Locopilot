@@ -33,6 +33,7 @@ import type {
   SubagentToolResult,
   ToolDefinition,
 } from '@/services/adapters/llmAdapter';
+import type { ContextBreakdown } from '@/types/contextBreakdown';
 
 import {
   type ApprovalDecision,
@@ -82,6 +83,7 @@ import {
   resolveWebSearchRequestTimeoutMs,
 } from '@/services/configDefaults';
 import { loadConfig, readConfig } from '@/services/configManager';
+import { computeTurnContextBreakdown } from '@/services/contextBreakdown';
 import {
   compactionModelServiceProblem,
   compactionProblemFor,
@@ -655,7 +657,11 @@ export async function POST(req: NextRequest): Promise<Response> {
         if (pendingReplace) {
           const replacement = pendingReplace;
           const result = await writeOnce('flushSessionState pendingReplace', () =>
-            enqueueSessionWrite(sessionId, () => replacement, { promptEvalCount, evalCount })
+            enqueueSessionWrite(sessionId, () => replacement, {
+              promptEvalCount,
+              evalCount,
+              ...(turnContextBreakdown === null ? {} : { contextBreakdown: turnContextBreakdown }),
+            })
           );
           if (!result.ok) {
             return result;
@@ -667,6 +673,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             enqueueSessionWrite(sessionId, (fresh) => [...fresh, ...appends], {
               promptEvalCount,
               evalCount,
+              ...(turnContextBreakdown === null ? {} : { contextBreakdown: turnContextBreakdown }),
             })
           );
           if (!result.ok) {
@@ -784,6 +791,12 @@ export async function POST(req: NextRequest): Promise<Response> {
       let activeSessionId: number | undefined = parsedSessionId;
       let promptEvalCount = 0;
       let evalCount = 0;
+      // The context-window breakdown snapshot for the StatusBar popover,
+      // computed once at the end of a completed turn (see the `done` path).
+      // `null` until then; an intermediate flush of the same turn keeps
+      // whatever the database already holds (`SessionTokenStats.contextBreakdown`
+      // absent = leave the stored snapshot alone).
+      let turnContextBreakdown: ContextBreakdown | null = null;
       // Aggregates generation speed across every LLM call in this turn
       // (sum of counts / sum of durations), so a multi-call tool loop
       // reports the turn's true rate instead of "last call wins". See
@@ -3290,6 +3303,40 @@ export async function POST(req: NextRequest): Promise<Response> {
 
           // Persist final state (append any remaining server-generated
           // messages to the latest DB state).
+          //
+          // The context-window breakdown is measured just before the final
+          // flush (so the session row carries it for reloads) while every
+          // ingredient the request actually sent is still in scope: the
+          // system message in `currentMessages[0]`, the conversation, and
+          // the merged tool list. Measured with the same calibrated counters
+          // the auto-compaction gate uses; `promptEvalCount` is the
+          // provider's own count and is what the rows reconcile against.
+          if (effectiveNumCtx > 0) {
+            try {
+              const firstMessage = currentMessages[0];
+              const systemPrompt =
+                firstMessage?.role === 'system' ? (firstMessage.content ?? '') : '';
+              turnContextBreakdown = computeTurnContextBreakdown({
+                model: model as string,
+                systemPrompt,
+                conversationMessages: currentMessages.filter((m) => m.role !== 'system'),
+                tools: mergedTools ?? [],
+                limitTokens: effectiveNumCtx,
+                usedTokens: promptEvalCount,
+              });
+            } catch (err) {
+              // The meter is informational: a measurement failure must never
+              // end a turn that otherwise completed.
+              debugLog.diagnostic({
+                layer: 'route',
+                phase: 'context_breakdown_failed',
+                ...logCtx(activeSessionId),
+                model: model as string,
+                error: err,
+              });
+              turnContextBreakdown = null;
+            }
+          }
           salvageSteerMessages();
           const flushResult = await flushSessionState();
           if (!flushResult.ok) {
@@ -3321,6 +3368,9 @@ export async function POST(req: NextRequest): Promise<Response> {
               totalTokens,
               tokenLimit: effectiveNumCtx,
               modelContextLimit,
+              // The reconciled breakdown for the popover; null when no window
+              // was resolved this turn (the popover shows its degraded state).
+              contextBreakdown: turnContextBreakdown,
               promptTps: tpsSnapshot.promptTps,
               evalTps: tpsSnapshot.evalTps,
               // Always sent, so the client's merge cannot keep a previous

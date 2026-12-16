@@ -287,6 +287,10 @@ export function useDataLoaders(refs: StableRefs) {
               totalTokens: explicitStats.totalTokens,
               ...(knownLimit === undefined ? {} : { tokenLimit: knownLimit }),
               isEstimated: false,
+              // The stored snapshot for this session, or an explicit `null`
+              // when the session has none (so a stale one from a previous
+              // load of the same slot cannot survive).
+              contextBreakdown: explicitStats.contextBreakdown ?? null,
             },
             targetSessionId: sessionId,
           });
@@ -300,6 +304,7 @@ export function useDataLoaders(refs: StableRefs) {
               totalTokens: sessionStats.last_total_tokens,
               ...(knownLimit === undefined ? {} : { tokenLimit: knownLimit }),
               isEstimated: false,
+              contextBreakdown: null,
             },
             targetSessionId: sessionId,
           });
@@ -313,6 +318,7 @@ export function useDataLoaders(refs: StableRefs) {
               totalTokens: data.estimatedTokens,
               ...(knownLimit === undefined ? {} : { tokenLimit: knownLimit }),
               isEstimated: true,
+              contextBreakdown: null,
             },
             targetSessionId: sessionId,
           });

@@ -4,14 +4,14 @@ import { type NextRequest, NextResponse } from 'next/server';
 
 import { loadConfig } from '@/services/configManager';
 import { selectionWriteProblem } from '@/services/contextWindow/configProblem';
-import { createSession, listSessions, searchSessions } from '@/services/history';
+import { createSession, listSessions, searchSessions, toPublicSession } from '@/services/history';
 import { resolveCreationSelection, validateSessionSelection } from '@/services/sessionSelection';
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get('q')?.trim();
-    const sessions = q ? searchSessions(q) : listSessions();
+    const sessions = (q ? searchSessions(q) : listSessions()).map(toPublicSession);
     return NextResponse.json({ sessions });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
@@ -102,7 +102,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const sessions = listSessions();
     const session = sessions.find((s) => s.id === id);
 
-    return NextResponse.json({ session }, { status: 201 });
+    return NextResponse.json(
+      { session: session ? toPublicSession(session) : undefined },
+      { status: 201 }
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json({ error: `Failed to create session: ${message}` }, { status: 500 });

@@ -25,6 +25,7 @@ import type {
   ProviderConfig,
   ReasoningEffort,
 } from '@/types/chatConfig';
+import type { ContextBreakdown } from '@/types/contextBreakdown';
 
 import { positiveInteger, withProviderNumCtx } from '@/app/lib/contextWindow';
 import { randomId } from '@/app/lib/randomId';
@@ -184,6 +185,13 @@ export interface SessionState {
     evalTpsEstimated?: boolean;
     isEstimated?: boolean;
     modelContextLimit?: number | null;
+    /**
+     * The context-window breakdown from the last completed turn (the `done`
+     * event or a reloaded session). `null` after a compaction clears it;
+     * `undefined` before any turn has reported one. See
+     * `src/types/contextBreakdown.ts`.
+     */
+    contextBreakdown?: ContextBreakdown | null;
   } | null;
   currentTps: number | null;
   compactingPhases: string[];
@@ -475,6 +483,13 @@ export interface ChatState {
      * {@link requestedNumCtx}.
      */
     modelContextLimit?: number | null;
+    /**
+     * The context-window breakdown from the last completed turn (the `done`
+     * event or a reloaded session). `null` after a compaction clears it;
+     * `undefined` before any turn has reported one. See
+     * `src/types/contextBreakdown.ts`.
+     */
+    contextBreakdown?: ContextBreakdown | null;
   } | null;
   currentTps: number | null;
   compactingPhases: string[];

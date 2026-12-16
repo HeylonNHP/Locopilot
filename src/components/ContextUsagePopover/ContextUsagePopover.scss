@@ -1,0 +1,229 @@
+// ================================================================
+//  Component: ContextUsagePopover
+//
+//  The breakdown behind the StatusBar token button. Same portal shell as
+//  ModelSelector / ReasoningEffortSelector; the slice colours are defined once
+//  on the popover and used by both the bar segments and the row swatches, so a
+//  row and its segment can never disagree.
+//
+//  Class names mirror the component: the shell is `.context-usage-popover*`;
+//  the bar, tones, rows and swatches keep their own `.context-usage-*` names
+//  because the tone classes are shared between two different elements.
+// ================================================================
+
+.context-usage-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 10px;
+  background: var(--bg-popover);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  z-index: var(--z-popover);
+  overflow-y: auto;
+  backdrop-filter: blur(var(--blur-overlay)) saturate(180%);
+  box-shadow:
+    0 16px 40px rgba(var(--rgb-shadow-navy), 0.18),
+    inset 0 1px 0 var(--glass-inset-highlight);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+
+  // ── Slice tones (shared by the bar and the swatches) ────────
+  --ctx-tone-messages: var(--accent);
+  --ctx-tone-systemPrompt: var(--color-purple);
+  --ctx-tone-skills: var(--color-aqua);
+  --ctx-tone-systemTools: var(--status-success);
+  --ctx-tone-mcpTools: var(--color-sun);
+  --ctx-tone-other: var(--text-secondary);
+  --ctx-tone-buffer: rgba(var(--rgb-shadow-navy), 0.38);
+  --ctx-tone-free: rgba(var(--rgb-shadow-navy), 0.14);
+  --ctx-tone-in-use: var(--accent);
+
+  &-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  &-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.01em;
+  }
+
+  &-headline {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  &-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 8px;
+    border-top: 1px solid var(--glass-border-soft);
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+}
+
+// ── Stacked bar ───────────────────────────────────────────────
+.context-usage-bar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--ctx-tone-free);
+  // The trigger tick sits at the bar's edge; keep it visible above segments.
+  isolation: isolate;
+
+  &-seg {
+    height: 100%;
+    flex: 0 0 auto;
+    min-width: 1px;
+    transition: width 0.25s ease;
+  }
+
+  &-trigger {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1.5px dashed rgba(var(--rgb-shadow-navy), 0.65);
+    pointer-events: none;
+    z-index: 2;
+  }
+}
+
+// ── Slice tones ───────────────────────────────────────────────
+.context-usage-tone-messages {
+  background: var(--ctx-tone-messages);
+}
+
+.context-usage-tone-systemPrompt {
+  background: var(--ctx-tone-systemPrompt);
+}
+
+.context-usage-tone-skills {
+  background: var(--ctx-tone-skills);
+}
+
+.context-usage-tone-systemTools {
+  background: var(--ctx-tone-systemTools);
+}
+
+.context-usage-tone-mcpTools {
+  background: var(--ctx-tone-mcpTools);
+}
+
+.context-usage-tone-other {
+  background: var(--ctx-tone-other);
+}
+
+.context-usage-tone-buffer {
+  background: var(--ctx-tone-buffer);
+  // Hatched: reserved, not occupied.
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.28) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.context-usage-tone-free {
+  background: var(--ctx-tone-free);
+}
+
+.context-usage-tone-in-use {
+  background: var(--ctx-tone-in-use);
+}
+
+// ── Rows ──────────────────────────────────────────────────────
+.context-usage-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.context-usage-row {
+  display: grid;
+  grid-template-columns: 10px 1fr auto auto;
+  align-items: center;
+  column-gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+
+  &-label {
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &-tokens {
+    color: var(--text-primary);
+    text-align: right;
+    min-width: 44px;
+  }
+
+  &-pct {
+    color: var(--text-secondary);
+    text-align: right;
+    min-width: 48px;
+  }
+
+  &-tail &-label,
+  &-tail &-tokens {
+    color: var(--text-secondary);
+  }
+
+  &-divided {
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--glass-border-soft);
+  }
+}
+
+.context-usage-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+
+  &.context-usage-tone-free {
+    background: transparent;
+    border: 1px solid rgba(var(--rgb-shadow-navy), 0.35);
+    box-sizing: border-box;
+  }
+}
+
+.context-usage-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.context-usage-provenance {
+  color: var(--text-secondary);
+
+  &-est {
+    color: var(--status-warning);
+  }
+}
+
+.context-usage-trigger-note {
+  color: var(--text-secondary);
+}

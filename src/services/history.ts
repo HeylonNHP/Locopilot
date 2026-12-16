@@ -16,6 +16,8 @@
 
 import Database from 'better-sqlite3';
 
+import type { ContextBreakdown } from '@/types/contextBreakdown';
+
 import { debugLog } from '@/app/lib/debugLogger';
 import { DB_PATH } from '@/services/paths';
 import {
@@ -45,11 +47,36 @@ export interface Session extends SessionSelectionColumns {
   last_prompt_eval_count: number | null;
   last_eval_count: number | null;
   last_total_tokens: number | null;
+  /** JSON snapshot of the last turn's context breakdown (`ContextBreakdown`), or NULL. */
+  last_context_breakdown: string | null;
+}
+
+/**
+ * A session row as the API returns it: everything except the raw
+ * `last_context_breakdown` JSON cell.
+ *
+ * WHY it is stripped: the cell is a snapshot the client receives PARSED (in
+ * `lastTokenStats.contextBreakdown` on `GET /api/sessions/[id]`) and never
+ * reads off the list, so shipping the JSON string with every row in
+ * `GET /api/sessions` would only bloat every sidebar refresh.
+ */
+export type PublicSession = Omit<Session, 'last_context_breakdown'>;
+
+export function toPublicSession(session: Session): PublicSession {
+  const { last_context_breakdown: _storedBreakdown, ...rest } = session;
+  return rest;
 }
 
 export interface SessionTokenStats {
   promptEvalCount: number;
   evalCount: number;
+  /**
+   * The context breakdown to persist with these stats. ABSENT leaves the stored
+   * snapshot untouched (an intermediate flush of the same turn); an explicit
+   * `null` clears it (a compaction invalidates the message slice); an object
+   * replaces it.
+   */
+  contextBreakdown?: ContextBreakdown | null;
 }
 
 /**
@@ -189,6 +216,11 @@ function addColumnIfMissing(sql: string): void {
 addColumnIfMissing('ALTER TABLE sessions ADD COLUMN last_prompt_eval_count INTEGER');
 addColumnIfMissing('ALTER TABLE sessions ADD COLUMN last_eval_count INTEGER');
 addColumnIfMissing('ALTER TABLE sessions ADD COLUMN last_total_tokens INTEGER');
+// The last turn's context-window breakdown, as JSON (`ContextBreakdown`).
+// Nullable: a session that has never completed a turn (or one created before
+// this feature) has no snapshot, and the popover shows its degraded state for
+// it rather than a stale one.
+addColumnIfMissing('ALTER TABLE sessions ADD COLUMN last_context_breakdown TEXT');
 // A conversation's own model selection. `sessions.model` already existed and
 // is the conversation's main model; these three pin the rest of it. They are
 // nullable on purpose: NULL means "not pinned", so a row written before this
@@ -377,8 +409,15 @@ const stmtUpdateSessionTokenStats = db.prepare<[number, number, number, number]>
   `UPDATE sessions SET last_prompt_eval_count = ?, last_eval_count = ?, last_total_tokens = ?, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
+/** Same update, also replacing the stored context breakdown (NULL clears it). */
+const stmtUpdateSessionTokenStatsWithBreakdown = db.prepare<
+  [number, number, number, string | null, number]
+>(
+  `UPDATE sessions SET last_prompt_eval_count = ?, last_eval_count = ?, last_total_tokens = ?, last_context_breakdown = ?, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
+);
+
 const stmtClearSessionTokenStats = db.prepare<[number]>(
-  `UPDATE sessions SET last_prompt_eval_count = NULL, last_eval_count = NULL, last_total_tokens = NULL, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
+  `UPDATE sessions SET last_prompt_eval_count = NULL, last_eval_count = NULL, last_total_tokens = NULL, last_context_breakdown = NULL, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
 /**
@@ -773,12 +812,24 @@ export function updateSessionMessages(
 
     if (tokenStats) {
       const totalTokens = tokenStats.promptEvalCount + tokenStats.evalCount;
-      stmtUpdateSessionTokenStats.run(
-        tokenStats.promptEvalCount,
-        tokenStats.evalCount,
-        totalTokens,
-        sessionId
-      );
+      if (tokenStats.contextBreakdown === undefined) {
+        // An intermediate flush of the turn: keep whichever breakdown was
+        // stored before (the turn's final flush replaces it).
+        stmtUpdateSessionTokenStats.run(
+          tokenStats.promptEvalCount,
+          tokenStats.evalCount,
+          totalTokens,
+          sessionId
+        );
+      } else {
+        stmtUpdateSessionTokenStatsWithBreakdown.run(
+          tokenStats.promptEvalCount,
+          tokenStats.evalCount,
+          totalTokens,
+          tokenStats.contextBreakdown === null ? null : JSON.stringify(tokenStats.contextBreakdown),
+          sessionId
+        );
+      }
     } else {
       stmtUpdateSessionTimestamp.run(sessionId);
     }

@@ -5,6 +5,7 @@ import { useChat } from '@/app/lib/chatStore';
 import { describeContextWindow } from '@/app/lib/contextWindow';
 import { resolveTpsDisplay } from '@/app/lib/tpsDisplay';
 import CompletionModeSelector from '@/components/CompletionModeSelector';
+import ContextUsagePopover from '@/components/ContextUsagePopover';
 import ModelSelector from '@/components/ModelSelector';
 import ReasoningEffortSelector from '@/components/ReasoningEffortSelector';
 import { displayedEffort } from '@/services/reasoningLevels';
@@ -60,6 +61,8 @@ export default function StatusBar() {
   const lastClickRef = useRef<{ x: number; y: number } | null>(null);
   const [showModeSelector, setShowModeSelector] = useState(false);
   const [showReasoningSelector, setShowReasoningSelector] = useState(false);
+  const [showContextPopover, setShowContextPopover] = useState(false);
+  const contextUsageRef = useRef<HTMLButtonElement>(null);
 
   // Sync isDark with the current data-theme attribute (set by FOUC script or toggle)
   useEffect(() => {
@@ -137,6 +140,18 @@ export default function StatusBar() {
     setShowReasoningSelector(false);
   }, []);
 
+  const handleOpenContextPopover = useCallback(
+    ({ clientX, clientY }: { clientX: number; clientY: number }) => {
+      lastClickRef.current = { x: clientX, y: clientY };
+      setShowContextPopover(true);
+    },
+    []
+  );
+
+  const handleCloseContextPopover = useCallback(() => {
+    setShowContextPopover(false);
+  }, []);
+
   const handleThemeToggle = useCallback(() => {
     const next = isDark ? 'frutiger-aero' : 'dark';
     document.documentElement.dataset.theme = next;
@@ -212,11 +227,30 @@ export default function StatusBar() {
       {currentSessionId !== null && streamingSessions.has(currentSessionId) && (
         <span className="statusbar-streaming">● Streaming</span>
       )}
-      <span className={tokenColorClass}>
+      <button
+        type="button"
+        ref={contextUsageRef}
+        className={`statusbar-token-button ${tokenColorClass}`}
+        onClick={handleOpenContextPopover}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (contextUsageRef.current) {
+              const rect = contextUsageRef.current.getBoundingClientRect();
+              handleOpenContextPopover({ clientX: rect.left + rect.width / 2, clientY: rect.top });
+            } else {
+              handleOpenContextPopover({ clientX: 0, clientY: 0 });
+            }
+          }
+        }}
+        aria-haspopup="dialog"
+        aria-expanded={showContextPopover}
+        title="Show what is filling the context window"
+      >
         {totalTokens}/{tokenLimit === null ? '—' : tokenLimit} tokens
         {pct === null ? '' : ` (${pct}%)`} {sourceLabel}
         {modelMaxLabel && <span className="statusbar-model-max"> {modelMaxLabel}</span>}
-      </span>
+      </button>
       {tpsLabel && <span>{tpsLabel}</span>}
       <span>
         {modelsLoading ? (
@@ -371,6 +405,16 @@ export default function StatusBar() {
         lastClickRef={lastClickRef}
         isOpen={showReasoningSelector}
         onClose={handleCloseReasoningSelector}
+      />
+
+      <ContextUsagePopover
+        anchorRef={contextUsageRef}
+        lastClickRef={lastClickRef}
+        isOpen={showContextPopover}
+        onClose={handleCloseContextPopover}
+        breakdown={tokenStats?.contextBreakdown ?? null}
+        usedTokens={totalTokens}
+        limitTokens={tokenLimit}
       />
 
       <button
