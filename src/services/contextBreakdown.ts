@@ -31,6 +31,7 @@ import {
   type ContextBreakdown,
   type ContextSlice,
   type ContextSliceKey,
+  isContextBreakdown,
 } from '@/types/contextBreakdown';
 
 import { computeCompactionReserveTokens, computeCompactionTriggerTokens } from './compact/budget';
@@ -204,43 +205,7 @@ export function parseStoredContextBreakdown(raw: unknown): ContextBreakdown | nu
   if (typeof raw !== 'string' || raw.length === 0) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    const candidate = parsed as Partial<ContextBreakdown>;
-    if (
-      typeof candidate.usedTokens !== 'number' ||
-      typeof candidate.limitTokens !== 'number' ||
-      typeof candidate.estimated !== 'boolean' ||
-      !Array.isArray(candidate.slices) ||
-      typeof candidate.bufferTokens !== 'number' ||
-      typeof candidate.reserveTokens !== 'number' ||
-      typeof candidate.triggerTokens !== 'number' ||
-      typeof candidate.freeTokens !== 'number'
-    ) {
-      return null;
-    }
-    const slices: ContextSlice[] = [];
-    for (const slice of candidate.slices as unknown[]) {
-      if (typeof slice !== 'object' || slice === null) return null;
-      const { key, tokens } = slice as { key?: unknown; tokens?: unknown };
-      if (
-        typeof key !== 'string' ||
-        !(CONTEXT_SLICE_KEYS as readonly string[]).includes(key) ||
-        typeof tokens !== 'number'
-      ) {
-        return null;
-      }
-      slices.push({ key: key as ContextSliceKey, tokens });
-    }
-    return {
-      usedTokens: candidate.usedTokens,
-      limitTokens: candidate.limitTokens,
-      estimated: candidate.estimated,
-      slices,
-      bufferTokens: candidate.bufferTokens,
-      reserveTokens: candidate.reserveTokens,
-      triggerTokens: candidate.triggerTokens,
-      freeTokens: candidate.freeTokens,
-    };
+    return isContextBreakdown(parsed) ? parsed : null;
   } catch {
     return null;
   }

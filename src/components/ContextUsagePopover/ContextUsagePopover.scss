@@ -216,6 +216,47 @@
   color: var(--text-secondary);
 }
 
+.context-usage-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.context-usage-refresh {
+  appearance: none;
+  background: none;
+  border: 1px solid var(--glass-border-soft);
+  border-radius: var(--radius-chip);
+  padding: 1px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease;
+
+  &:hover:not(:disabled) {
+    color: var(--accent);
+    background: rgba(var(--rgb-accent), 0.1);
+    border-color: rgba(var(--rgb-accent), 0.35);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
 .context-usage-provenance {
   color: var(--text-secondary);
 

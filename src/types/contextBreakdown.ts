@@ -10,7 +10,8 @@
  *
  * The one invariant every consumer relies on: the slices ADD UP.
  *   sum(slices.tokens) === usedTokens
- *   usedTokens + bufferTokens + freeTokens === limitTokens   (when limitTokens > 0)
+ *   usedTokens + bufferTokens + freeTokens === limitTokens   (when limitTokens > 0
+ *     and usedTokens <= limitTokens; over the limit, buffer and free clamp to 0)
  * `other` is the residual bucket that makes the first equation true when the
  * provider's prompt count includes framing our slice estimates cannot see.
  */
@@ -55,4 +56,58 @@ export interface ContextBreakdown {
   triggerTokens: number;
   /** Unused window: `limitTokens - usedTokens - bufferTokens`, never negative. */
   freeTokens: number;
+}
+
+/**
+ * The body of `GET /api/context-breakdown`: the on-demand snapshot plus the
+ * (model, provider) it was measured for, so a caller can tell which selection
+ * the numbers describe.
+ */
+export interface ContextBreakdownResponse {
+  breakdown: ContextBreakdown;
+  model: string;
+  providerId: string;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * Structural check for a snapshot that crossed a storage or network boundary
+ * (the persisted `sessions.last_context_breakdown` cell and the
+ * `GET /api/context-breakdown` response body). Anything that fails reads as
+ * "no snapshot" — the popover shows its degraded view rather than half-parsed
+ * numbers.
+ *
+ * It validates the SHAPE only, not the arithmetic: the reconciliation
+ * invariants are the server's to keep (`buildContextBreakdown`).
+ */
+export function isContextBreakdown(value: unknown): value is ContextBreakdown {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Partial<ContextBreakdown>;
+  if (
+    !isFiniteNumber(candidate.usedTokens) ||
+    !isFiniteNumber(candidate.limitTokens) ||
+    typeof candidate.estimated !== 'boolean' ||
+    !isFiniteNumber(candidate.bufferTokens) ||
+    !isFiniteNumber(candidate.reserveTokens) ||
+    !isFiniteNumber(candidate.triggerTokens) ||
+    !isFiniteNumber(candidate.freeTokens) ||
+    !Array.isArray(candidate.slices)
+  ) {
+    return false;
+  }
+  for (const slice of candidate.slices as unknown[]) {
+    if (typeof slice !== 'object' || slice === null) return false;
+    const { key, tokens } = slice as { key?: unknown; tokens?: unknown };
+    if (
+      typeof key !== 'string' ||
+      !(CONTEXT_SLICE_KEYS as readonly string[]).includes(key) ||
+      !isFiniteNumber(tokens)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }

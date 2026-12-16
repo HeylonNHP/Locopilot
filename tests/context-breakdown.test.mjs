@@ -10,6 +10,7 @@ import {
   parseStoredContextBreakdown,
   splitToolsByKind,
 } from '@/services/contextBreakdown';
+import { isContextBreakdown } from '@/types/contextBreakdown';
 
 /** The sum of the slice tokens, with `other` included. */
 function sliceSum(breakdown) {
@@ -288,6 +289,31 @@ describe('splitToolsByKind', () => {
 
   test('empty input yields two empty lists', () => {
     expect(splitToolsByKind([])).toEqual({ systemTools: [], mcpTools: [] });
+  });
+});
+
+describe('isContextBreakdown', () => {
+  const valid = buildContextBreakdown({ parts: parts(), usedTokens: 185, limitTokens: 100_000 });
+
+  test('accepts a snapshot the builder produced', () => {
+    expect(isContextBreakdown(valid)).toBe(true);
+    expect(isContextBreakdown(structuredClone(valid))).toBe(true);
+  });
+
+  test.each([
+    ['null', null],
+    ['a number', 5],
+    ['a string', 'snapshot'],
+    ['an array', []],
+    ['missing slices', { ...valid, slices: undefined }],
+    ['a non-boolean estimated flag', { ...valid, estimated: 'yes' }],
+    ['a non-finite token count', { ...valid, usedTokens: Number.NaN }],
+    ['a non-finite free count', { ...valid, freeTokens: Number.POSITIVE_INFINITY }],
+    ['a non-object slice', { ...valid, slices: ['messages'] }],
+    ['an unknown slice key', { ...valid, slices: [{ key: 'bogus', tokens: 1 }] }],
+    ['a non-numeric slice count', { ...valid, slices: [{ key: 'messages', tokens: '10' }] }],
+  ])('%s is rejected', (_label, value) => {
+    expect(isContextBreakdown(value)).toBe(false);
   });
 });
 

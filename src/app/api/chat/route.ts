@@ -3316,11 +3316,19 @@ export async function POST(req: NextRequest): Promise<Response> {
               const firstMessage = currentMessages[0];
               const systemPrompt =
                 firstMessage?.role === 'system' ? (firstMessage.content ?? '') : '';
+              // Tools the user disabled for the main agent are filtered out of
+              // the request (`disabledMainTools`), so they must not be counted
+              // here either; the on-demand endpoint filters the same way.
+              const disabledMain = requestContext.disabledMainTools ?? [];
+              const toolsForBreakdown =
+                disabledMain.length > 0
+                  ? (mergedTools ?? []).filter((tool) => !disabledMain.includes(tool.function.name))
+                  : (mergedTools ?? []);
               turnContextBreakdown = computeTurnContextBreakdown({
                 model: model as string,
                 systemPrompt,
                 conversationMessages: currentMessages.filter((m) => m.role !== 'system'),
-                tools: mergedTools ?? [],
+                tools: toolsForBreakdown,
                 limitTokens: effectiveNumCtx,
                 usedTokens: promptEvalCount,
               });

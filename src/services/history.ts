@@ -443,6 +443,15 @@ const stmtLoadMessages = db.prepare<[number]>(
   'SELECT id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at FROM messages WHERE session_id = ? ORDER BY id ASC'
 );
 
+// Token counting only needs the fields the counter reads (`countMessageTokensWithEncoder`
+// in `src/services/tokenizer.ts`). The full load parses every tool row's
+// sub-agent traces JSON (full tool outputs, by design) and sanitises every
+// message; `GET /api/context-breakdown` opens on a click and must not pay
+// that on every popover open.
+const stmtLoadMessagesForCounting = db.prepare<[number]>(
+  'SELECT role, content, thinking, tool_calls, images, tool_call_id FROM messages WHERE session_id = ? ORDER BY id ASC'
+);
+
 // Session search only considers user prompts and assistant replies. Tool
 // results, subagent logs, and other non-conversational roles are excluded
 // so long tool outputs (fetched pages, command stdout, image base64, etc.)
@@ -980,6 +989,70 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
   });
 
   return cleaned;
+}
+
+/**
+ * The minimal message list for TOKEN COUNTING: role, content, thinking,
+ * tool-call arguments and images — the fields `countMessagesTokens` reads
+ * (`src/services/tokenizer.ts`). Display-only tool rows (an empty
+ * `tool_call_id` left by older versions) are dropped exactly as
+ * `loadSessionMessages` drops them, so the count matches the list a turn
+ * would send.
+ *
+ * WHY it exists: the full load parses `subagent_traces` JSON for every tool
+ * row (whole tool outputs) and sanitises every message. A transcript needs
+ * that; the context-usage popover, which measures on every open, does not —
+ * traces and `tool_call_id` are never counted.
+ */
+export function loadSessionMessagesForCounting(sessionId: number): ChatMessage[] {
+  const rows = stmtLoadMessagesForCounting.all(sessionId) as {
+    role: string;
+    content: string;
+    thinking: string;
+    tool_calls: string;
+    images: string;
+    tool_call_id: string;
+  }[];
+
+  const messages: ChatMessage[] = [];
+  for (const row of rows) {
+    if (row.role === 'tool' && (!row.tool_call_id || row.tool_call_id === '')) {
+      continue;
+    }
+    let toolCalls: ChatMessage['tool_calls'] | undefined;
+    try {
+      const parsed: unknown = JSON.parse(row.tool_calls);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        toolCalls = parsed as ChatMessage['tool_calls'];
+      }
+    } catch {
+      toolCalls = undefined;
+    }
+    let images: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(row.images ?? '[]');
+      if (Array.isArray(parsed)) images = parsed as string[];
+    } catch {
+      images = [];
+    }
+
+    const message: ChatMessage = {
+      role: row.role as ChatMessage['role'],
+      content: row.content ?? '',
+    };
+    if (row.thinking) {
+      message.thinking = row.thinking;
+    }
+    if (toolCalls) {
+      message.tool_calls = toolCalls;
+    }
+    if (images.length > 0) {
+      message.images = images;
+    }
+    messages.push(message);
+  }
+
+  return messages;
 }
 
 /**

@@ -1,10 +1,11 @@
 'use client';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { ContextBreakdown } from '@/types/contextBreakdown';
 
 import { useClickOutsideEscape } from '@/app/hooks/useClickOutsideEscape';
+import { fetchContextBreakdown } from '@/app/lib/contextBreakdownClient';
 import {
   contextBarSegments,
   contextRows,
@@ -30,6 +31,11 @@ interface ContextUsagePopoverProps {
   /** Live token stats, used for the headline and the degraded view. */
   usedTokens: number;
   limitTokens: number | null;
+  /** The conversation on screen, so the on-demand endpoint measures its messages. */
+  sessionId: number | null;
+  /** The conversation's model and provider; absent = the server's saved selection. */
+  model?: string | null;
+  providerId?: string | null;
 }
 
 const POPOVER_WIDTH = 304;
@@ -42,10 +48,15 @@ const VIEWPORT_MARGIN = 16;
  * tools, MCP tools, Other, Autocompact buffer, Free space), rendered as a
  * stacked bar plus rows of `label · tokens · share`.
  *
- * It renders nothing but the server's numbers: the snapshot arrives on the
- * `done` SSE event (and from the session row on reload), and the formatting
- * and geometry live in `src/app/lib/contextUsageFormat.ts`. The same portal +
- * anchor + click-outside pattern the other StatusBar popovers use.
+ * It renders nothing but the server's numbers. The store snapshot (`done` SSE
+ * event / session row) shows IMMEDIATELY, and the popover also asks
+ * `GET /api/context-breakdown` when it opens (and on Refresh) for a snapshot
+ * of the CURRENT state — after `/compact`, after a window or model change, or
+ * in a fresh conversation there is no usable store snapshot, and the last
+ * turn's would be stale. The on-demand answer is always an estimate (there is
+ * no provider prompt count for a request that was not sent); a store snapshot
+ * that arrives while the popover is open wins over an older fetch. The same
+ * portal + anchor + click-outside pattern the other StatusBar popovers use.
  */
 export default function ContextUsagePopover({
   anchorRef,
@@ -55,9 +66,102 @@ export default function ContextUsagePopover({
   breakdown,
   usedTokens,
   limitTokens,
+  sessionId,
+  model,
+  providerId,
 }: ContextUsagePopoverProps) {
   const [position, setPosition] = useState({ left: 0, bottom: 0, maxHeight: 400 });
   const panelRef = useRef<HTMLDivElement>(null);
+
+  // On-demand snapshot state (see the fetch effect below).
+  const [fetched, setFetched] = useState<ContextBreakdown | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  // The store snapshot as of the latest render, read from callbacks/effects
+  // without making them depend on it.
+  const storeBreakdownRef = useRef(breakdown);
+  storeBreakdownRef.current = breakdown;
+  // Whether a request is in flight, so a quick second Refresh click cannot
+  // start an overlapping one before React has rendered `refreshing`.
+  const refreshingRef = useRef(false);
+
+  // A new or cleared store snapshot (a completed turn, a compaction) makes
+  // any fetched estimate older than it — drop it so a measured snapshot is
+  // never hidden behind an estimate. A snapshot that just went AWAY while the
+  // popover is open (a compaction clears it) leaves nothing to show, so ask
+  // the server for the new state instead of leaving the degraded note up.
+  const previousBreakdownRef = useRef(breakdown);
+  useEffect(() => {
+    const previous = previousBreakdownRef.current;
+    previousBreakdownRef.current = breakdown;
+    setFetched(null);
+    setRefreshError(false);
+    if (isOpen && breakdown === null && previous !== null) {
+      setRefreshTick((tick) => tick + 1);
+    }
+  }, [breakdown, isOpen]);
+
+  // Closing clears the fetched snapshot and the request state; the next open
+  // refetches.
+  useEffect(() => {
+    if (!isOpen) {
+      setFetched(null);
+      refreshingRef.current = false;
+      setRefreshing(false);
+      setRefreshError(false);
+    }
+  }, [isOpen]);
+
+  // A different conversation / model / provider invalidates what was fetched
+  // for the previous one.
+  useEffect(() => {
+    setFetched(null);
+    setRefreshError(false);
+  }, [sessionId, model, providerId]);
+
+  // Ask the server for the current state on open and on Refresh. The request
+  // is aborted when the popover closes or the parameters change; a late answer
+  // is never applied after a newer store snapshot has landed.
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const controller = new AbortController();
+    const storeAtStart = storeBreakdownRef.current;
+    refreshingRef.current = true;
+    setRefreshing(true);
+    setRefreshError(false);
+
+    fetchContextBreakdown(
+      { sessionId, model: model ?? null, providerId: providerId ?? null },
+      { signal: controller.signal }
+    )
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        refreshingRef.current = false;
+        setRefreshing(false);
+        if (result === null) {
+          setRefreshError(true);
+          return;
+        }
+        if (storeBreakdownRef.current === storeAtStart) {
+          setFetched(result);
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        refreshingRef.current = false;
+        setRefreshing(false);
+        setRefreshError(true);
+      });
+
+    return () => controller.abort();
+  }, [isOpen, refreshTick, sessionId, model, providerId]);
+
+  const handleRefresh = useCallback(() => {
+    if (refreshingRef.current) return;
+    setRefreshTick((tick) => tick + 1);
+  }, []);
 
   // Position above the token button, centred on the click point (or the
   // anchor for keyboard activation), clamped inside the viewport.
@@ -109,19 +213,22 @@ export default function ContextUsagePopover({
 
   if (!isOpen) return null;
 
-  const hasBreakdown = breakdown !== null;
-  const used = hasBreakdown ? breakdown.usedTokens : Math.max(0, usedTokens);
-  const limit = hasBreakdown ? breakdown.limitTokens : (limitTokens ?? 0);
+  // The fetched snapshot is the current state; the store snapshot is the
+  // fallback while it loads (or when it fails).
+  const shown: ContextBreakdown | null = fetched ?? breakdown;
+  const hasBreakdown = shown !== null;
+  const used = hasBreakdown ? shown.usedTokens : Math.max(0, usedTokens);
+  const limit = hasBreakdown ? shown.limitTokens : (limitTokens ?? 0);
   const hasLimit = limit > 0;
-  const isEstimated = hasBreakdown ? breakdown.estimated : true;
+  const isEstimated = hasBreakdown ? shown.estimated : true;
 
   const headline = `${formatTokenCount(used)} / ${hasLimit ? formatTokenCount(limit) : '—'}${
     hasLimit ? ` (${formatShare(used, limit)})` : ''
   }`;
 
-  const segments = hasBreakdown ? contextBarSegments(breakdown) : null;
-  const triggerPct = hasBreakdown ? contextTriggerPct(breakdown) : null;
-  const rows = hasBreakdown ? contextRows(breakdown) : null;
+  const segments = hasBreakdown ? contextBarSegments(shown) : null;
+  const triggerPct = hasBreakdown ? contextTriggerPct(shown) : null;
+  const rows = hasBreakdown ? contextRows(shown) : null;
 
   // Degraded view: no snapshot yet — draw the one thing the live stats know
   // (used vs the rest of the window) and say what will fill in the rest.
@@ -174,7 +281,7 @@ export default function ContextUsagePopover({
             <span
               className="context-usage-bar-trigger"
               style={{ left: `${triggerPct}%` }}
-              title={`Auto-compacts at ${formatTokenCount(breakdown?.triggerTokens ?? 0)} tokens`}
+              title={`Auto-compacts at ${formatTokenCount(shown?.triggerTokens ?? 0)} tokens`}
               aria-hidden="true"
             />
           )}
@@ -225,23 +332,41 @@ export default function ContextUsagePopover({
               </li>
             </ul>
           )}
-          <p className="context-usage-note">The itemised breakdown appears after the next reply.</p>
+          <p className="context-usage-note">
+            {refreshing
+              ? 'Measuring the context window…'
+              : 'The itemised breakdown appears after the next reply.'}
+          </p>
         </>
       )}
 
       <div className="context-usage-popover-footer">
-        {isEstimated ? (
-          <span className="context-usage-provenance context-usage-provenance-est">
-            Estimated — the provider did not report input tokens
-          </span>
-        ) : (
-          <span className="context-usage-provenance">Measured on the last reply</span>
-        )}
-        {hasBreakdown && breakdown.triggerTokens > 0 && hasLimit && (
+        <div className="context-usage-footer-row">
+          {isEstimated ? (
+            <span className="context-usage-provenance context-usage-provenance-est">
+              Estimated from local token counts
+            </span>
+          ) : (
+            <span className="context-usage-provenance">Measured on the last reply</span>
+          )}
+          <button
+            type="button"
+            className="context-usage-refresh"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            title="Recalculate from the current conversation and settings"
+          >
+            {refreshing ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
+        {hasBreakdown && shown.triggerTokens > 0 && hasLimit && (
           <span className="context-usage-trigger-note">
-            Auto-compacts at {formatTokenCount(breakdown.triggerTokens)} (
-            {formatShare(breakdown.triggerTokens, limit)})
+            Auto-compacts at {formatTokenCount(shown.triggerTokens)} (
+            {formatShare(shown.triggerTokens, limit)})
           </span>
+        )}
+        {refreshError && !refreshing && (
+          <span className="context-usage-note">Could not refresh the breakdown.</span>
         )}
       </div>
     </div>,

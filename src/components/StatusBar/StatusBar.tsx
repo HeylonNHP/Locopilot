@@ -415,6 +415,9 @@ export default function StatusBar() {
         breakdown={tokenStats?.contextBreakdown ?? null}
         usedTokens={totalTokens}
         limitTokens={tokenLimit}
+        sessionId={currentSessionId}
+        model={model}
+        providerId={activeProviderId}
       />
 
       <button
