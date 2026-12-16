@@ -60,13 +60,29 @@ const SPOOL_LIMITS: SpoolLimits = {
   maxSpoolBytes: RUN_COMMAND_MAX_SPOOL_BYTES,
 };
 
+/**
+ * Short on purpose: it is sent on every turn. The measured failures were mostly
+ * bash habits in Windows PowerShell 5.1 (`&&`, heredocs), not character
+ * escaping, so the Windows sentence names those. The file advice is true on
+ * every platform; the PowerShell sentence is only added where `powershell`
+ * is Windows PowerShell 5.1 (elsewhere it is `pwsh`, which has `&&`).
+ */
+const COMMAND_PARAM_DESCRIPTION =
+  `The shell command to execute. For multi-line text, quotes or inline scripts (commit messages, ` +
+  `Python, JSON), write a file with write_file and run it (git commit -F file, python file.py) ` +
+  `instead of nesting quotes.${
+    isWindows
+      ? " 'powershell' is Windows PowerShell 5.1: no && or || (use ;), no heredocs (<<), no `for ... do`."
+      : ''
+  }`;
+
 export const runCommandToolSchema: ToolSchema = {
   name: 'run_command',
   description: `Executes a terminal command in the specified shell on the host machine. ${APPROVAL_SENTENCE} Returns the captured stdout/stderr. ${OUTPUT_CLEANING_SENTENCE} A large output is kept in a file: the result shows an excerpt of it and the line range to read with read_file(path, start_line, end_line).`,
   parameters: {
     type: 'object',
     properties: {
-      command: { type: 'string', description: 'The shell command to execute.' },
+      command: { type: 'string', description: COMMAND_PARAM_DESCRIPTION },
       shell: {
         type: 'string',
         description: `Shell to use. Defaults to '${defaultShell()}'. Available on this machine: ${availableShells()
@@ -131,6 +147,8 @@ interface ProcessEntry {
   aborted: boolean;
   /** True when the shell could not be started at all (no command ran). */
   spawnFailed?: boolean;
+  /** True when the harness's end-of-command marker was seen in the output. */
+  probeSeen?: boolean;
   ttlTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -233,8 +251,12 @@ function appendWorkingDirectoryProbe(
     // powershell: capture $LASTEXITCODE immediately after the command, then
     // print the probe and exit with the command's real status. Fall back to 0
     // when the command was not a native app (no exit code is meaningful then).
+    // The blank line matters: PowerShell reads stdin as a typed session, and a
+    // here-string or block that is still open when the input ends is dropped
+    // silently (exit 0, no output) unless an empty line closes it.
     return [
       `${command}`,
+      '',
       'Write-Output "' + `${workdirMarker}` + '$PWD"',
       '$__lc_exit = $LASTEXITCODE',
       'if ($null -eq $__lc_exit) { $__lc_exit = 0 }',
@@ -264,6 +286,11 @@ function appendWorkingDirectoryProbe(
  * capture, so they describe the file the model is about to open.
  */
 function describeStream(label: string, spool: OutputSpool, spillEnabled: boolean): string[] {
+  // An empty excerpt means the file holds only the harness's own marker line
+  // (the marker is cut from the excerpt but stays in the file). Describing it
+  // would say "75 bytes of output" with nothing shown, and send the model to
+  // open a file that has nothing for it.
+  if (spool.text().length === 0) return [];
   const stats = spool.stats();
   if (spillEnabled && stats.spoolPath && stats.totalBytes > 0) {
     const artifact = describeOutputFile(stats.spoolPath);
@@ -319,6 +346,24 @@ function describeStream(label: string, spool: OutputSpool, spillEnabled: boolean
   return [];
 }
 
+/**
+ * A one-line fix for the PowerShell errors models make most often: bash
+ * syntax in Windows PowerShell 5.1. Keyed on the exact error text, so it never
+ * appears where PowerShell 7 (which has `&&` and `||`) would not fail.
+ */
+function powershellSyntaxHint(stderr: string): string | null {
+  if (/not a valid statement separator/i.test(stderr)) {
+    return 'this is Windows PowerShell, which has no `&&` or `||`; separate the commands with `;` (or use `if ($?) { ... }` to run the second only after the first succeeds).';
+  }
+  if (/'<' operator is reserved/i.test(stderr)) {
+    return 'bash heredocs (`<<`) do not exist in PowerShell; write the text to a file with write_file and run that, or use a single-quoted here-string.';
+  }
+  if (/parameter name '(rf|fr|r|f)'/i.test(stderr)) {
+    return 'bash flags such as `rm -rf` do not work in PowerShell; use `Remove-Item -Recurse -Force`.';
+  }
+  return null;
+}
+
 function buildOutput(entry: ProcessEntry, finished: boolean, processId: number | null): string {
   const parts: string[] = [];
   // The capture redacts the secrets and strips the terminal control
@@ -336,7 +381,8 @@ function buildOutput(entry: ProcessEntry, finished: boolean, processId: number |
   if (stderr) parts.push(`stderr:\n${stderr}`);
   const stderrMarker = describeStream('stderr', entry.stderr, entry.spillEnabled);
   parts.push(...stderrMarker);
-  if (parts.length === 0) parts.push('(no output)');
+  const silent = parts.length === 0;
+  if (silent) parts.push('(no output)');
 
   // A failed command and a truncated capture look alike to a reader who
   // only sees the output. The exit code is the command's own verdict; the
@@ -360,7 +406,21 @@ function buildOutput(entry: ProcessEntry, finished: boolean, processId: number |
     } else {
       const code = entry.exitCode ?? 'unknown';
       if (code === 0) {
-        parts.push(`exit_code: ${code}`);
+        if (entry.probeSeen === false) {
+          // The marker is printed after the command, so its absence on an exit
+          // of 0 means the shell stopped early (an unterminated quote or block,
+          // or the command ended the shell itself with `exit`).
+          parts.push(
+            `exit_code: ${code}`,
+            'note: the end-of-command marker could not be confirmed, so the command may have ' +
+              'stopped early (for example an unterminated quote or block) rather than run to ' +
+              'completion. Check the result before relying on it.'
+          );
+        } else if (silent) {
+          parts.push(`exit_code: ${code} (the command ran and finished; it printed nothing)`);
+        } else {
+          parts.push(`exit_code: ${code}`);
+        }
       } else if (entry.spawnFailed) {
         // The command never ran, so "try a corrected command" and "do not
         // repeat it" are both wrong: nothing about the command was judged.
@@ -373,6 +433,10 @@ function buildOutput(entry: ProcessEntry, finished: boolean, processId: number |
             `do not repeat the same command unchanged)`
         );
       }
+      // Windows PowerShell reports a parse error with exit code 0 (the failed
+      // statement never runs), so the hint is shown whatever the exit code is.
+      const hint = entry.shell === 'powershell' ? powershellSyntaxHint(stderr) : null;
+      if (hint) parts.push(`hint: ${hint}`);
     }
   } else {
     parts.push(
@@ -628,6 +692,7 @@ export async function runCommand(
         }
       }
 
+      entry.probeSeen = detectedWorkingDirectory !== null;
       if (detectedWorkingDirectory) {
         stdoutLines.splice(markerLineIndex, 1);
         entry.stdout.replaceText(stdoutLines.join('\n').trimEnd());

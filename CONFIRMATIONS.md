@@ -17,6 +17,15 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-066 — `run_command` multi-line and silent-result changes: what was not verified
+
+- **Status:** Not verified. Built and tested 2026-12-16 on Windows only.
+- **Claim 1 (inferred):** the 146 `redacted output: <path>` results in the production database (21 conversations) were silent commands whose file held only the harness's marker line. Seen reproducing with `sh`; the database rows themselves were not re-checked against this cause. **How to confirm:** after use, search results for `redacted output:` with `[75 bytes, 1 lines]`; there should be none.
+- **Claim 2:** the blank line after a PowerShell command also fixes here-strings and blocks on PowerShell 7 and on Linux `pwsh`. A subagent saw the same on 7.7 by hand; only Windows PowerShell 5.1 is under test. **How to confirm:** run `tests/run-command-multiline.test.mjs` on a machine whose `powershell` is `pwsh`.
+- **Claim 3:** the "marker could not be confirmed" note is rare on Linux and never wrong about success. It will also appear when a model's command ends the shell itself (`exit 0`, `exec`). **How to confirm:** count results containing it after some real use.
+- **Open decision:** Windows PowerShell returns exit 0 for parse errors, cmdlet errors and `throw`. Reporting these as failures needs a rule for scripts that handle errors themselves (`$Error` also fills for handled errors), so it was left alone.
+- **Also not run:** the new tests on real Linux or macOS.
+
 ### C-065 — `spawn powershell ENOENT`: two conversations are still unexplained
 
 - **Status:** Not verified. The check in `src/tools/workingDirectoryCheck.ts` (2026-12-16) covers every cause that was proven.
