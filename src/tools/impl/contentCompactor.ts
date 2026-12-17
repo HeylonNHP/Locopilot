@@ -245,7 +245,7 @@ export function buildTruncationNote(result: CompactionResult): string {
   return (
     `[Note: this page was NOT summarised. Its ${result.originalLength} characters were cut to the first ${result.limit} ` +
     `because ${result.reason ?? 'compaction did not complete'}. The rest of the page is missing; ` +
-    `call fetch_url with this page's URL and full_content=true if you need all of it.]`
+    `call fetch_url with this page's URL to get the whole page.]`
   );
 }
 
@@ -257,7 +257,7 @@ export function buildTruncationNote(result: CompactionResult): string {
 export function buildSummaryNote(result: CompactionResult): string {
   return (
     `[Note: this page's ${result.originalLength} characters were over the ${result.limit}-character limit, so the text above is a summary written by a model, not the page itself. ` +
-    `Details may be missing or reworded; call fetch_url with this page's URL and full_content=true for the exact text.]`
+    `Details may be missing or reworded; call fetch_url with this page's URL to get the whole page.]`
   );
 }
 

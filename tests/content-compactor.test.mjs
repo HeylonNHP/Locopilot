@@ -124,7 +124,8 @@ describe('buildTruncationNote', () => {
     expect(note).toContain('12345');
     expect(note).toContain('5000');
     expect(note).toContain('HTTP 429');
-    expect(note).toContain('full_content=true');
+    expect(note).toContain('to get the whole page');
+    expect(note).not.toContain('full_content');
   });
 });
 

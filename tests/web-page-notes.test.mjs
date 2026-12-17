@@ -47,7 +47,8 @@ describe('annotateCompactedText', () => {
     expect(text).toContain('a summary written by a model, not the page itself');
     expect(text).toContain("page's 12345 characters were over the 5000-character limit");
     expect(text).toContain('fetch_url');
-    expect(text).toContain('full_content=true');
+    expect(text).toContain('to get the whole page');
+    expect(text).not.toContain('full_content');
     expect(text).not.toContain('NOT summarised');
   });
 
@@ -120,7 +121,8 @@ describe('the descriptions of the web tools', () => {
     expect(description).toContain('cut to its first characters');
     expect(description).toContain('a note under the page says which');
     expect(description).toMatch(/last 15 minutes may come from a cache/);
-    expect(description).toContain('fetch_url with full_content=true');
+    expect(description).toContain('call fetch_url with its URL');
+    expect(description).not.toContain('full_content');
   });
 
   test('fetch_url returns the whole page by default, offers a summary on request, and never uses the cache', () => {
