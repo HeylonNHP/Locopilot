@@ -3,7 +3,7 @@ import type { ToolSchema } from '@/tools/tools';
 export const fetchUrlToolSchema: ToolSchema = {
   name: 'fetch_url',
   description:
-    'Fetches content from a specific URL and returns extracted page text. Use this for known URLs, not for searching. Useful for retrieving article content, documentation, or specific web pages. A page longer than the per-page character limit set by the user is replaced by a summary written by a model (or, if that fails, cut to its first characters) unless full_content is true; a note under the page says when that happened. The page is always read live, never from the web_search cache.',
+    'Fetches content from a specific URL and returns extracted page text. Use this for known URLs, not for searching. Useful for retrieving article content, documentation, or specific web pages. By default you receive the WHOLE page, not a summary. If the whole page would not fit in the room left in your context window, the page is NOT returned: you get a notice with its size and the room left, and you choose by what you do next: call again with accept_large_page=true to receive the whole page anyway (your history may then be compacted), call again with full_content=false to receive a summary written by a model (or, if that fails, the page cut to its first characters; a note under the page says which), or skip the page by not calling again. The page is always read live, never from the web_search cache.',
   parameters: {
     type: 'object',
     properties: {
@@ -19,15 +19,23 @@ export const fetchUrlToolSchema: ToolSchema = {
       full_content: {
         type: 'boolean',
         description:
-          'When true, returns the full extracted page text without applying the per-page character limit compaction. Useful when you need complete content such as large code snippets, documentation pages, or detailed articles that should not be truncated. Defaults to false (compaction applies when content exceeds the configured limit). When the returned content is large relative to your context window, a warning will be appended to the result.',
+          'Defaults to true: the whole extracted page is returned. Set false to receive a summary instead (or, if the summary fails, the page cut to the per-page character limit set by the user). Use false for a page you only need the gist of, or after a large-page notice when you want less than the whole page.',
+      },
+      accept_large_page: {
+        type: 'boolean',
+        description:
+          'Set true only after a large-page notice told you the whole page does not fit in your remaining context window, and you still want all of it. Without it, a page that does not fit is withheld and the notice is returned instead.',
       },
     },
     required: ['url'],
   },
 };
 
+import type { ContextUsage } from '@/tools/toolRegistry';
+
 import { READ_FILE_TOKEN_CRITICAL_PCT, READ_FILE_TOKEN_WARN_PCT } from '@/constants';
-import { countTextTokens } from '@/services/tokenizer';
+import { computeCompactionTriggerTokens } from '@/services/compact/budget';
+import { countCalibratedTextTokens, countTextTokens } from '@/services/tokenizer';
 import { fetchAndExtract } from '@/tools/web/htmlExtractor';
 
 import type { WebSearchSettings } from './webSearchTool';
@@ -35,7 +43,10 @@ import type { WebSearchSettings } from './webSearchTool';
 export interface FetchUrlToolArgs {
   url?: string;
   use_playwright?: boolean;
+  /** Defaults to true (the whole page). `false` asks for a summary. */
   full_content?: boolean;
+  /** Receive a whole page even when it does not fit in the room left. */
+  accept_large_page?: boolean;
 }
 
 export interface FetchUrlOptions {
@@ -44,6 +55,11 @@ export interface FetchUrlOptions {
   model?: string | undefined;
   /** Context window size for the current request (used for token-estimating context-window warnings). */
   numCtx?: number | undefined;
+  /**
+   * How full the caller's window is at the moment the tool runs. Without it,
+   * `numCtx` alone is used and the history is assumed empty.
+   */
+  contextUsage?: (() => ContextUsage | undefined) | undefined;
   onProgress?: (message: string) => void;
 }
 
@@ -51,12 +67,14 @@ export class FetchUrlTool {
   private readonly settings: WebSearchSettings;
   private readonly model: string | undefined;
   private readonly numCtx: number | undefined;
+  private readonly contextUsage: (() => ContextUsage | undefined) | undefined;
   private readonly onProgress: ((message: string) => void) | undefined;
 
   constructor(options: FetchUrlOptions) {
     this.settings = options.settings;
     this.model = options.model;
     this.numCtx = options.numCtx;
+    this.contextUsage = options.contextUsage;
     this.onProgress = options.onProgress;
   }
 
@@ -80,14 +98,38 @@ export class FetchUrlTool {
     const url = parsedUrl.toString();
     this.progress(`Fetch URL: loading ${url}...`);
 
+    // The whole page is the default; only an explicit `false` asks for a summary.
+    const wholePage = args.full_content !== false;
+
     try {
       const result = await fetchAndExtract(url, this.settings, {
         usePlaywright: args.use_playwright === true,
-        fullContent: args.full_content === true,
+        fullContent: wholePage,
         ...(signal ? { signal } : {}),
       });
 
       this.progress('Fetch URL: completed.');
+
+      // A whole page that will not fit is withheld, and the MODEL decides
+      // what to do (whole / summary / skip) from the notice it reads. The page
+      // was downloaded to measure it, so a follow-up call downloads it again.
+      if (wholePage && args.accept_large_page !== true) {
+        const usage = this.currentUsage();
+        const model = this.model;
+        if (usage && model) {
+          const decision = assessWholePage(result.text, model, usage);
+          if (decision.tooLarge) {
+            this.progress('Fetch URL: page does not fit in the remaining context window.');
+            return buildLargePageNotice(
+              result.finalUrl,
+              result.title,
+              decision.pageTokens,
+              usage,
+              decision.roomTokens
+            );
+          }
+        }
+      }
 
       const linksStr =
         result.links.length > 0
@@ -107,7 +149,7 @@ export class FetchUrlTool {
         result.text,
         this.model,
         this.numCtx,
-        args.full_content === true
+        wholePage
       );
 
       return [
@@ -131,6 +173,13 @@ export class FetchUrlTool {
     }
   }
 
+  private currentUsage(): ContextUsage | undefined {
+    const reported = this.contextUsage?.();
+    if (reported && reported.windowTokens > 0) return reported;
+    if (this.numCtx && this.numCtx > 0) return { windowTokens: this.numCtx, usedTokens: 0 };
+    return undefined;
+  }
+
   private progress(message: string): void {
     if (this.onProgress) this.onProgress(message);
   }
@@ -140,11 +189,12 @@ export function getToolPrompt(): string {
   const s = fetchUrlToolSchema;
   const p = s.parameters.properties;
   return (
-    `4. ${s.name}(url, use_playwright?, full_content?)\n` +
+    `4. ${s.name}(url, use_playwright?, full_content?, accept_large_page?)\n` +
     `   ${s.description}\n\n` +
     `   - url: ${p.url!.description}\n` +
     `   - use_playwright: ${p.use_playwright!.description}\n` +
-    `   - full_content: ${p.full_content!.description}\n`
+    `   - full_content: ${p.full_content!.description}\n` +
+    `   - accept_large_page: ${p.accept_large_page!.description}\n`
   );
 }
 
@@ -179,9 +229,7 @@ function buildContextWindowWarning(
   if (tokenEstimate <= 0) return '';
 
   const pct = (tokenEstimate / numCtx) * 100;
-  const skippedCompaction = fullContent
-    ? ' (compaction was skipped because full_content=true)'
-    : '';
+  const skippedCompaction = fullContent ? ' (this is the whole page, not a summary)' : '';
 
   if (pct >= READ_FILE_TOKEN_CRITICAL_PCT) {
     return (
@@ -197,4 +245,73 @@ function buildContextWindowWarning(
     );
   }
   return '';
+}
+
+/** What `assessWholePage` found. */
+export interface WholePageAssessment {
+  /** The page's size in provider tokens (calibrated). */
+  pageTokens: number;
+  /** Tokens the window can take before auto-compaction would start. */
+  roomTokens: number;
+  /** True when the whole page does not fit in `roomTokens`. */
+  tooLarge: boolean;
+}
+
+/**
+ * Decides whether a whole page fits in the room the conversation has left.
+ *
+ * "Room" is what is left BEFORE auto-compaction would start (the window minus
+ * what is used, stopped at the compaction trigger), not before the window is
+ * literally full: a page that fits only by crossing the trigger would
+ * summarise the user's history away on the next step, and a reply needs
+ * space too. The page is measured with the CALIBRATED counter because the
+ * window is denominated in provider tokens.
+ *
+ * Never throws: a text the tokenizer cannot measure is treated as fitting,
+ * because refusing a page on a measurement failure would be worse than a
+ * large page.
+ */
+export function assessWholePage(
+  text: string,
+  model: string,
+  usage: ContextUsage
+): WholePageAssessment {
+  const roomTokens = Math.max(
+    0,
+    computeCompactionTriggerTokens(usage.windowTokens) - Math.max(0, usage.usedTokens)
+  );
+  let pageTokens = 0;
+  try {
+    pageTokens = countCalibratedTextTokens(text, model);
+  } catch {
+    return { pageTokens: 0, roomTokens, tooLarge: false };
+  }
+  return { pageTokens, roomTokens, tooLarge: pageTokens > roomTokens };
+}
+
+/**
+ * The tool result returned INSTEAD of a page that does not fit. It carries no
+ * page text and no links: the model reads it and chooses one of three actions.
+ */
+export function buildLargePageNotice(
+  url: string,
+  title: string,
+  pageTokens: number,
+  usage: ContextUsage,
+  roomTokens: number
+): string {
+  const remaining = Math.max(0, usage.windowTokens - usage.usedTokens);
+  const n = (value: number): string => value.toLocaleString('en-AU');
+  return [
+    'fetch_url_result:',
+    `url: ${url}`,
+    `title: ${title || '(untitled)'}`,
+    `page_not_returned: the whole page is about ${n(pageTokens)} tokens and does not fit in your remaining context window.`,
+    `context: window ${n(usage.windowTokens)} tokens, used ${n(usage.usedTokens)}, remaining ${n(remaining)}; about ${n(roomTokens)} tokens fit before your history would be auto-compacted. (Token counts are estimates.)`,
+    'Choose one:',
+    `1. Receive the whole page: call fetch_url again with url "${url}", accept_large_page=true. Your earlier history will probably be compacted to make room.`,
+    `2. Receive a summary: call fetch_url again with url "${url}", full_content=false.`,
+    '3. Skip the page: do not call fetch_url again for it, and carry on without it.',
+    "The page is downloaded again on the next call. Calls from a sub-agent use that sub-agent's own window.",
+  ].join('\n');
 }

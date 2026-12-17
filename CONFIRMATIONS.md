@@ -17,6 +17,20 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-068 — `fetch_url` large-page notice: not seen with a live model or in a running app
+
+- **Status:** Partly verified (2026-12-17): the size rule and the tool are tested against a local HTTP server; nothing has been run in the app. Feature: `fetch_url` returns the whole page by default and withholds a page that does not fit (CHANGELOG 2026-12-17).
+- **Claim:** when a whole page does not fit, a model reads the notice and makes a sensible choice (whole page, summary, or skip) without looping, in the main chat and inside a sub-agent.
+- **Verified here:** `tsc --noEmit`, ESLint, Prettier; `tests/fetch-url-large-page.test.mjs` (the room rule, the notice, a page returned whole by default, a page withheld, `accept_large_page`, usage read live, fallbacks); `tests/web-page-notes`, `web-page-cache`, `subagent-mcp`, `subagent-output`, `subagent-repeat-calls` still pass.
+- **Not verified:**
+  - that a real model follows the notice. The three choices are plain text in a tool result, not a protocol.
+  - the chat route's `requestContext.contextUsage` and the sub-agent's own usage in a running app. No test drives them; only the type check covers the wiring.
+  - how close the calibrated estimate is to the provider's real prompt count for large pages. A cold model has a calibration factor of 1.
+  - that "room before auto-compaction" is the threshold the owner wants (assumed: it stops a page crossing the compaction trigger; the literal window would let it).
+  - the repeat-call guard: a second `fetch_url` for the same URL differs in arguments (`accept_large_page` or `full_content=false`), so it is expected to pass, but this is untested.
+- **How to confirm:** in the app on a model with a small window (8,192), ask it to fetch a very long page (for example a large documentation page): it should report the notice and then either fetch with `accept_large_page=true`, ask for a summary, or skip. Repeat from inside a `run_subagents` agent. Check the notice's "used" figure against the status bar's token count.
+- **Needs:** a browser and a configured provider.
+
 ### C-067 — Context-usage popover: no live turn has been seen in it yet
 
 - **Status:** Partly verified (2026-12-16): the on-demand endpoint and the popover's fetch path are tested, but no live completed turn has been seen in it yet. Feature: the context-window breakdown popover behind the status-bar token button (see the 2026-12-15 and 2026-12-16 entries in `docs/CHANGELOG.md`).

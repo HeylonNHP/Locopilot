@@ -1791,6 +1791,17 @@ export async function POST(req: NextRequest): Promise<Response> {
             // and the status events, which report how full the window is.
             const usagePct = (tokensUsed / effectiveNumCtx) * 100;
             const compactionTriggerTokens = computeCompactionTriggerTokens(effectiveNumCtx);
+            // Let tools (fetch_url) ask how much room is left when THEY run,
+            // after any earlier tool result of this batch has joined the
+            // history: so it re-measures instead of reusing `tokensUsed`.
+            // `model` and `effectiveNumCtx` are read at call time, so a
+            // mid-turn model switch is followed.
+            requestContext.contextUsage = () => ({
+              windowTokens: effectiveNumCtx,
+              usedTokens:
+                countMessagesTokens(currentMessages, model as string) +
+                countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string),
+            });
 
             // Only compact when there is enough history for the split logic to
             // produce a non-empty messagesToSummarise. With fewer than 4 messages,

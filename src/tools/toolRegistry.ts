@@ -95,6 +95,14 @@ async function resolveCreateSkillBaseDir(location: unknown): Promise<string | nu
  * in module-level globals.  Thread this through handleToolCall() so that
  * concurrent HTTP requests see their own settings without cross-talk.
  */
+/** A snapshot of one conversation's context window, in provider tokens. */
+export interface ContextUsage {
+  /** The window of the model that will read the next request. */
+  windowTokens: number;
+  /** Tokens the next request already carries (history plus tool schemas). */
+  usedTokens: number;
+}
+
 export interface RequestContext {
   yoloMode: boolean;
   /**
@@ -135,6 +143,16 @@ export interface RequestContext {
   model?: string;
   /** Context window size for the current request (top-level, used by tools like read_pdf even outside sub-agents) */
   numCtx?: number;
+  /**
+   * How full the CALLER's context window is right now. Supplied by whoever owns
+   * the conversation a tool result is about to join: the chat route for the
+   * main loop, and each sub-agent for its own history (a sub-agent's window
+   * and history are not the parent's, so `numCtx` above would be wrong for it).
+   * It is a function, not a number, because it must be read at the moment the
+   * tool runs: the history grows during a turn. Returns `undefined` when the
+   * owner cannot say. Used by `fetch_url` to decide whether a whole page fits.
+   */
+  contextUsage?: () => ContextUsage | undefined;
   /**
    * Per-request identity token for working-directory tracking. Created
    * once per HTTP request (or sub-agent run) and threaded through to
@@ -286,6 +304,7 @@ export interface ToolCallArguments {
   max_queries?: number;
   use_playwright?: boolean;
   full_content?: boolean;
+  accept_large_page?: boolean;
   url?: string;
   source?: string;
   path?: string;
@@ -444,7 +463,8 @@ async function runFetchUrl(
   output: ToolOutputSink = noopToolOutputSink,
   model?: string,
   numCtx?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  contextUsage?: () => ContextUsage | undefined
 ): Promise<string> {
   const tool = new FetchUrlTool({
     settings: {
@@ -453,6 +473,7 @@ async function runFetchUrl(
     },
     model,
     numCtx,
+    contextUsage,
     onProgress: (message: string) => {
       output.writeLine(message);
       onProgress?.(message);
@@ -665,14 +686,17 @@ export const toolRegistry = new Map<string, IToolCommand>([
           {
             url: args.url,
             use_playwright: args.use_playwright === true,
-            full_content: args.full_content === true,
+            // Whole page unless the model asks for a summary with `false`.
+            full_content: args.full_content !== false,
+            accept_large_page: args.accept_large_page === true,
           },
           resolveWebSearchSettings(context) ?? defaultWebSearchSettings(),
           onProgress,
           output,
           context?.model, // Use parent's Airia model, not the subagent's local model
           context?.numCtx,
-          signal
+          signal,
+          context?.contextUsage
         );
         return { content: appendCitationReminder(content, context?.citeSources) };
       },

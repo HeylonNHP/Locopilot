@@ -123,10 +123,11 @@ describe('the descriptions of the web tools', () => {
     expect(description).toContain('fetch_url with full_content=true');
   });
 
-  test('fetch_url says the same about summaries, and that it never uses the cache', () => {
+  test('fetch_url returns the whole page by default, offers a summary on request, and never uses the cache', () => {
     const { description } = fetchUrlToolSchema;
-    expect(description).toContain('replaced by a summary written by a model');
-    expect(description).toContain('unless full_content is true');
+    expect(description).toContain('WHOLE page');
+    expect(description).toContain('summary written by a model');
+    expect(description).toContain('full_content=false');
     expect(description).toContain('never from the web_search cache');
   });
 });

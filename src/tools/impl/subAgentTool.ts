@@ -1858,7 +1858,15 @@ async function runSingleAgent(
               toolCall,
               callOutput,
               onProgress,
-              agentContext,
+              // This agent's OWN window and history, read when the tool runs.
+              // `agentContext.numCtx` is the parent's and would be wrong here.
+              {
+                ...agentContext,
+                contextUsage: () => ({
+                  windowTokens: config.numCtx,
+                  usedTokens: countMessagesTokens(messages, config.model),
+                }),
+              },
               signal,
               subAgentMcpApprovals
             );
