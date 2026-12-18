@@ -97,6 +97,11 @@ import {
 } from '@/services/llm';
 import { classifyContextLimitError } from '@/services/llmContextLimit';
 import { RepeatCallGuard } from '@/services/repeatCallGuard';
+import {
+  countInFlightBatchTokens,
+  countRequestInputTokens,
+  createToolSchemaTokenCounter,
+} from '@/services/requestInputTokens';
 import { abortableSleep, isRetryableError, retryableErrorStatus } from '@/services/retryable';
 import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 import { subAgentContextUsage } from '@/services/subagentContextUsage';
@@ -572,7 +577,12 @@ async function autoCompactSubAgentIfNeeded(
    * `compactHistory` can never be handed a history whose split logic turns into
    * an empty `messagesToSummarise`.
    */
-  force = false
+  force = false,
+  /**
+   * Measures a history the way the request will be sent (messages PLUS the
+   * tool schemas). Defaults to the messages alone, as before.
+   */
+  countInput: (messages: ChatMessage[]) => number = (m) => countMessagesTokens(m, config.model)
 ): Promise<SubAgentCompactionOutcome> {
   if (config.numCtx <= 0) {
     return 'skipped';
@@ -603,7 +613,7 @@ async function autoCompactSubAgentIfNeeded(
     return 'skipped';
   }
 
-  const tokensUsed = countMessagesTokens(messages, config.model);
+  const tokensUsed = countInput(messages);
   // Gate on the RESERVED MARGIN (numCtx minus the room a reply needs), not on
   // a flat percentage: the sub-agent has to be able to finish its turn after
   // the compaction, and the margin is what guarantees that. Measured against
@@ -1262,6 +1272,12 @@ async function runSingleAgent(
     },
     orcPrompt,
   ];
+  // The request carries the tool schemas too, so every measurement of "how
+  // full is this agent's window" adds them (tokenised once; the model is read
+  // at call time so a mid-turn switch is followed).
+  const schemaTokens = createToolSchemaTokenCounter(tools);
+  const countInput = (msgs: ChatMessage[]): number =>
+    countRequestInputTokens(msgs, config.model, schemaTokens);
 
   // Phase 3.4: per-sub-agent MCP approval ledger. Seeded from the
   // sub-agent config's `mcpApprovals` (the chat route copies the
@@ -1332,7 +1348,7 @@ async function runSingleAgent(
     }
     output.reportAgentContext(
       agent.id,
-      subAgentContextUsage(usedTokens ?? countMessagesTokens(messages, config.model), config.numCtx)
+      subAgentContextUsage(usedTokens ?? countInput(messages), config.numCtx)
     );
   };
   let contextReported = false;
@@ -1363,7 +1379,9 @@ async function runSingleAgent(
             agent.id,
             orcPrompt,
             subAgentCompactions + 1,
-            signal
+            signal,
+            false,
+            countInput
           );
       if (compaction === 'compacted') {
         subAgentCompactions += 1;
@@ -1387,7 +1405,7 @@ async function runSingleAgent(
       // failed or been given up on, the request would only be rejected — and
       // the rejection would hide the real reason, which is the failed compaction.
       if ((compaction === 'failed' || compactionLatched) && config.numCtx > 0) {
-        const historyTokens = countMessagesTokens(messages, config.model);
+        const historyTokens = countInput(messages);
         if (historyTokens > config.numCtx) {
           throw new Error(
             `The history is about ${historyTokens.toLocaleString('en-AU')} tokens, over the ` +
@@ -1632,7 +1650,8 @@ async function runSingleAgent(
             orcPrompt,
             subAgentCompactions + 1,
             signal,
-            true
+            true,
+            countInput
           );
 
           if (forced === 'compacted') {
@@ -1864,7 +1883,11 @@ async function runSingleAgent(
                 ...agentContext,
                 contextUsage: () => ({
                   windowTokens: config.numCtx,
-                  usedTokens: countMessagesTokens(messages, config.model),
+                  // The assistant message and the results already collected
+                  // in this batch are not in `messages` yet.
+                  usedTokens:
+                    countInput(messages) +
+                    countInFlightBatchTokens(config.model, assistantMessage, toolResults),
                 }),
               },
               signal,
@@ -1920,7 +1943,7 @@ async function runSingleAgent(
       // folded into the wire text later and is not part of this estimate.
       const usedAfterTurn =
         config.numCtx > 0 || output.reportAgentContext
-          ? countMessagesTokens([...messages, assistantMessage, ...toolResults], config.model)
+          ? countInput([...messages, assistantMessage, ...toolResults])
           : 0;
       if (config.numCtx > 0) {
         attachBudgetNote(

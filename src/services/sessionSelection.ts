@@ -832,7 +832,10 @@ export function resolveCreationSelection(
     reasoningEffort?: ReasoningEffort | undefined;
     compactionReasoningEffort?: CompactionReasoningEffort | undefined;
   }
-): SessionSelection {
+): SessionSelection & {
+  reasoningEffort: ReasoningEffort;
+  compactionReasoningEffort: CompactionReasoningEffort;
+} {
   return {
     ...selection,
     reasoningEffort: selection.reasoningEffort ?? defaults.reasoningEffort ?? 'off',

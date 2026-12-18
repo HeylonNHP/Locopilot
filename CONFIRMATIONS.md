@@ -27,6 +27,9 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
   - the chat route's `requestContext.contextUsage` and the sub-agent's own usage in a running app. No test drives them; only the type check covers the wiring.
   - how close the calibrated estimate is to the provider's real prompt count for large pages. A cold model has a calibration factor of 1.
   - that "room before auto-compaction" is the threshold the owner wants (assumed: it stops a page crossing the compaction trigger; the literal window would let it).
+  - (2026-12-18) a live, link-heavy page fetched near the compaction trigger: that the `links: omitted` line appears, the result stays under the room, and a second `fetch_url` in the same batch is withheld once the first result has used the room. Batch and sub-agent usage are covered by tests with a mutable usage reporter, not a live turn.
+  - (2026-12-18) the summary path (`full_content=false`) still returns its links unmeasured.
+  - (2026-12-18) that the sub-agent's estimate (now including tool schemas) tracks the provider's `prompt_eval_count`; compare a live sub-agent run against the provider's count.
   - the repeat-call guard: a second `fetch_url` for the same URL differs in arguments (`accept_large_page` or `full_content=false`), so it is expected to pass, but this is untested.
 - **How to confirm:** in the app on a model with a small window (8,192), ask it to fetch a very long page (for example a large documentation page): it should report the notice and then either fetch with `accept_large_page=true`, ask for a summary, or skip. Repeat from inside a `run_subagents` agent. Check the notice's "used" figure against the status bar's token count.
 - **Needs:** a browser and a configured provider.

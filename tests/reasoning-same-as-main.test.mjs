@@ -82,3 +82,37 @@ describe('validation of the compaction field only', () => {
     expect(selection.reasoningEffort).toBe('high');
   });
 });
+
+describe('lazy creation keeps the compaction choice as chosen', () => {
+  const base = {
+    model: 'm',
+    providerId: null,
+    compaction: { kind: 'inherit-default' },
+    reasoningEffort: null,
+    compactionReasoningEffort: null,
+  };
+
+  test('a same-as-main default is pinned as the sentinel, not a level', () => {
+    const out = resolveCreationSelection(base, {
+      reasoningEffort: 'high',
+      compactionReasoningEffort: SAME_AS_MAIN_REASONING,
+    });
+    expect(out.compactionReasoningEffort).toBe(SAME_AS_MAIN_REASONING);
+    expect(out.reasoningEffort).toBe('high');
+  });
+
+  test('an explicit pin wins over the default', () => {
+    const out = resolveCreationSelection(
+      { ...base, reasoningEffort: 'low', compactionReasoningEffort: 'high' },
+      { reasoningEffort: 'max', compactionReasoningEffort: SAME_AS_MAIN_REASONING }
+    );
+    expect(out.reasoningEffort).toBe('low');
+    expect(out.compactionReasoningEffort).toBe('high');
+  });
+
+  test('no pin and no default resolves to off', () => {
+    const out = resolveCreationSelection(base, {});
+    expect(out.reasoningEffort).toBe('off');
+    expect(out.compactionReasoningEffort).toBe('off');
+  });
+});

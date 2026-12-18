@@ -7,8 +7,10 @@ import {
 import {
   buildContextBreakdown,
   computeTurnContextBreakdown,
+  messagesSentInLastCall,
   parseStoredContextBreakdown,
   splitToolsByKind,
+  statsForFlush,
 } from '@/services/contextBreakdown';
 import { isContextBreakdown } from '@/types/contextBreakdown';
 
@@ -65,24 +67,27 @@ describe('buildContextBreakdown — reconciliation', () => {
     expect(tokens(breakdown, 'messages')).toBe(100);
   });
 
-  test('an overshoot scales every slice down so the rows sum to usedTokens exactly', () => {
+  test('an overshoot shrinks only the messages slice; the exactly-measured slices stay', () => {
     const breakdown = buildContextBreakdown({
-      parts: parts({ messages: 200, systemPrompt: 100 }),
-      usedTokens: 150,
+      parts: { messages: 1000, systemPrompt: 200, skills: 50, systemTools: 100, mcpTools: 50 },
+      usedTokens: 1100,
       limitTokens: 100_000,
     });
 
-    expect(breakdown.usedTokens).toBe(150);
-    expect(sliceSum(breakdown)).toBe(150);
+    expect(breakdown.usedTokens).toBe(1100);
+    expect(sliceSum(breakdown)).toBe(1100);
+    expect(tokens(breakdown, 'messages')).toBe(700);
+    expect(tokens(breakdown, 'systemPrompt')).toBe(200);
+    expect(tokens(breakdown, 'skills')).toBe(50);
+    expect(tokens(breakdown, 'systemTools')).toBe(100);
+    expect(tokens(breakdown, 'mcpTools')).toBe(50);
     expect(tokens(breakdown, 'other')).toBe(0);
-    expect(tokens(breakdown, 'messages')).toBeLessThan(200);
-    expect(tokens(breakdown, 'systemPrompt')).toBeLessThan(100);
   });
 
-  test('overshoot rounding never loses tokens: the largest slice absorbs the remainder', () => {
+  test('when the fixed slices alone overshoot, they scale proportionally and messages is 0', () => {
     const breakdown = buildContextBreakdown({
       parts: parts({
-        messages: 100,
+        messages: 500,
         systemPrompt: 100,
         skills: 100,
         systemTools: 100,
@@ -93,7 +98,11 @@ describe('buildContextBreakdown — reconciliation', () => {
     });
 
     expect(sliceSum(breakdown)).toBe(7);
-    expect(tokens(breakdown, 'other')).toBe(0);
+    expect(tokens(breakdown, 'messages')).toBe(0);
+    for (const key of ['systemPrompt', 'skills', 'systemTools', 'mcpTools']) {
+      expect(tokens(breakdown, key)).toBe(1);
+    }
+    expect(tokens(breakdown, 'other')).toBe(3);
   });
 
   test('no provider count: usedTokens derives from the slices and the snapshot is marked estimated', () => {
@@ -164,6 +173,8 @@ describe('buildContextBreakdown — window partition', () => {
     expect(breakdown.bufferTokens).toBe(0);
     expect(breakdown.freeTokens).toBe(0);
     expect(sliceSum(breakdown)).toBe(1500);
+    // used + buffer + free = max(limit, used) over the limit.
+    expect(breakdown.usedTokens + breakdown.bufferTokens + breakdown.freeTokens).toBe(1500);
   });
 
   test('the 8192 window fires compaction at 6144 (6144 = 8192 - 2048 reserve)', () => {
@@ -334,5 +345,49 @@ describe('parseStoredContextBreakdown', () => {
     ['an unknown slice key', JSON.stringify({ ...valid, slices: [{ key: 'bogus', tokens: 1 }] })],
   ])('%s reads as null', (_label, raw) => {
     expect(parseStoredContextBreakdown(raw)).toBeNull();
+  });
+});
+
+describe('messagesSentInLastCall', () => {
+  const user = { role: 'user', content: 'hi' };
+  const toolCall = { role: 'assistant', content: '', tool_calls: [{ function: { name: 'x' } }] };
+  const reply = { role: 'assistant', content: 'done' };
+
+  test('drops the trailing final reply, by reference', () => {
+    expect(messagesSentInLastCall([user, toolCall, reply], reply)).toEqual([user, toolCall]);
+  });
+
+  test('keeps a trailing message that is only equal, not the same object', () => {
+    expect(messagesSentInLastCall([user, { ...reply }], reply)).toHaveLength(2);
+  });
+
+  test('keeps tool-call assistant messages and a non-trailing reply', () => {
+    expect(messagesSentInLastCall([user, reply, toolCall], reply)).toHaveLength(3);
+  });
+
+  test('is safe for an empty list or a missing reply', () => {
+    expect(messagesSentInLastCall([], reply)).toEqual([]);
+    expect(messagesSentInLastCall([user], undefined)).toEqual([user]);
+  });
+});
+
+describe('statsForFlush', () => {
+  const snapshot = buildContextBreakdown({ parts: parts(), usedTokens: 200, limitTokens: 1000 });
+
+  test('a replacing flush clears a stale snapshot when none was measured', () => {
+    expect(statsForFlush({ replacing: true, breakdown: null })).toEqual({ contextBreakdown: null });
+  });
+
+  test('a replacing flush stores the turn snapshot when there is one', () => {
+    expect(statsForFlush({ replacing: true, breakdown: snapshot })).toEqual({
+      contextBreakdown: snapshot,
+    });
+  });
+
+  test('an append flush leaves the stored snapshot alone until one is measured', () => {
+    expect(statsForFlush({ replacing: false, breakdown: null })).toEqual({});
+    expect(statsForFlush({ replacing: false, breakdown: snapshot })).toEqual({
+      contextBreakdown: snapshot,
+    });
   });
 });

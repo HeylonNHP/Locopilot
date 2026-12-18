@@ -151,6 +151,12 @@ export interface RequestContext {
    * It is a function, not a number, because it must be read at the moment the
    * tool runs: the history grows during a turn. Returns `undefined` when the
    * owner cannot say. Used by `fetch_url` to decide whether a whole page fits.
+   * `usedTokens` must count everything the next request carries: the history,
+   * the tool schemas, and the tool-call turn still running (its assistant
+   * message and the results already collected). A reporter that returns
+   * `undefined` or a window of 0 means "unknown": `fetch_url` then returns the
+   * page unchecked, with a note, and never falls back to `numCtx` (which is the
+   * parent's, not necessarily this owner's).
    */
   contextUsage?: () => ContextUsage | undefined;
   /**

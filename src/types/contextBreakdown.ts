@@ -10,8 +10,8 @@
  *
  * The one invariant every consumer relies on: the slices ADD UP.
  *   sum(slices.tokens) === usedTokens
- *   usedTokens + bufferTokens + freeTokens === limitTokens   (when limitTokens > 0
- *     and usedTokens <= limitTokens; over the limit, buffer and free clamp to 0)
+ *   usedTokens + bufferTokens + freeTokens === max(limitTokens, usedTokens)
+ *     (when limitTokens > 0; over the limit, buffer and free are both 0)
  * `other` is the residual bucket that makes the first equation true when the
  * provider's prompt count includes framing our slice estimates cannot see.
  */

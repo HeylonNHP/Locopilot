@@ -105,15 +105,18 @@ type PendingSlices = Record<Exclude<ContextSliceKey, 'other'>, number>;
  *   1. `usedTokens` is the headline. When it is 0 (the provider reported no
  *      prompt count) it is derived from the slices instead, and the snapshot
  *      is marked `estimated`.
- *   2. If the estimates OVERSHOOT `usedTokens`, every slice is scaled down
- *      proportionally and the rounding error is taken off the largest slice,
- *      so the rows sum to the headline exactly.
+ *   2. If the estimates OVERSHOOT `usedTokens`, only the `messages` slice is
+ *      shrunk (the system prompt, skills and tool schemas are measured
+ *      exactly), so the rows sum to the headline. If the fixed slices alone
+ *      overshoot, they are scaled down proportionally and `messages` is 0
+ *      (the sum may then fall a few tokens short; `other` takes the gap).
  *   3. If they UNDERSHOOT (the usual case: provider framing), the shortfall
  *      becomes the `other` row.
- *   4. The window is partitioned `used + buffer + free = limit`, where the
- *      buffer is the compaction reserve clamped to what is left. A reserve
- *      larger than the remaining room (a nearly full window) must not push
- *      free space negative — the buffer simply shrinks to fit.
+ *   4. The window is partitioned `used + buffer + free = max(limit, used)`,
+ *      where the buffer is the compaction reserve clamped to what is left. A
+ *      reserve larger than the remaining room (a nearly full window) must not
+ *      push free space negative — the buffer simply shrinks to fit. Over the
+ *      limit, buffer and free are both 0 and the sum is `used` itself.
  */
 export function buildContextBreakdown(input: {
   parts: ContextBreakdownParts;
@@ -142,28 +145,21 @@ export function buildContextBreakdown(input: {
   const authoritativeUsed = tokenCount(input.usedTokens);
   const usedTokens = authoritativeUsed > 0 ? authoritativeUsed : partsSum;
 
-  // Overshoot: scale the estimates down so they fit the provider's count.
+  // Overshoot: the estimates exceed the provider's count. The static slices
+  // (system prompt, skills, tools) are measured exactly, so only the
+  // conversation is shrunk to fit; it is the one estimate that is unsure.
   if (authoritativeUsed > 0 && partsSum > authoritativeUsed) {
-    const scale = authoritativeUsed / partsSum;
-    let scaledSum = 0;
-    for (const key of sliceKeys) {
-      parts[key] = Math.floor(parts[key] * scale);
-      scaledSum += parts[key];
-    }
-    // Rounding leaves at most a few tokens on the table; take them off the
-    // largest slice (never below zero) so the sum lands exactly on the used
-    // count and `other` stays 0.
-    let excess = authoritativeUsed - scaledSum;
-    while (excess > 0) {
-      let largestKey: Exclude<ContextSliceKey, 'other'> | null = null;
+    const fixedSum = partsSum - parts.messages;
+    if (fixedSum <= authoritativeUsed) {
+      parts.messages = Math.min(parts.messages, authoritativeUsed - fixedSum);
+    } else {
+      // The fixed slices alone overshoot: scale them proportionally, and
+      // give the conversation nothing.
+      const scale = authoritativeUsed / fixedSum;
+      parts.messages = 0;
       for (const key of sliceKeys) {
-        if (parts[key] > 0 && (largestKey === null || parts[key] > parts[largestKey])) {
-          largestKey = key;
-        }
+        if (key !== 'messages') parts[key] = Math.floor(parts[key] * scale);
       }
-      if (largestKey === null) break;
-      parts[largestKey] += 1;
-      excess -= 1;
     }
   }
 
@@ -233,6 +229,35 @@ export function measureSkillsTokens(model: string): number {
     // not stop a turn's breakdown from being sent.
     return 0;
   }
+}
+
+/**
+ * The messages the LAST model call actually received: the conversation minus
+ * the final reply that call produced. The provider's prompt count excludes
+ * that reply, so counting it would overshoot. Reference comparison: only the
+ * very last element, and only if it IS the reply, is dropped.
+ */
+export function messagesSentInLastCall(
+  messages: readonly ChatMessage[],
+  finalReply: ChatMessage | null | undefined
+): ChatMessage[] {
+  if (messages.length > 0 && finalReply && messages.at(-1) === finalReply) {
+    return messages.slice(0, -1);
+  }
+  return [...messages];
+}
+
+/**
+ * The context-breakdown part of a session flush. A flush that REPLACES the
+ * stored messages (auto-compaction) makes any older snapshot stale, so it
+ * clears it (`null`) unless this turn already measured a new one; an append
+ * leaves the stored one alone until the turn's own measurement is ready.
+ */
+export function statsForFlush(input: { replacing: boolean; breakdown: ContextBreakdown | null }): {
+  contextBreakdown?: ContextBreakdown | null;
+} {
+  if (input.replacing) return { contextBreakdown: input.breakdown ?? null };
+  return input.breakdown === null ? {} : { contextBreakdown: input.breakdown };
 }
 
 /**

@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 import { createServer } from 'node:http';
 
 import { computeCompactionTriggerTokens } from '../src/services/compact/budget.ts';
+import { countInFlightBatchTokens } from '../src/services/requestInputTokens.ts';
 import {
   assessWholePage,
   buildLargePageNotice,
@@ -21,6 +22,7 @@ import {
 } from '../src/tools/impl/fetchUrlTool.ts';
 
 const MODEL = 'test-model';
+const trigger0 = () => computeCompactionTriggerTokens(8192);
 const WINDOW = 8192;
 const SMALL_PAGE = 'A short page that explains one small thing in plain words. '.repeat(8);
 const BIG_PAGE = 'A long page that keeps going on about many different things. '.repeat(900);
@@ -84,13 +86,21 @@ describe('FetchUrlTool', () => {
   let baseUrl;
   let body;
   let hits;
+  let linkCount = 0;
+
+  const anchors = () =>
+    Array.from(
+      { length: linkCount },
+      (_, i) =>
+        `<p><a href="https://example.test/linked/page-number-${i}">Linked page number ${i} ${'with a long descriptive label '.repeat(8)}</a></p>`
+    ).join('');
 
   beforeAll(async () => {
     server = createServer((req, res) => {
       hits.push(req.url);
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(
-        `<html><head><title>Live</title></head><body><article><p>${body}</p></article></body></html>`
+        `<html><head><title>Live</title></head><body><article><p>${body}</p></article>${anchors()}</body></html>`
       );
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -177,6 +187,136 @@ describe('FetchUrlTool', () => {
     body = BIG_PAGE;
     const t = new FetchUrlTool({ settings: settings(), model: MODEL });
     expect(await run(t)).toContain('A long page that keeps going on');
+  });
+
+  describe('the returned string is what is measured', () => {
+    // Small text, many links: the text alone fits, text + links does not.
+    const trigger = computeCompactionTriggerTokens(WINDOW);
+    const used = (assessed) => trigger - assessed.pageTokens;
+    const t = (usedTokens) => tool({ windowTokens: WINDOW, usedTokens });
+
+    test('links that would not fit are omitted with a visible line, the text is kept', async () => {
+      body = SMALL_PAGE;
+      linkCount = 50;
+      try {
+        const full = await run(tool({ windowTokens: WINDOW, usedTokens: 0 }));
+        expect(full).toContain('Linked page number 49');
+        const fullTokens = assessWholePage(full, MODEL, {
+          windowTokens: WINDOW,
+          usedTokens: 0,
+        }).pageTokens;
+        const textOnlyTokens = assessWholePage(SMALL_PAGE, MODEL, {
+          windowTokens: WINDOW,
+          usedTokens: 0,
+        }).pageTokens;
+        // Room strictly between the text alone and everything.
+        const usedTokens = trigger - Math.floor((fullTokens + textOnlyTokens) / 2);
+        const out = await run(t(usedTokens));
+        expect(out).not.toContain('page_not_returned');
+        expect(out).toContain('A short page that explains');
+        expect(out).not.toContain('Linked page number 3');
+        expect(out).toMatch(/links:\nomitted — 50 links, about [\d,]+ tokens, would not fit/);
+        expect(out).toContain('accept_large_page=true to receive them');
+        // accept_large_page returns the links.
+        const accepted = await run(t(usedTokens), { accept_large_page: true });
+        expect(accepted).toContain('Linked page number 49');
+        expect(accepted).not.toContain('omitted —');
+      } finally {
+        linkCount = 0;
+      }
+    });
+
+    test('text that does not fit alone gets the large-page notice, links or not', async () => {
+      body = BIG_PAGE;
+      linkCount = 50;
+      try {
+        const out = await run(t(0));
+        expect(out).toContain('page_not_returned');
+        expect(out).not.toContain('Linked page number');
+      } finally {
+        linkCount = 0;
+      }
+    });
+
+    test('drift: whatever is returned without the notice fits in the room', async () => {
+      body = SMALL_PAGE;
+      linkCount = 120;
+      try {
+        for (const frac of [0, 0.5, 0.9, 0.97, 0.995]) {
+          const usedTokens = Math.floor(trigger * frac);
+          const out = await run(t(usedTokens));
+          if (out.includes('page_not_returned')) continue;
+          const a = assessWholePage(out, MODEL, { windowTokens: WINDOW, usedTokens });
+          // The warning's own few tokens are the only slack allowed.
+          expect(a.pageTokens).toBeLessThanOrEqual(a.roomTokens + 120);
+        }
+        expect(used({ pageTokens: 1 })).toBe(trigger - 1);
+      } finally {
+        linkCount = 0;
+      }
+    });
+  });
+
+  describe('a usage reporter that cannot say', () => {
+    test('a zero window returns the page whole, with the unknown note and no parent warning', async () => {
+      body = BIG_PAGE;
+      const t = new FetchUrlTool({
+        settings: settings(),
+        model: MODEL,
+        numCtx: 100, // the parent's tiny window must NOT be used
+        contextUsage: () => ({ windowTokens: 0, usedTokens: 0 }),
+      });
+      const out = await run(t);
+      expect(out).not.toContain('page_not_returned');
+      expect(out).toContain('A long page that keeps going on');
+      expect(out).toContain('the context window is unknown');
+      expect(out).not.toContain('Token Warning');
+      expect(out).not.toContain('Token Notice');
+    });
+
+    test('a reporter returning undefined is also unknown', async () => {
+      body = BIG_PAGE;
+      const t = new FetchUrlTool({
+        settings: settings(),
+        model: MODEL,
+        numCtx: WINDOW,
+        contextUsage: () => {},
+      });
+      const out = await run(t);
+      expect(out).toContain('the context window is unknown');
+      expect(out).not.toContain('page_not_returned');
+    });
+
+    test('no note when the window is known', async () => {
+      body = SMALL_PAGE;
+      const out = await run(tool({ windowTokens: WINDOW, usedTokens: 0 }));
+      expect(out).not.toContain('the context window is unknown');
+    });
+  });
+
+  test('a batch: the in-flight results are part of the usage a later call sees', async () => {
+    body = SMALL_PAGE;
+    const results = [];
+    // Mirrors what the route's closure does: history + results collected so far.
+    const t = new FetchUrlTool({
+      settings: settings(),
+      model: MODEL,
+      numCtx: WINDOW,
+      contextUsage: () => ({
+        windowTokens: WINDOW,
+        usedTokens: 1000 + countInFlightBatchTokens(MODEL, undefined, results),
+      }),
+    });
+    const first = await run(t);
+    expect(first).not.toContain('page_not_returned');
+    // Without the in-flight tokens the second call would still fit.
+    results.push(
+      { role: 'tool', content: first, tool_call_id: 'a' },
+      { role: 'tool', content: 'filler '.repeat(6000), tool_call_id: 'b' }
+    );
+    expect(1000).toBeLessThan(trigger0());
+    const second = await run(t);
+    expect(second).toContain('page_not_returned');
   });
 
   test('an invalid url is still refused before anything is downloaded', async () => {

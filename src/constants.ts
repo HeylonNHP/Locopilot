@@ -274,3 +274,6 @@ export const HTTP_GATEWAY_TIMEOUT = 504;
 
 /** Content-Type for SSE responses (the literal `text/event-stream`). */
 export const SSE_CONTENT_TYPE = 'text/event-stream';
+
+/** How long `run_command` waits for one `stat` of its working directory (a dead network mount can hang forever). */
+export const STAT_TIMEOUT_MS = 5000;

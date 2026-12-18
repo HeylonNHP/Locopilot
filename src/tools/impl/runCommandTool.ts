@@ -142,6 +142,8 @@ interface ProcessEntry {
   startedAt: Date;
   done: boolean;
   exitCode: number | null;
+  /** The signal that killed the shell, when it died from one instead of exiting. */
+  terminatedBySignal?: NodeJS.Signals | null;
   spillEnabled: boolean;
   /** True when the command was interrupted instead of finishing on its own. */
   aborted: boolean;
@@ -241,6 +243,9 @@ function appendWorkingDirectoryProbe(
     // the exit code is 0.
     return [
       `${command}`,
+      // A blank line first: output that ends without a newline would otherwise
+      // glue the marker onto its last line, and the parser would miss it.
+      'echo.',
       `echo ${workdirMarker}%CD%`,
       'if errorlevel 1 exit /b 1',
       'exit /b 0',
@@ -257,6 +262,8 @@ function appendWorkingDirectoryProbe(
     return [
       `${command}`,
       '',
+      // A blank line first, so the marker is always on a line of its own.
+      'Write-Output ""',
       'Write-Output "' + `${workdirMarker}` + '$PWD"',
       '$__lc_exit = $LASTEXITCODE',
       'if ($null -eq $__lc_exit) { $__lc_exit = 0 }',
@@ -274,7 +281,14 @@ function appendWorkingDirectoryProbe(
   // On Windows a POSIX shell's $PWD is an MSYS path (/c/git/...), which the
   // tool cannot use as a working directory; `pwd -W` prints the Windows path.
   const pwd = isWindows ? '$(pwd -W 2>/dev/null || pwd)' : '$PWD';
-  return `${command}\n__lc_exit=$?\nprintf '%s\n' "${workdirMarker}${pwd}"\nexit $__lc_exit`;
+  //
+  // The probe starts with a newline emitted by printf (`\\n` in the format, not a
+  // line break in this template): a command whose output does not end in a
+  // newline (`printf abc`, `echo -n abc`) would otherwise have the marker
+  // glued onto its last line, the parser would not find the marker line, and
+  // the marker would leak into the result with the working directory lost.
+  // The extra blank line is removed by the excerpt's trimEnd.
+  return `${command}\n__lc_exit=$?\nprintf '\\n%s\\n' "${workdirMarker}${pwd}"\nexit $__lc_exit`;
 }
 
 /**
@@ -364,6 +378,19 @@ function powershellSyntaxHint(stderr: string): string | null {
   return null;
 }
 
+/**
+ * The exit code to report when the shell's 'close' event fires. A shell killed
+ * by a signal has no exit code; the shell convention (128 + signal number) is
+ * used so it is never mistaken for success. With neither a code nor a signal
+ * the result is unknown (-1), never 0.
+ */
+function exitCodeAfterClose(code: number | null, closeSignal: NodeJS.Signals | null): number {
+  if (code !== null) return code;
+  if (closeSignal === null) return -1;
+  const number = os.constants.signals[closeSignal];
+  return typeof number === 'number' ? 128 + number : 1;
+}
+
 function buildOutput(entry: ProcessEntry, finished: boolean, processId: number | null): string {
   const parts: string[] = [];
   // The capture redacts the secrets and strips the terminal control
@@ -402,6 +429,13 @@ function buildOutput(entry: ProcessEntry, finished: boolean, processId: number |
         'status: aborted (the command was interrupted before it finished; the output above is ' +
           'what it produced before it was killed)',
         'exit_code: unknown (the command was aborted, so it never reported one)'
+      );
+    } else if (entry.terminatedBySignal) {
+      parts.push(
+        `exit_code: ${entry.exitCode ?? 'unknown'} (the shell was terminated by signal ` +
+          `${entry.terminatedBySignal} before the command finished; this is a failure, not a ` +
+          `success. Likely causes: an out-of-memory kill, an external kill, a crash. The ` +
+          `output above is what it produced before it died.)`
       );
     } else {
       const code = entry.exitCode ?? 'unknown';
@@ -479,7 +513,7 @@ export async function runCommand(
 
   // Node reports a missing `cwd` as `spawn <shell> ENOENT`, which reads as a
   // broken terminal. Check the folder first and say what is actually wrong.
-  const directoryProblem = checkWorkingDirectory(
+  const directoryProblem = await checkWorkingDirectory(
     workingDirectory,
     trimmedCwd ? 'argument' : 'saved',
     trimmedCwd
@@ -669,11 +703,13 @@ export async function runCommand(
       resolve(buildOutput(entry, false, processId));
     }, timeoutMs);
 
-    child.on('close', (code) => {
+    child.on('close', (code, closeSignal) => {
       if (signal?.aborted) entry.aborted = true;
       entry.stdout.finish();
       entry.stderr.finish();
-      const exitCode = code ?? 0;
+      const diedBySignal = code === null && closeSignal !== null && !entry.aborted;
+      if (diedBySignal) entry.terminatedBySignal = closeSignal;
+      const exitCode = exitCodeAfterClose(code, closeSignal);
       // The probe is emitted last, so the bounded collector's tail retains it.
       const stdoutLines = entry.stdout.text().split(/\r?\n/);
       let markerLineIndex = -1;
@@ -699,7 +735,11 @@ export async function runCommand(
         setAgentWorkingDirectory(scope, detectedWorkingDirectory);
       }
 
-      output.writeLine(`\n  Process ${processId} exited with code ${code}.\n`);
+      output.writeLine(
+        diedBySignal
+          ? `\n  Process ${processId} was terminated by signal ${closeSignal}.\n`
+          : `\n  Process ${processId} exited with code ${code}.\n`
+      );
       onProgress?.('run_command: completed.');
       finalize(exitCode);
     });

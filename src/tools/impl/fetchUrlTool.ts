@@ -35,7 +35,7 @@ import type { ContextUsage } from '@/tools/toolRegistry';
 
 import { READ_FILE_TOKEN_CRITICAL_PCT, READ_FILE_TOKEN_WARN_PCT } from '@/constants';
 import { computeCompactionTriggerTokens } from '@/services/compact/budget';
-import { countCalibratedTextTokens, countTextTokens } from '@/services/tokenizer';
+import { countCalibratedTextTokens } from '@/services/tokenizer';
 import { fetchAndExtract } from '@/tools/web/htmlExtractor';
 
 import type { WebSearchSettings } from './webSearchTool';
@@ -61,6 +61,56 @@ export interface FetchUrlOptions {
    */
   contextUsage?: (() => ContextUsage | undefined) | undefined;
   onProgress?: (message: string) => void;
+}
+
+type UsageReading =
+  | { kind: 'measured'; usage: ContextUsage }
+  | { kind: 'unknown' }
+  | { kind: 'none' };
+
+const UNKNOWN_WINDOW_NOTE =
+  '\n[Note: the context window is unknown, so this page was not checked against the room left.]';
+
+/** The links as the result prints them. */
+export function renderLinks(links: readonly { text: string; url: string }[]): string {
+  return links.length > 0 ? links.map((l) => `- [${l.text}](${l.url})`).join('\n') : '(none)';
+}
+
+/** What replaces the links block when it would not fit (never a silent cut). */
+function linksOmittedLine(count: number, tokens: number): string {
+  return `omitted — ${count.toLocaleString('en-AU')} links, about ${tokens.toLocaleString('en-AU')} tokens, would not fit in your remaining context window. Call again with accept_large_page=true to receive them.`;
+}
+
+function safeTokenCount(text: string, model: string): number {
+  try {
+    return countCalibratedTextTokens(text, model);
+  } catch {
+    return 0;
+  }
+}
+
+/** The exact string a page result is returned as. */
+function assemblePageResult(parts: {
+  warning: string;
+  finalUrl: string;
+  title: string;
+  text: string;
+  methodNote: string;
+  linksBlock: string;
+}): string {
+  return [
+    parts.warning,
+    'fetch_url_result:',
+    `url: ${parts.finalUrl}`,
+    `title: ${parts.title || '(untitled)'}`,
+    `text:\n${parts.text || '(no extractable text)'}${parts.methodNote}`,
+    `links:\n${parts.linksBlock}`,
+    `\nSOURCES (use these exact numbers and real URLs when citing; do not invent URLs):\n[1] ${
+      parts.title || '(untitled)'
+    } — ${parts.finalUrl}`,
+  ]
+    .filter((part) => part.length > 0)
+    .join('\n');
 }
 
 export class FetchUrlTool {
@@ -110,15 +160,54 @@ export class FetchUrlTool {
 
       this.progress('Fetch URL: completed.');
 
+      // What the owner of the window says about it. `unknown` (a reporter that
+      // has no window) is NOT replaced by the parent's `numCtx`: that window
+      // belongs to someone else.
+      const reading = this.currentUsage();
+      const usage = reading.kind === 'measured' ? reading.usage : undefined;
+      const model = this.model;
+      const check = wholePage && args.accept_large_page !== true;
+
+      const methodNote =
+        (args.use_playwright
+          ? '\n[Note: This page was rendered using Playwright (browser) because use_playwright was requested.]'
+          : '') + (check && reading.kind === 'unknown' ? UNKNOWN_WINDOW_NOTE : '');
+
+      const linksBlock = renderLinks(result.links);
+      const parts = {
+        finalUrl: result.finalUrl,
+        title: result.title,
+        text: result.text,
+        methodNote,
+      };
+      // The returned string, built FIRST, is what gets measured: the text
+      // alone would leave the links block (hundreds of lines on a link-heavy
+      // page) and the framing unmeasured. The token warning's own few tokens
+      // are not counted: it is only added after the measurement, and its size
+      // depends on it.
+      let chosenLinks = linksBlock;
+      let body = assemblePageResult({ ...parts, warning: '', linksBlock: chosenLinks });
+
       // A whole page that will not fit is withheld, and the MODEL decides
       // what to do (whole / summary / skip) from the notice it reads. The page
       // was downloaded to measure it, so a follow-up call downloads it again.
-      if (wholePage && args.accept_large_page !== true) {
-        const usage = this.currentUsage();
-        const model = this.model;
-        if (usage && model) {
-          const decision = assessWholePage(result.text, model, usage);
-          if (decision.tooLarge) {
+      if (check && usage && model) {
+        const decision = assessWholePage(body, model, usage);
+        if (decision.tooLarge) {
+          // The text may fit without the links: return it, and SAY the links
+          // were left out (never silently).
+          if (result.links.length > 0) {
+            const omitted = linksOmittedLine(
+              result.links.length,
+              safeTokenCount(linksBlock, model)
+            );
+            const withoutLinks = assemblePageResult({ ...parts, warning: '', linksBlock: omitted });
+            if (!assessWholePage(withoutLinks, model, usage).tooLarge) {
+              chosenLinks = omitted;
+              body = withoutLinks;
+            }
+          }
+          if (chosenLinks === linksBlock) {
             this.progress('Fetch URL: page does not fit in the remaining context window.');
             return buildLargePageNotice(
               result.finalUrl,
@@ -131,40 +220,13 @@ export class FetchUrlTool {
         }
       }
 
-      const linksStr =
-        result.links.length > 0
-          ? result.links.map((l) => `- [${l.text}](${l.url})`).join('\n')
-          : '(none)';
-
-      const methodNote = args.use_playwright
-        ? '\n[Note: This page was rendered using Playwright (browser) because use_playwright was requested.]'
-        : '';
-
       // ── Token-aware context window warning ─────────────────
       // When compaction is skipped (full_content=true) or when a
       // page is still large after compaction, warn the LLM so it
       // can decide whether to sub-agent the analysis rather than
       // blowing out the context window.
-      const tokenWarning = buildContextWindowWarning(
-        result.text,
-        this.model,
-        this.numCtx,
-        wholePage
-      );
-
-      return [
-        tokenWarning,
-        'fetch_url_result:',
-        `url: ${result.finalUrl}`,
-        `title: ${result.title || '(untitled)'}`,
-        `text:\n${result.text || '(no extractable text)'}${methodNote}`,
-        `links:\n${linksStr}`,
-        `\nSOURCES (use these exact numbers and real URLs when citing; do not invent URLs):\n[1] ${
-          result.title || '(untitled)'
-        } — ${result.finalUrl}`,
-      ]
-        .filter((part) => part.length > 0)
-        .join('\n');
+      const warning = buildContextWindowWarning(body, this.model, usage?.windowTokens, wholePage);
+      return assemblePageResult({ ...parts, warning, linksBlock: chosenLinks });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       return ['fetch_url_result:', `url: ${url}`, `error: failed to fetch page: ${reason}`].join(
@@ -173,11 +235,24 @@ export class FetchUrlTool {
     }
   }
 
-  private currentUsage(): ContextUsage | undefined {
-    const reported = this.contextUsage?.();
-    if (reported && reported.windowTokens > 0) return reported;
-    if (this.numCtx && this.numCtx > 0) return { windowTokens: this.numCtx, usedTokens: 0 };
-    return undefined;
+  /**
+   * Three answers, so "the owner cannot say" is never confused with "no owner":
+   * - a reporter is present: its window when it has one (`measured`), else
+   *   `unknown`. The parent's `numCtx` is never substituted: a sub-agent's
+   *   reporter with no window must not be judged by the parent's.
+   * - no reporter: `numCtx` with an empty history (`measured`), or `none`.
+   */
+  private currentUsage(): UsageReading {
+    if (this.contextUsage) {
+      const reported = this.contextUsage();
+      return reported && reported.windowTokens > 0
+        ? { kind: 'measured', usage: reported }
+        : { kind: 'unknown' };
+    }
+    if (this.numCtx && this.numCtx > 0) {
+      return { kind: 'measured', usage: { windowTokens: this.numCtx, usedTokens: 0 } };
+    }
+    return { kind: 'none' };
   }
 
   private progress(message: string): void {
@@ -205,13 +280,13 @@ export function getToolPrompt(): string {
  * window. The thresholds mirror those used by read_file and read_pdf so the
  * LLM gets a consistent signal across large-content tools.
  *
- * @param text - The extracted page text.
+ * @param text - What is returned (text, links and framing, without the warning itself).
  * @param model - Model name, used to look up a tokenizer. If undefined, no warning is produced.
- * @param numCtx - Context window size in tokens. If undefined, no warning is produced.
+ * @param numCtx - The window of the owner of the conversation. If undefined or unknown, no warning is produced.
  * @param fullContent - When true, the warning explicitly notes that compaction was skipped,
  *                      which is the most common reason a fetch_url result is unexpectedly large.
  */
-function buildContextWindowWarning(
+export function buildContextWindowWarning(
   text: string,
   model: string | undefined,
   numCtx: number | undefined,
@@ -222,7 +297,7 @@ function buildContextWindowWarning(
 
   let tokenEstimate = 0;
   try {
-    tokenEstimate = countTextTokens(text, model);
+    tokenEstimate = countCalibratedTextTokens(text, model);
   } catch {
     return '';
   }
@@ -266,6 +341,10 @@ export interface WholePageAssessment {
  * summarise the user's history away on the next step, and a reply needs
  * space too. The page is measured with the CALIBRATED counter because the
  * window is denominated in provider tokens.
+ *
+ * Pass the string that will be RETURNED (text, links and framing), not the
+ * page text alone: the links of a link-heavy page cost as much as its text.
+ * The token warning's own few tokens are not part of it.
  *
  * Never throws: a text the tokenizer cannot measure is treated as fitting,
  * because refusing a page on a measurement failure would be worse than a

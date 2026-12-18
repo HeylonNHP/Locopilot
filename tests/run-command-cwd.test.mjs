@@ -8,7 +8,7 @@
  * runs; the end-to-end cases then run real commands in real temporary folders.
  */
 import { afterAll, beforeAll, describe, expect, jest, test } from '@jest/globals';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -18,12 +18,31 @@ import {
   msysPathToWindows,
   nearestExistingParent,
 } from '../src/tools/workingDirectoryCheck.ts';
+import { createFakeClock } from './helpers/fakeClock.mjs';
 
-/** A fake machine: `folders` exist, everything else is missing. */
-const machine = (platform, folders, files = []) => ({
+/**
+ * A fake machine: `folders` exist, everything else is missing. `overrides`
+ * maps a path to a probe (or a function returning a promise) to simulate
+ * errors and hangs.
+ */
+const machine = (platform, folders, files = [], overrides = {}, extra = {}) => ({
   platform,
-  kindOf: (candidate) =>
-    folders.includes(candidate) ? 'folder' : files.includes(candidate) ? 'file' : 'missing',
+  homeDir: () => '/home/dev',
+  setTimer: (cb, ms) => setTimeout(cb, ms),
+  clearTimer: (h) => clearTimeout(h),
+  timeoutMs: 5000,
+  probe: async (candidate) => {
+    if (candidate in overrides) {
+      const o = overrides[candidate];
+      return typeof o === 'function' ? o() : o;
+    }
+    return folders.includes(candidate)
+      ? { kind: 'folder' }
+      : files.includes(candidate)
+        ? { kind: 'file' }
+        : { kind: 'missing' };
+  },
+  ...extra,
 });
 
 describe('msysPathToWindows', () => {
@@ -45,15 +64,20 @@ describe('msysPathToWindows', () => {
 });
 
 describe('checkWorkingDirectory', () => {
-  test('an existing folder is fine, whatever its source', () => {
+  test('an existing folder is fine, whatever its source', async () => {
     const linux = machine('linux', ['/srv/app']);
-    expect(checkWorkingDirectory('/srv/app', 'saved', undefined, linux)).toBeUndefined();
-    expect(checkWorkingDirectory('/srv/app', 'argument', '/srv/app', linux)).toBeUndefined();
+    expect(await checkWorkingDirectory('/srv/app', 'saved', undefined, linux)).toBeUndefined();
+    expect(await checkWorkingDirectory('/srv/app', 'argument', '/srv/app', linux)).toBeUndefined();
   });
 
-  test('Windows: a Git Bash style argument is explained and the real folder suggested', () => {
+  test('Windows: a Git Bash style argument is explained and the real folder suggested', async () => {
     const win = machine('win32', [String.raw`C:\git\x`]);
-    const problem = checkWorkingDirectory(String.raw`C:\c\git\x`, 'argument', '/c/git/x', win);
+    const problem = await checkWorkingDirectory(
+      String.raw`C:\c\git\x`,
+      'argument',
+      '/c/git/x',
+      win
+    );
     expect(problem.kind).toBe('missing');
     expect(problem.likelyPath).toBe(String.raw`C:\git\x`);
     const text = formatWorkingDirectoryProblem(problem);
@@ -63,22 +87,27 @@ describe('checkWorkingDirectory', () => {
     expect(text).toContain('The shell itself is fine');
   });
 
-  test('Windows: no suggestion when the converted folder does not exist either', () => {
+  test('Windows: no suggestion when the converted folder does not exist either', async () => {
     const win = machine('win32', []);
-    const problem = checkWorkingDirectory(String.raw`C:\c\git\x`, 'argument', '/c/git/x', win);
+    const problem = await checkWorkingDirectory(
+      String.raw`C:\c\git\x`,
+      'argument',
+      '/c/git/x',
+      win
+    );
     expect(problem.likelyPath).toBeUndefined();
   });
 
-  test('Linux: a path that looks like a drive path is an ordinary path and is never rewritten', () => {
+  test('Linux: a path that looks like a drive path is an ordinary path and is never rewritten', async () => {
     const linux = machine('linux', ['/c/git']);
-    const problem = checkWorkingDirectory('/c/git/x', 'argument', '/c/git/x', linux);
+    const problem = await checkWorkingDirectory('/c/git/x', 'argument', '/c/git/x', linux);
     expect(problem.likelyPath).toBeUndefined();
     expect(problem.nearestExisting).toBe('/c/git');
   });
 
-  test('Linux: a path from another system is reported with the nearest existing folder', () => {
+  test('Linux: a path from another system is reported with the nearest existing folder', async () => {
     const linux = machine('linux', ['/home', '/home/dev']);
-    const problem = checkWorkingDirectory('/home/dev/gone/deeper', 'saved', undefined, linux);
+    const problem = await checkWorkingDirectory('/home/dev/gone/deeper', 'saved', undefined, linux);
     expect(problem.nearestExisting).toBe('/home/dev');
     const text = formatWorkingDirectoryProblem(problem);
     expect(text).toContain('has since been deleted or moved');
@@ -86,29 +115,165 @@ describe('checkWorkingDirectory', () => {
     expect(text).toContain('tell the user that folder is gone');
   });
 
-  test('a file where a folder is expected is named as a file', () => {
+  test('a file where a folder is expected is named as a file', async () => {
     const linux = machine('linux', ['/srv'], ['/srv/notes.txt']);
-    const problem = checkWorkingDirectory('/srv/notes.txt', 'argument', 'notes.txt', linux);
+    const problem = await checkWorkingDirectory('/srv/notes.txt', 'argument', 'notes.txt', linux);
     expect(problem.kind).toBe('not-a-folder');
     expect(formatWorkingDirectoryProblem(problem)).toContain('is a file, not a folder');
   });
 });
 
 describe('nearestExistingParent never suggests a filesystem root', () => {
-  test('Linux: only `/` exists', () => {
-    expect(nearestExistingParent('/gone/deeper', machine('linux', ['/']))).toBeUndefined();
+  test('Linux: only `/` exists', async () => {
+    expect(await nearestExistingParent('/gone/deeper', machine('linux', ['/']))).toBeUndefined();
   });
 
-  test('Windows: only the drive root exists', () => {
+  test('Windows: only the drive root exists', async () => {
     expect(
-      nearestExistingParent(String.raw`C:\gone\deeper`, machine('win32', ['C:\\']))
+      await nearestExistingParent(String.raw`C:\gone\deeper`, machine('win32', ['C:\\']))
     ).toBeUndefined();
   });
 
-  test('Windows: climbs past missing folders to an existing one', () => {
+  test('Windows: climbs past missing folders to an existing one', async () => {
     const win = machine('win32', [String.raw`C:\proj`]);
-    expect(nearestExistingParent(String.raw`C:\proj\app\bin`, win)).toBe(String.raw`C:\proj`);
+    expect(await nearestExistingParent(String.raw`C:\proj\app\bin`, win)).toBe(String.raw`C:\proj`);
   });
+});
+
+describe('probe errors are not "missing"', () => {
+  test.each([
+    ['EACCES', 'unreadable'],
+    ['EPERM', 'unreadable'],
+    ['ELOOP', 'unreadable'],
+    ['ENAMETOOLONG', 'unreadable'],
+    ['EIO', 'unreadable'],
+    ['SOMETHING', 'unreadable'],
+  ])('%s is %s', async (code, kind) => {
+    const linux = machine('linux', ['/srv'], [], { '/srv/x': { kind: 'unreadable', code } });
+    const problem = await checkWorkingDirectory('/srv/x', 'argument', 'x', linux);
+    expect(problem.kind).toBe(kind);
+    expect(problem.errno).toBe(code);
+  });
+
+  test('EACCES is refused without saying the folder is gone', async () => {
+    const linux = machine('linux', ['/srv'], [], {
+      '/srv/x': { kind: 'unreadable', code: 'EACCES' },
+    });
+    for (const source of ['argument', 'saved']) {
+      const problem = await checkWorkingDirectory('/srv/x', source, 'x', linux);
+      const text = formatWorkingDirectoryProblem(problem);
+      expect(text).toContain('EACCES');
+      expect(text).toContain('/srv/x');
+      expect(text).toContain('The shell itself is fine; nothing was started.');
+      expect(text).not.toMatch(/does not exist|gone|deleted|moved/);
+    }
+  });
+
+  test('a hung probe times out once, with a fake clock', async () => {
+    const clock = createFakeClock();
+    const hang = () => new Promise(() => {});
+    const linux = machine(
+      'linux',
+      ['/srv'],
+      [],
+      { '/srv/x': hang, '/srv': hang },
+      {
+        setTimer: (cb, ms) => clock.schedule(cb, ms),
+        clearTimer: (h) => clock.cancel(h),
+        probe: undefined,
+      }
+    );
+    // Rebuild probe so the deadline race is the real one.
+    const base = machine('linux', [], [], { '/srv/x': hang });
+    const deps = { ...linux, probe: async (c, d) => Promise.race([base.probe(c), d.expired]) };
+    const pending = checkWorkingDirectory('/srv/x', 'saved', undefined, deps);
+    await Promise.resolve();
+    clock.advance(5000);
+    const problem = await pending;
+    expect(problem.kind).toBe('timed-out');
+    expect(problem.afterMs).toBe(5000);
+    expect(clock.pending()).toBe(0);
+    const text = formatWorkingDirectoryProblem(problem);
+    expect(text).toContain('5 seconds');
+    expect(text).not.toMatch(/does not exist|gone|deleted/);
+  });
+
+  test('the climb stops at an unreadable parent with no suggestion', async () => {
+    const linux = machine('linux', ['/home', '/home/dev'], [], {
+      '/home/dev/a': { kind: 'unreadable', code: 'EACCES' },
+    });
+    expect(await nearestExistingParent('/home/dev/a/b/c', linux)).toBeUndefined();
+    const problem = await checkWorkingDirectory('/home/dev/a/b/c', 'saved', undefined, linux);
+    expect(problem.kind).toBe('missing');
+    expect(problem.nearestExisting).toBeUndefined();
+  });
+});
+
+describe('a leading ~ in the cwd argument', () => {
+  test('is explained, and the home candidate suggested when it exists', async () => {
+    const linux = machine('linux', ['/home/dev', '/home/dev/proj']);
+    const problem = await checkWorkingDirectory('/work/~/proj', 'argument', '~/proj', linux);
+    expect(problem.directory).toBe('/work/~/proj');
+    expect(problem.tildeHint).toBe('/home/dev/proj');
+    const text = formatWorkingDirectoryProblem(problem);
+    expect(text).toContain('`~` is not expanded');
+    expect(text).toContain('`/home/dev/proj`');
+  });
+
+  test('no hint when the home folder does not exist', async () => {
+    const linux = machine('linux', ['/home/dev']);
+    const problem = await checkWorkingDirectory('/work/~/proj', 'argument', '~/proj', linux);
+    expect(problem.tildeHint).toBeUndefined();
+    expect(formatWorkingDirectoryProblem(problem)).not.toContain('not expanded');
+  });
+
+  test('a bare ~ suggests the home folder; ~name and saved sources never do', async () => {
+    const linux = machine('linux', ['/home/dev']);
+    const bare = await checkWorkingDirectory('/w/~', 'argument', '~', linux);
+    const named = await checkWorkingDirectory('/w/~bob', 'argument', '~bob', linux);
+    const saved = await checkWorkingDirectory('/w/~', 'saved', '~', linux);
+    expect(bare.tildeHint).toBe('/home/dev');
+    expect(named.tildeHint).toBeUndefined();
+    expect(saved.tildeHint).toBeUndefined();
+  });
+});
+
+describe('real filesystem probes', () => {
+  let dir;
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'locopilot-probe-'));
+    writeFileSync(path.join(dir, 'file.txt'), 'x');
+    mkdirSync(path.join(dir, 'locked'));
+    mkdirSync(path.join(dir, 'locked', 'inner'));
+  });
+  afterAll(() => {
+    try {
+      chmodSync(path.join(dir, 'locked'), 0o755);
+    } catch {
+      // already removed
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('a path below a file (ENOTDIR) is missing', async () => {
+    const problem = await checkWorkingDirectory(path.join(dir, 'file.txt', 'sub'), 'saved');
+    expect(problem.kind).toBe('missing');
+  });
+
+  const canTestEacces = process.platform !== 'win32' && process.getuid?.() !== 0;
+  (canTestEacces ? test : test.skip)(
+    'a folder behind chmod 000 is unreadable (EACCES)',
+    async () => {
+      chmodSync(path.join(dir, 'locked'), 0o000);
+      const problem = await checkWorkingDirectory(
+        path.join(dir, 'locked', 'inner'),
+        'argument',
+        'x'
+      );
+      expect(problem.kind).toBe('unreadable');
+      expect(problem.errno).toBe('EACCES');
+    }
+  );
 });
 
 describe('run_command end to end', () => {

@@ -4,7 +4,7 @@ import type { CompactStats } from '@/services/compact';
 import type { CompactionSelection } from '@/services/sessionSelection';
 import type { ChatPhase, DoneReason, SubagentChunkType } from '@/services/sseNames';
 import type { ToolCallArguments } from '@/tools/tools';
-import type { ReasoningEffort } from '@/types/chatConfig';
+import type { CompactionReasoningEffort, ReasoningEffort } from '@/types/chatConfig';
 import type { ContextBreakdown } from '@/types/contextBreakdown';
 
 /**
@@ -68,7 +68,7 @@ export interface SseEventPayloadMap {
     /** The main model's reasoning level; the server pins it at creation. */
     reasoningEffort: ReasoningEffort;
     /** The compaction model's reasoning level; the server pins it at creation. */
-    compactionReasoningEffort: ReasoningEffort;
+    compactionReasoningEffort: CompactionReasoningEffort;
   };
   thinking: { content: string };
   chunk: { content: string };

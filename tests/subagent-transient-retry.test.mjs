@@ -578,6 +578,33 @@ describe('the sub-agent transient-failure retry', () => {
     return { result, sink };
   }
 
+  describe('the reported context usage includes the tool schemas', () => {
+    const bigTools = Array.from({ length: 30 }, (_, i) => ({
+      type: 'function',
+      function: {
+        name: `schema_tool_${i}`,
+        description: 'A tool with a long description so its schema costs tokens. '.repeat(8),
+        parameters: { type: 'object', properties: {} },
+      },
+    }));
+
+    const firstUsage = async (tools) => {
+      const provider = await startFakeProvider(respondWithOk('DONE'));
+      try {
+        const run = await runSubAgent(provider, 'schema-agent', { subAgent: { tools } });
+        return run.sink.events.find((event) => event.kind === 'context').usage.usedTokens;
+      } finally {
+        await provider.close();
+      }
+    };
+
+    test('a large tool list raises the first report by about its own size', async () => {
+      const small = await firstUsage(bigTools.slice(0, 1));
+      const large = await firstUsage(bigTools);
+      expect(large - small).toBeGreaterThan(1000);
+    });
+  });
+
   describe('transient 500 on the first attempt → the turn is retried', () => {
     let provider, run;
 

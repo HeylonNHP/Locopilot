@@ -416,6 +416,10 @@ const stmtUpdateSessionTokenStatsWithBreakdown = db.prepare<
   `UPDATE sessions SET last_prompt_eval_count = ?, last_eval_count = ?, last_total_tokens = ?, last_context_breakdown = ?, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
 
+const stmtClearStoredContextBreakdown = db.prepare<[number]>(
+  'UPDATE sessions SET last_context_breakdown = NULL WHERE id = ?'
+);
+
 const stmtClearSessionTokenStats = db.prepare<[number]>(
   `UPDATE sessions SET last_prompt_eval_count = NULL, last_eval_count = NULL, last_total_tokens = NULL, last_context_breakdown = NULL, updated_at = ${UPDATED_AT_NOW} WHERE id = ?`
 );
@@ -686,6 +690,15 @@ export function searchSessions(query: string): Session[] {
  */
 export function deleteSession(sessionId: number): void {
   stmtDeleteSession.run(sessionId);
+}
+
+/**
+ * Clears ONLY the stored context-breakdown snapshot (its Messages slice went
+ * stale because the stored messages changed). The token counts and the
+ * `updated_at` ordering are left alone.
+ */
+export function clearStoredContextBreakdown(sessionId: number): void {
+  stmtClearStoredContextBreakdown.run(sessionId);
 }
 
 /**

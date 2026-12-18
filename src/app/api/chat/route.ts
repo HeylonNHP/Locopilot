@@ -83,7 +83,11 @@ import {
   resolveWebSearchRequestTimeoutMs,
 } from '@/services/configDefaults';
 import { loadConfig, readConfig } from '@/services/configManager';
-import { computeTurnContextBreakdown } from '@/services/contextBreakdown';
+import {
+  computeTurnContextBreakdown,
+  messagesSentInLastCall,
+  statsForFlush,
+} from '@/services/contextBreakdown';
 import {
   compactionModelServiceProblem,
   compactionProblemFor,
@@ -137,10 +141,12 @@ import {
   resolveProvider,
   resolveProviderRequestContext,
 } from '@/services/providerResolver';
+import { countInFlightBatchTokens } from '@/services/requestInputTokens';
 import {
   type CompactionSelection,
   compactionSelectionFromPayload,
   legacyCompactionFallbackModel,
+  resolveCreationSelection,
 } from '@/services/sessionSelection';
 import {
   discoverSkills,
@@ -660,7 +666,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             enqueueSessionWrite(sessionId, () => replacement, {
               promptEvalCount,
               evalCount,
-              ...(turnContextBreakdown === null ? {} : { contextBreakdown: turnContextBreakdown }),
+              ...statsForFlush({ replacing: true, breakdown: turnContextBreakdown }),
             })
           );
           if (!result.ok) {
@@ -673,7 +679,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             enqueueSessionWrite(sessionId, (fresh) => [...fresh, ...appends], {
               promptEvalCount,
               evalCount,
-              ...(turnContextBreakdown === null ? {} : { contextBreakdown: turnContextBreakdown }),
+              ...statsForFlush({ replacing: false, breakdown: turnContextBreakdown }),
             })
           );
           if (!result.ok) {
@@ -914,19 +920,27 @@ export async function POST(req: NextRequest): Promise<Response> {
           // it keeps that model when it is opened again later. The frame
           // carries the same selection, so the browser can build its row from
           // what was stored rather than from what happens to be on screen.
-          const selection = {
-            model: model as string,
-            providerId: providerId ?? null,
-            // The compaction selection is ONE value. A conversation the
-            // request did not pin compacts with the global default, which is
-            // how the server reads it everywhere else.
-            compaction: sessionCompaction,
-            // The reasoning levels are PINNED at creation: a level the client
-            // did not pin is resolved from the saved defaults and stored, so
-            // a later default change does not move this conversation.
-            reasoningEffort: turnReasoningEffort,
-            compactionReasoningEffort: turnCompactionReasoningEffort,
-          };
+          // The levels go through the SAME helper as POST /api/sessions: the
+          // body's pin, else the saved default, else 'off'. The compaction
+          // choice is stored AS CHOSEN (it may be "same as main"), not as the
+          // level this turn resolved it to - otherwise the conversation would
+          // freeze at today's main level and stop following it.
+          const selection = resolveCreationSelection(
+            {
+              model: model as string,
+              providerId: providerId ?? null,
+              // The compaction selection is ONE value. A conversation the
+              // request did not pin compacts with the global default, which is
+              // how the server reads it everywhere else.
+              compaction: sessionCompaction,
+              reasoningEffort: reasoningEffort ?? null,
+              compactionReasoningEffort: compactionReasoningEffort ?? null,
+            },
+            {
+              reasoningEffort: savedConfig.config?.reasoningEffort,
+              compactionReasoningEffort: savedConfig.config?.compactionReasoningEffort,
+            }
+          );
           activeSessionId = createSession(DEFAULT_SESSION_NAME, selection);
           // From here on every frame names the session the turn belongs to.
           frameIdentity.sessionId = activeSessionId;
@@ -1737,7 +1751,14 @@ export async function POST(req: NextRequest): Promise<Response> {
         };
 
         // ── Main tool-calling loop ──────────────────────────────────
+        // The tool-call turn that is running: the assistant message and the
+        // results collected so far. They join `currentMessages` only after
+        // the whole batch has run, so `contextUsage` adds them (a later
+        // `fetch_url` of the same batch must see the earlier results).
+        let inFlightBatch: { assistant: ChatMessage; results: ChatMessage[] } | undefined;
+
         outer: while (true) {
+          inFlightBatch = undefined; // a previous iteration may have thrown mid-batch
           // Pick up any model switch the user requested while this turn was
           // streaming. Done before auto-compaction so compaction also runs
           // on the newly selected models and context size.
@@ -1792,15 +1813,24 @@ export async function POST(req: NextRequest): Promise<Response> {
             const usagePct = (tokensUsed / effectiveNumCtx) * 100;
             const compactionTriggerTokens = computeCompactionTriggerTokens(effectiveNumCtx);
             // Let tools (fetch_url) ask how much room is left when THEY run,
-            // after any earlier tool result of this batch has joined the
-            // history: so it re-measures instead of reusing `tokensUsed`.
-            // `model` and `effectiveNumCtx` are read at call time, so a
+            // so it re-measures instead of reusing `tokensUsed`. The results
+            // of earlier calls in the same batch have NOT joined
+            // `currentMessages` yet (they are pushed together after the
+            // loop), so the in-flight assistant message and results are added
+            // here. `model` and `effectiveNumCtx` are read at call time, so a
             // mid-turn model switch is followed.
             requestContext.contextUsage = () => ({
               windowTokens: effectiveNumCtx,
               usedTokens:
                 countMessagesTokens(currentMessages, model as string) +
-                countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string),
+                countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string) +
+                (inFlightBatch
+                  ? countInFlightBatchTokens(
+                      model as string,
+                      inFlightBatch.assistant,
+                      inFlightBatch.results
+                    )
+                  : 0),
             });
 
             // Only compact when there is enough history for the split logic to
@@ -2405,6 +2435,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
             const tokensUsedSoFar = promptEvalCount + evalCount;
             const toolResults: ChatMessage[] = [];
+            inFlightBatch = { assistant: assistantMessage, results: toolResults };
 
             for (const tc of toolCalls) {
               const toolName = tc.function.name;
@@ -2976,6 +3007,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             }
 
             currentMessages.push(assistantMessage, ...toolResults);
+            inFlightBatch = undefined; // the batch is part of the history now
             pendingAppends.push(assistantMessage, ...toolResults);
             // A tool-call turn is productive regardless of its text.
             emptyResponseRecovery.reset();
@@ -3338,7 +3370,11 @@ export async function POST(req: NextRequest): Promise<Response> {
               turnContextBreakdown = computeTurnContextBreakdown({
                 model: model as string,
                 systemPrompt,
-                conversationMessages: currentMessages.filter((m) => m.role !== 'system'),
+                // The provider's prompt count excludes the reply it just wrote.
+                conversationMessages: messagesSentInLastCall(
+                  currentMessages.filter((m) => m.role !== 'system'),
+                  assistantMessage
+                ),
                 tools: toolsForBreakdown,
                 limitTokens: effectiveNumCtx,
                 usedTokens: promptEvalCount,

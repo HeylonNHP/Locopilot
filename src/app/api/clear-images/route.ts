@@ -1,7 +1,11 @@
 import { type NextRequest, NextResponse } from 'next/server';
 
 import { enqueueSessionOperation } from '@/app/lib/sessionWriteQueue';
-import { loadSessionMessages, updateSessionMessages } from '@/services/history';
+import {
+  clearStoredContextBreakdown,
+  loadSessionMessages,
+  updateSessionMessages,
+} from '@/services/history';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +53,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       if (removedImages > 0) {
         updateSessionMessages(parsedSessionId, cleaned);
+        // The stored breakdown's Messages slice counted the images; drop it
+        // (token counts stay).
+        clearStoredContextBreakdown(parsedSessionId);
       }
       return {
         messages: removedImages > 0 ? loadSessionMessages(parsedSessionId) : messages,
