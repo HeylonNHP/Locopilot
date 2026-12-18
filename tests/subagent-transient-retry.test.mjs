@@ -342,7 +342,8 @@ function respondWithMultiTurnWhereSecondTurnFails({ firstTurnText, finalTexts })
 function respondWithContextLimitRejection({ firstTurnText, finalTexts }) {
   let agentTurns = 0;
   return (_index, res, body) => {
-    const isAgentTurn = Boolean(body && Array.isArray(body.tools));
+    // The summariser's request carries an EMPTY tool list, not none.
+    const isAgentTurn = body?.tools?.length > 0;
     if (!isAgentTurn) {
       // The compaction's summariser request.
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
@@ -1252,16 +1253,15 @@ describe('the sub-agent transient-failure retry', () => {
       // branch had, so the branch has to drop the failed attempt's output
       // too.
       //
-      // A steering message is queued for the agent: the compaction refuses to
-      // summarise a history whose only user message is the agent's own task
-      // (that message is the anchor and is never summarised), so without a
-      // second user message there is nothing to compact and the re-issue
-      // never happens.
+      // The first turn has to be long enough to be worth summarising: the
+      // agent's own task is never summarised, so a history with little else
+      // cannot be made smaller. The steering message is the anchor the summary
+      // stops at.
       let steerAppended = false;
 
       provider = await startFakeProvider(
         respondWithContextLimitRejection({
-          firstTurnText: 'TURN-ONE-TEXT',
+          firstTurnText: `TURN-ONE-TEXT ${'A finding worth summarising. '.repeat(150)}`,
           finalTexts: ['TURN-TWO-TEXT'],
         })
       );
@@ -1340,6 +1340,58 @@ describe('the sub-agent transient-failure retry', () => {
       expect(afterCompaction.usage.compactAtTokens).toBeGreaterThan(0);
       expect(afterCompaction.usage.compactAtTokens).toBeLessThan(4096);
       expect(afterCompaction.usage.usedTokens).toBeLessThan(beforeCompaction.usage.usedTokens);
+    });
+  });
+
+  describe('a context-limit rejection that compaction cannot help', () => {
+    // Turn 1 calls a tool, turn 2 is rejected for length. `summary` is what the
+    // summariser answers with.
+    const runRejected = async ({ firstTurnText, summary }) => {
+      let agentTurns = 0;
+      let steerAppended = false;
+      const rejecting = respondWithContextLimitRejection({ firstTurnText, finalTexts: ['NEVER'] });
+      const provider = await startFakeProvider((index, res, body) => {
+        if (body.tools?.length > 0) {
+          agentTurns += 1;
+          rejecting(index, res, body);
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.write(
+          `${JSON.stringify({ message: { role: 'assistant', content: summary }, done: false })}\n`
+        );
+        res.end(`${JSON.stringify({ done: true })}\n`);
+      });
+      try {
+        const run = await runSubAgent(provider, 'retry-agent', {
+          subAgent: {
+            applySteerMessages: async (messages) => {
+              if (steerAppended) return;
+              steerAppended = true;
+              messages.push({ role: 'user', content: 'Also double-check the numbers.' });
+            },
+          },
+        });
+        return { ...run, agentTurns };
+      } finally {
+        await provider.close();
+      }
+    };
+
+    test.each([
+      ['there is too little to summarise', 'TURN-ONE-TEXT', 'SUMMARY', /too short to compact/],
+      [
+        'the rebuilt history would be larger',
+        `TURN-ONE-TEXT ${'A finding worth summarising. '.repeat(50)}`,
+        'A summary that saves almost nothing. '.repeat(25),
+        /failed to reduce history size \(old: \d+, new: \d+ tokens\)/,
+      ],
+    ])('%s: the turn is not re-sent', async (_name, firstTurnText, summary, reason) => {
+      const { sink, agentTurns } = await runRejected({ firstTurnText, summary });
+      expect(sink.agentText()).toMatch(reason);
+      expect(sink.agentText()).toContain('this turn cannot be retried');
+      expect(sink.agentText()).not.toContain('Retrying this turn on the compacted history');
+      expect(agentTurns).toBe(2);
     });
   });
 

@@ -1,3 +1,7 @@
+- 2026-12-19: a sub-agent's compaction can no longer make its history bigger
+  - The task prompt is kept verbatim, so it is no longer handed to the summariser (`applySubAgentCompaction`, `src/tools/impl/subAgentTool.ts`). The latest real user message (a steering message) is put back word for word if the compactor summarised it.
+  - The rebuilt history, task and compaction notice included, must be smaller than the one it replaces (`assertSubAgentHistoryShrank`); otherwise the compaction fails, nothing is replaced, and a rejected turn is not re-sent.
+  - Fixes the failing test noted below: it was failing from the commit that added it. Its fake provider also answered the summariser (`tools: []`) as if it were an agent turn.
 - 2026-12-18: fixes for eleven defects found in an audit of the last ten commits
   - `fetch_url` (`src/tools/impl/fetchUrlTool.ts`, new `src/services/requestInputTokens.ts`, `route.ts`, `subAgentTool.ts`):
     - A batch of `fetch_url` calls is measured against the true usage: `contextUsage` now adds the in-flight assistant message and the results collected so far (`countInFlightBatchTokens`), in the chat route and in sub-agents. Before, every call of a batch saw the same stale history and together they could overflow the window.

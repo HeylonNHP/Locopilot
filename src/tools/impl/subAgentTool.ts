@@ -79,6 +79,7 @@ import {
   SYNTHETIC_NUDGE_END,
   SYNTHETIC_NUDGE_MARKER,
 } from '@/services/compact';
+import { findLatestUserMessageIndex } from '@/services/compact/split';
 import {
   buildEmptyResponseRecoveryNudge,
   EmptyResponseRecoveryTracker,
@@ -502,9 +503,17 @@ export function makeAgentSink(
  * regression suite passes a stub, which is the only way to exercise this history
  * rewriting without an LLM.
  *
- * Result shape: `[system?, orchestratorPrompt, ...compacted]`. Any copy of the
- * orchestrator prompt that survived compaction is removed first, so the task
- * appears exactly once; no other message is replaced or dropped.
+ * Result shape: `[system?, orchestratorPrompt, ...compacted]`. The orchestrator
+ * prompt is NOT handed to the compactor: it is kept verbatim whatever happens,
+ * so summarising it only adds a paraphrase beside the original (and a history
+ * with nothing else old enough used to grow). Any copy that still comes back is
+ * removed, so the task appears exactly once; no other message is replaced or
+ * dropped.
+ *
+ * Without the task in front of it, a steering message can be the FIRST thing the
+ * compactor sees, and with nothing older its last resort is to summarise
+ * everything. The latest real user message is therefore put back, word for word,
+ * after the compacted history when the result no longer holds it.
  */
 export async function applySubAgentCompaction(
   messages: ChatMessage[],
@@ -517,17 +526,26 @@ export async function applySubAgentCompaction(
   // system message is about to be dropped by the compactor.
   const systemMessage = messages[0]?.role === 'system' ? messages[0] : undefined;
 
-  const result = await compact(messages);
-
   const isOrchestratorPrompt = (message: ChatMessage): boolean =>
     message === orchestratorPrompt ||
     (message.role === 'user' && message.content === orchestratorPrompt.content);
+
+  const history = messages.filter((message) => !isOrchestratorPrompt(message));
+  const steering = history[findLatestUserMessageIndex(history)];
+  const result = await compact(history);
 
   // Exactly one system message, and it must be first.
   // Budget notes written before the compaction are stale numbers now.
   const rest = stripBudgetNotes(result.newMessages).filter(
     (message) => message.role !== 'system' && !isOrchestratorPrompt(message)
   );
+
+  if (
+    steering &&
+    !rest.some((message) => message.role === 'user' && message.content === steering.content)
+  ) {
+    rest.push(steering);
+  }
 
   return {
     messages: systemMessage
@@ -549,6 +567,21 @@ export async function applySubAgentCompaction(
  * compact", and had no way to count failures.
  */
 export type SubAgentCompactionOutcome = 'compacted' | 'skipped' | 'failed';
+
+/**
+ * Refuse a rebuilt sub-agent history that is not smaller than the one it would
+ * replace. `compactHistory` makes its own size check, but before the task and
+ * the compaction notice are added back, so it cannot see this growth - and after
+ * a context-limit 400 a larger history would be re-sent to the provider that has
+ * just rejected a smaller one.
+ */
+export function assertSubAgentHistoryShrank(oldTokens: number, newTokens: number): void {
+  if (newTokens >= oldTokens) {
+    throw new Error(
+      `Compaction failed to reduce history size (old: ${oldTokens}, new: ${newTokens} tokens).`
+    );
+  }
+}
 
 /**
  * How many compactions in a row may fail before a sub-agent stops trying.
@@ -660,7 +693,7 @@ async function autoCompactSubAgentIfNeeded(
     });
   try {
     const compactionNumCtx = config.compactionNumCtx ?? config.numCtx;
-    const { messages: rebuiltMessages, newTokenCount } = await applySubAgentCompaction(
+    const { messages: rebuiltMessages } = await applySubAgentCompaction(
       messages,
       orchestratorPrompt,
       async (history) => {
@@ -701,22 +734,26 @@ async function autoCompactSubAgentIfNeeded(
       }
     );
 
-    // The rebuilt history leads with the system prompt, then the verbatim
-    // orchestrator prompt (the agent's task, which compaction may have
-    // summarised away), then whatever compaction kept.
-    messages.splice(0, messages.length, ...rebuiltMessages);
     // Prefixed with SYNTHETIC_NUDGE_MARKER so the compaction pipeline's
     // latest-user-message anchor never latches onto this notice. Carries the
     // cumulative compaction count so the model can adapt when it repeatedly
     // hits the context limit.
     const directive = pickCompactionDirective(compactionsSinceTaskStart, 'subAgent').trimStart();
-    messages.push({
+    const notice: ChatMessage = {
       role: 'user',
       content:
         `${SYNTHETIC_NUDGE_MARKER}${SUB_AGENT_AUTO_COMPACT_NOTICE_BASE} ` +
         `The history has been compacted ${compactionsSinceTaskStart} time${compactionsSinceTaskStart === 1 ? '' : 's'} ` +
         `since this sub-agent started. ${directive}${SYNTHETIC_NUDGE_END}`,
-    });
+    };
+    // Measured as it will be SENT, and checked before anything is replaced: a
+    // failure leaves the history as it was. The rebuilt history leads with the
+    // system prompt, then the verbatim orchestrator prompt (the agent's task),
+    // then whatever compaction kept, then the notice.
+    const nextMessages = [...rebuiltMessages, notice];
+    const newTokenCount = countInput(nextMessages);
+    assertSubAgentHistoryShrank(tokensUsed, newTokenCount);
+    messages.splice(0, messages.length, ...nextMessages);
 
     if (newTokenCount > config.numCtx) {
       agentOutput.notice(

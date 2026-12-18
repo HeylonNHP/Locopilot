@@ -17,6 +17,12 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-069 — sub-agent compaction summaries written without the task prompt
+
+- **Status:** Not verified (2026-12-19). `applySubAgentCompaction` no longer hands the task prompt to the summariser (CHANGELOG 2026-12-19).
+- **Claim:** the summary is still useful to the agent, although the summariser has not seen the task (its "Goal" section has to be inferred from the turns).
+- **To confirm:** with a live model, run a `run_subagents` call long enough to auto-compact (a small context window helps), `/dump` or log the compacted history, and check that the summary keeps what the task needs.
+
 ### C-068 — `fetch_url` large-page notice: not seen with a live model or in a running app
 
 - **Status:** Partly verified (2026-12-17): the size rule and the tool are tested against a local HTTP server; nothing has been run in the app. Feature: `fetch_url` returns the whole page by default and withholds a page that does not fit (CHANGELOG 2026-12-17).

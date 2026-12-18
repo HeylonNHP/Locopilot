@@ -24,7 +24,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { applySubAgentCompaction } from '../src/tools/impl/subAgentTool.ts';
+import {
+  applySubAgentCompaction,
+  assertSubAgentHistoryShrank,
+} from '../src/tools/impl/subAgentTool.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const subAgentSource = fs.readFileSync(
@@ -105,6 +108,11 @@ describe('applySubAgentCompaction', () => {
     expect(messages.indexOf(STEER)).toBeGreaterThan(messages.indexOf(TASK));
   });
 
+  test('a steering message the compactor summarised away is put back verbatim', async () => {
+    const { messages } = await applyCompaction([SYSTEM, TASK, STEER, TOOL], [SUMMARY]);
+    expect(messages).toEqual([SYSTEM, TASK, SUMMARY, STEER]);
+  });
+
   test('no other message is dropped', () => {
     const { messages } = results.restored;
     expect(messages).toHaveLength(2 + (COMPACTED.length - 1));
@@ -124,8 +132,8 @@ describe('applySubAgentCompaction', () => {
     expect(messages).toHaveLength(3);
   });
 
-  test('the compactor is handed the history it was given (capture happens first)', () => {
-    expect(results.restored.seenHistory).toBe(FULL_HISTORY);
+  test('the compactor is handed the history without the task, which is kept anyway', () => {
+    expect(results.restored.seenHistory).toEqual([SYSTEM, TOOL]);
     // The system message must have been captured before the compactor ran, i.e.
     // the rebuilt array still has it after the compactor returned a history
     // without one.
@@ -164,11 +172,24 @@ describe('non-vacuity (the previous implementation)', () => {
   });
 });
 
+describe('assertSubAgentHistoryShrank', () => {
+  test.each([
+    [100, 100],
+    [100, 101],
+  ])('refuses %i -> %i tokens', (before, after) => {
+    expect(() => assertSubAgentHistoryShrank(before, after)).toThrow(/failed to reduce/);
+  });
+
+  test('accepts a smaller history', () => {
+    expect(() => assertSubAgentHistoryShrank(100, 99)).not.toThrow();
+  });
+});
+
 describe('source wiring', () => {
   test('the compaction path rebuilds through applySubAgentCompaction', () => {
     const callSites = subAgentSource.split('applySubAgentCompaction(').length - 1;
     expect(callSites).toBe(2);
-    expect(subAgentSource).toContain('messages.splice(0, messages.length, ...rebuiltMessages)');
+    expect(subAgentSource).toContain('messages.splice(0, messages.length, ...nextMessages)');
   });
 
   test('the raw splice of the compaction result has not come back', () => {
@@ -181,7 +202,7 @@ describe('source wiring', () => {
     const captureAt = subAgentSource.indexOf(
       "const systemMessage = messages[0]?.role === 'system'"
     );
-    const compactAt = subAgentSource.indexOf('const result = await compact(messages);');
+    const compactAt = subAgentSource.indexOf('const result = await compact(');
     expect(captureAt).not.toBe(-1);
     expect(compactAt).not.toBe(-1);
     expect(captureAt).toBeLessThan(compactAt);
