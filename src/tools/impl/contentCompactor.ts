@@ -11,7 +11,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { debugLog } from '@/app/lib/debugLogger';
 import {
-  APPROX_CHARS_PER_TOKEN,
   WEB_COMPACTION_MAX_CONCURRENT_REQUESTS,
   WEB_COMPACTION_REQUEST_TIMEOUT_MS,
   WEB_COMPACTION_RETRY_BASE_DELAY_MS,
@@ -24,7 +23,7 @@ import {
   sendLlmChatStream,
   type StreamChatParams,
 } from '@/services/llm';
-import { countCalibratedTextTokens, countMessagesTokens } from '@/services/tokenizer';
+import { countMessagesTokens } from '@/services/tokenizer';
 import { retryOnTransientError, type TransientRetryPolicy } from '@/services/transientRetry';
 import { noopToolOutputSink, type ToolOutputSink } from '@/tools/toolOutput';
 import { type WebExtractionSettings } from '@/tools/web/htmlExtractor';
@@ -75,12 +74,23 @@ Provide only the compacted content, without any additional commentary or markup.
 const MAX_COMPACTION_ATTEMPTS = 3;
 const MIN_COMPACTION_NUM_CTX = 4096;
 const COMPACTION_CONTEXT_BUFFER_TOKENS = 256;
-// Tightened from 1.2 → 1.05: the buffer used to give the model room for
-// ~20% more output than the prompted target, which caused the first
-// attempt to routinely overshoot the configured char limit and trigger
-// a retry. Matching the buffer to the target lets a "good" summary
-// land under the limit on the first pass.
-const OUTPUT_TOKEN_BUFFER_RATIO = 1.05;
+// The output cap is a safety net against a runaway reply, not the length
+// control: the prompt asks for the length. It comes from the HARD LIMIT, never
+// from the page. Sizing it from the page's characters per token with 5% spare
+// cut about a third of saved summaries mid-sentence. 0.7 tokens per character
+// is 3,500 tokens for 5,000 characters, enough down to 1.43 characters per
+// token. Prose measured about 4; a digit-heavy list about 1.5.
+const OUTPUT_TOKENS_PER_LIMIT_CHAR = 0.7;
+const MIN_OUTPUT_TOKENS = 512;
+// How far over the limit a finished summary may be and still be kept. Asking
+// again costs a model call and often brings back much the same text: models
+// that run long mostly do so by a few percent.
+const SUMMARY_OVERRUN_PERCENT = 10;
+
+/** The longest summary that is kept as it is for a `limit`-character setting. */
+export function maxAcceptedSummaryChars(limit: number): number {
+  return Math.floor((limit * (100 + SUMMARY_OVERRUN_PERCENT)) / 100);
+}
 // On attempt 1 we ask the model for a target that's slightly below
 // charLimit, so a summary aiming at the upper bound still lands under
 // the hard check (`compactedContent.length <= limit`). Without this
@@ -89,8 +99,6 @@ const OUTPUT_TOKEN_BUFFER_RATIO = 1.05;
 const FIRST_ATTEMPT_TARGET_HEADROOM_RATIO = 0.05;
 const RETRY_OUTPUT_SCALE_STEP = 0.1;
 const MIN_RETRY_OUTPUT_SCALE = 0.8;
-const MIN_CHARS_PER_TOKEN = 2;
-const MAX_CHARS_PER_TOKEN = 6;
 
 // Per-request scoped storage for the latest web-compaction debug output.
 // This lets callers like /dump and /slash-commands access debug data
@@ -150,51 +158,18 @@ export function buildCompactionPrompt(content: string, charLimit: number, attemp
   });
 }
 
-/**
- * How many characters a token of THIS model's text is worth.
- *
- * ONE UNIT SYSTEM: the count is the CALIBRATED one, because the number this
- * feeds (the output budget, `numPredict`) is compared against a token budget
- * — the context window the provider enforces. A raw count is 25–40 % smaller
- * than the provider's own count of the same text, so a raw count here makes
- * the model believe a token is worth more characters than it is, asks for too
- * few output tokens, and the compacted page comes back truncated.
- *
- * The class is `summarise`: a web compaction request is a system prompt and
- * ONE big user message, which is the shape the `summarise` factor is
- * measured from.
- */
-function estimateCharsPerToken(content: string, model: string): number {
-  const tokenCount = countCalibratedTextTokens(content, model, 'summarise');
-  if (tokenCount <= 0) {
-    return APPROX_CHARS_PER_TOKEN;
-  }
-
-  return Math.max(MIN_CHARS_PER_TOKEN, Math.min(MAX_CHARS_PER_TOKEN, content.length / tokenCount));
-}
-
 function estimateCompactionContext(
   messages: ChatMessage[],
   model: string,
-  content: string,
-  charLimit: number,
-  attempt: number
+  charLimit: number
 ): { numCtx: number; numPredict: number } {
-  // ONE UNIT SYSTEM: the prompt count and the chars-per-token ratio are both
-  // calibrated counts of the SAME request shape, so `promptTokens +
-  // numPredict` is a number of provider tokens — the unit the context window
-  // is denominated in.
+  // ONE UNIT SYSTEM: the prompt count is calibrated, so `promptTokens +
+  // numPredict` is a number of provider tokens, the unit of the context window.
   const promptTokens = countMessagesTokens(messages, model, 'summarise');
-  const charsPerToken = estimateCharsPerToken(content, model);
-
-  // Size numPredict against the SAME prompted upper bound the model sees
-  // in the compaction prompt, so the model's output capacity tracks the
-  // target band instead of exceeding it. This is what lets a "good"
-  // summary land under the hard limit on the first attempt.
-  const effectiveCharLimit = computeEffectiveCharLimit(charLimit, attempt);
-
-  const roughOutputTokens = Math.max(1, Math.ceil(effectiveCharLimit / charsPerToken));
-  const numPredict = Math.max(1, Math.floor(roughOutputTokens * OUTPUT_TOKEN_BUFFER_RATIO));
+  const numPredict = Math.max(
+    MIN_OUTPUT_TOKENS,
+    Math.ceil(charLimit * OUTPUT_TOKENS_PER_LIMIT_CHAR)
+  );
 
   return {
     numCtx: Math.max(
@@ -222,17 +197,21 @@ const DEFAULT_RETRY_POLICY: TransientRetryPolicy = {
 /**
  * What became of the text:
  * - `unchanged`: it was already within the limit.
- * - `compacted`: the model summarised it to within the limit.
+ * - `compacted`: the model summarised it to within the limit, or over it by no
+ *   more than `maxAcceptedSummaryChars` allows.
  * - `truncated`: it was NOT summarised; the first `limit` characters were kept
  *   (the model call failed, timed out, or never got the text under the limit).
  *   The reader of the result must be told (`buildTruncationNote`).
+ * - `incomplete`: a summary that is missing text: the reply was cut by the
+ *   output limit or failed partway, or an over-long summary had to be cut
+ *   because no short enough one was produced (`buildIncompleteNote`).
  */
-export type CompactionOutcome = 'unchanged' | 'compacted' | 'truncated';
+export type CompactionOutcome = 'unchanged' | 'compacted' | 'truncated' | 'incomplete';
 
 export interface CompactionResult {
   text: string;
   outcome: CompactionOutcome;
-  /** Why the text was truncated; set only when `outcome` is `truncated`. */
+  /** Why text is missing; set only when `outcome` is `truncated` or `incomplete`. */
   reason?: string;
   originalLength: number;
   limit: number;
@@ -246,6 +225,15 @@ export function buildTruncationNote(result: CompactionResult): string {
   return (
     `[Note: this page was NOT summarised. Its ${result.originalLength} characters were cut to the first ${result.limit} ` +
     `because ${result.reason ?? 'compaction did not complete'}. The rest of the page is missing; ` +
+    `call fetch_url with this page's URL to get the whole page.]`
+  );
+}
+
+/** The sentence appended to a summary that is missing part of what it should say. */
+export function buildIncompleteNote(result: CompactionResult): string {
+  return (
+    `[Note: the text above is a model-written summary of this page's ${result.originalLength} characters, and it is INCOMPLETE ` +
+    `because ${result.reason ?? 'the reply was cut off'}. Part of the page, probably the end, is missing; ` +
     `call fetch_url with this page's URL to get the whole page.]`
   );
 }
@@ -271,6 +259,9 @@ export function annotateCompactedText(result: CompactionResult): string {
   switch (result.outcome) {
     case 'truncated': {
       return `${result.text}\n\n${buildTruncationNote(result)}`;
+    }
+    case 'incomplete': {
+      return `${result.text}\n\n${buildIncompleteNote(result)}`;
     }
     case 'compacted': {
       return `${result.text}\n\n${buildSummaryNote(result)}`;
@@ -301,14 +292,24 @@ interface CompactionAttemptInfo {
   sourceChars: number;
   targetChars: number;
   hardLimitChars: number;
+  /** The longest summary this setting keeps (`maxAcceptedSummaryChars`). */
+  acceptedChars: number;
 }
 
 /** What the stream of one request produced; filled in as it arrives. */
 interface CompactionStreamStats {
+  /** The text returned is the model's reasoning, because it gave no answer. */
+  reasoningOnly?: boolean;
   outputChars: number;
   thinkingChars: number;
   doneReason?: string | undefined;
   outputTokens?: number | undefined;
+}
+
+/** One request's text, and why it is not all of the reply, if it is not. */
+interface CompactionReply {
+  text: string;
+  incompleteReason?: string | undefined;
 }
 
 /** A compaction request that ran past `WEB_COMPACTION_REQUEST_TIMEOUT_MS`. */
@@ -396,16 +397,40 @@ export class ContentCompactor {
     }
 
     this.debugLines = [];
+    const maxChars = maxAcceptedSummaryChars(limit);
     let compactedContent = content;
     this.logCompactionRequested(content.length, limit);
 
     try {
       let previousLength = content.length;
       for (let attempt = 1; attempt <= MAX_COMPACTION_ATTEMPTS; attempt += 1) {
-        compactedContent = await this.compactContent(compactedContent, attempt, signal);
-        this.logCompactionAttempt(attempt, compactedContent.length);
+        const reply = await this.compactContent(compactedContent, attempt, signal);
+        this.logCompactionAttempt(attempt, reply.text.length);
 
-        if (compactedContent.length <= limit) {
+        // A cut reply is never accepted, and never summarised again: what it
+        // is missing cannot be recovered from it.
+        if (reply.incompleteReason) {
+          this.logCompactionLine(
+            `Web content compaction attempt ${attempt} is incomplete: ${reply.incompleteReason}.`
+          );
+          // After a retry the previous summary is whole, only too long, so it
+          // is the better text to keep.
+          const usePrevious = attempt > 1;
+          const finalResult = (usePrevious ? compactedContent : reply.text).slice(0, maxChars);
+          this.logCompactionComplete(content.length, finalResult.length);
+          return {
+            text: finalResult,
+            outcome: 'incomplete',
+            reason: usePrevious
+              ? `a shorter summary could not be completed (${reply.incompleteReason}), so a longer one was cut to ${maxChars} characters`
+              : reply.incompleteReason,
+            originalLength,
+            limit,
+          };
+        }
+        compactedContent = reply.text;
+
+        if (compactedContent.length <= maxChars) {
           this.logCompactionComplete(content.length, compactedContent.length);
           return { text: compactedContent, outcome: 'compacted', originalLength, limit };
         }
@@ -417,12 +442,12 @@ export class ContentCompactor {
         previousLength = compactedContent.length;
       }
 
-      const finalResult = compactedContent.slice(0, limit);
+      const finalResult = compactedContent.slice(0, maxChars);
       this.logCompactionComplete(content.length, finalResult.length);
       return {
         text: finalResult,
-        outcome: 'truncated',
-        reason: 'the model could not bring the summary under the limit',
+        outcome: 'incomplete',
+        reason: `the model could not make it short enough, so it was cut to ${maxChars} characters`,
         originalLength,
         limit,
       };
@@ -430,15 +455,17 @@ export class ContentCompactor {
       if (signal?.aborted) throw err;
       const reason = err instanceof Error ? err.message : String(err);
       this.output.writeLine(`Content compaction failed, returning truncated content: ${reason}`);
-      // Any text that reached the catch is over the limit (a pass that landed
-      // under it returned above), so it is always cut: the first pass's
-      // failure leaves the page itself, a later one leaves an over-long summary.
-      const finalResult = compactedContent.slice(0, limit);
+      // A later attempt's failure leaves the previous attempt's summary, which
+      // is over length: it is cut, and is still a summary.
+      const isSummary = compactedContent !== content;
+      const finalResult = compactedContent.slice(0, isSummary ? maxChars : limit);
       this.logCompactionComplete(content.length, finalResult.length);
       return {
         text: finalResult,
-        outcome: 'truncated',
-        reason: `summarising it failed (${reason})`,
+        outcome: isSummary ? 'incomplete' : 'truncated',
+        reason: isSummary
+          ? `a shorter summary could not be completed (${reason}), so a longer one was cut to ${maxChars} characters`
+          : `summarising it failed (${reason})`,
         originalLength,
         limit,
       };
@@ -454,7 +481,7 @@ export class ContentCompactor {
     content: string,
     attempt: number,
     signal: AbortSignal | undefined
-  ): Promise<string> {
+  ): Promise<CompactionReply> {
     const model = this.settings.compactionModel.trim();
     if (!model) {
       throw new Error('No compaction model configured for web content compaction');
@@ -477,9 +504,7 @@ export class ContentCompactor {
     const { numCtx, numPredict } = estimateCompactionContext(
       messages,
       model,
-      content,
-      this.settings.perPageCharLimit,
-      attempt
+      this.settings.perPageCharLimit
     );
 
     // Force reasoning OFF for compaction. Models like gpt-5-nano otherwise
@@ -501,7 +526,7 @@ export class ContentCompactor {
     const minCharLimit = Math.max(1, Math.floor(effectiveCharLimit * 0.85));
 
     this.output.writeLine(
-      `Web content compaction prompt: model=${model} numCtx=${numCtx} maxOutputTokens=${numPredict} (~${numPredict * 4} chars) promptTokens=${countMessagesTokens(messages, model, 'summarise')} targetBand=${minCharLimit}..${effectiveCharLimit} chars (hardLimit=${charLimit})`
+      `Web content compaction prompt: model=${model} numCtx=${numCtx} maxOutputTokens=${numPredict} promptTokens=${countMessagesTokens(messages, model, 'summarise')} targetBand=${minCharLimit}..${effectiveCharLimit} chars (hardLimit=${charLimit})`
     );
 
     // The slot is taken per REQUEST attempt and given back during a retry's
@@ -512,6 +537,7 @@ export class ContentCompactor {
       sourceChars: content.length,
       targetChars: effectiveCharLimit,
       hardLimitChars: charLimit,
+      acceptedChars: maxAcceptedSummaryChars(charLimit),
     };
 
     return await retryOnTransientError(
@@ -543,7 +569,7 @@ export class ContentCompactor {
     signal: AbortSignal | undefined,
     retryAttempt: number,
     info: CompactionAttemptInfo
-  ): Promise<string> {
+  ): Promise<CompactionReply> {
     if (retryAttempt > 1) {
       this.recordDebugLine(`Web content compaction: request attempt ${retryAttempt}.`);
     }
@@ -562,7 +588,19 @@ export class ContentCompactor {
       if (deadline.aborted && !signal?.aborted)
         throw new CompactionTimeoutError(this.requestTimeoutMs);
       stats.outputChars = text.length;
-      return text;
+      let incompleteReason: string | undefined;
+      if (
+        hitOutputLimit(stats.doneReason, stats.outputTokens, params.maxOutputTokens ?? Infinity)
+      ) {
+        incompleteReason = 'the reply reached the output token limit';
+      } else if (stats.doneReason === 'error') {
+        incompleteReason = 'the model call failed partway through the reply';
+      }
+      // Unfinished reasoning is not a summary at all.
+      if (incompleteReason && stats.reasoningOnly) {
+        throw new Error(`${incompleteReason} before any answer was written`);
+      }
+      return { text, incompleteReason };
     } catch (err) {
       const timedOut = deadline.aborted && !signal?.aborted;
       result = signal?.aborted ? 'aborted' : timedOut ? 'timeout' : 'error';
@@ -659,6 +697,7 @@ export class ContentCompactor {
       this.recordDebugLine(
         'Web content compaction: model returned reasoning content only; using it as compacted text.'
       );
+      stats.reasoningOnly = true;
       return reasoningText.trim();
     }
 

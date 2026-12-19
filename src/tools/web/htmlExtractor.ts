@@ -308,6 +308,6 @@ export async function fetchAndExtract(
     text: processedText,
     finalUrl: extractionUrl,
     links,
-    truncated: compaction.outcome === 'truncated',
+    truncated: compaction.outcome === 'truncated' || compaction.outcome === 'incomplete',
   };
 }

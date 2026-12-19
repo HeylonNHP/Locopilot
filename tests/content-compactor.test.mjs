@@ -12,6 +12,7 @@ import { describe, expect, test } from '@jest/globals';
 
 import { WEB_COMPACTION_REQUEST_TIMEOUT_MS } from '../src/constants.ts';
 import {
+  annotateCompactedText,
   buildTruncationNote,
   ContentCompactor,
   hitOutputLimit,
@@ -19,6 +20,7 @@ import {
 import { ConcurrencyLimiter } from '../src/util/concurrencyLimiter.ts';
 
 const LIMIT = 200;
+const MAX_KEPT = 220; // 10% over LIMIT
 const PAGE = 'a sentence about the page. '.repeat(60); // 1,560 characters, over LIMIT
 const SUMMARY = 'a short summary.';
 const FAST_RETRY = { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 4 };
@@ -98,13 +100,35 @@ describe('compact: outcomes', () => {
     await expect(compactor(streamChat).compactIfNeeded(PAGE)).resolves.toBe(SUMMARY);
   });
 
-  test('a model that never gets under the limit leaves a TRUNCATED page, not a "compacted" one', async () => {
+  test.each([
+    ['at the limit', LIMIT],
+    ['10% over it', MAX_KEPT],
+  ])('a summary %s is kept whole, with one call', async (_name, length) => {
+    const { calls, streamChat } = scripted([answering('x'.repeat(length))]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(result).toMatchObject({ outcome: 'compacted' });
+    expect(result.text).toHaveLength(length);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('one character past the leeway is sent back', async () => {
+    const { calls, streamChat } = scripted([
+      answering('x'.repeat(MAX_KEPT + 1)),
+      answering(SUMMARY),
+    ]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(result).toMatchObject({ text: SUMMARY, outcome: 'compacted' });
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a model that never gets short enough leaves a cut SUMMARY, and says so', async () => {
     const tooLong = 'x'.repeat(LIMIT + 50);
     const { streamChat } = scripted([answering(tooLong)]);
     const result = await compactor(streamChat).compact(PAGE);
-    expect(result.outcome).toBe('truncated');
-    expect(result.text).toHaveLength(LIMIT);
-    expect(result.reason).toMatch(/under the limit/);
+    expect(result.outcome).toBe('incomplete');
+    expect(result.text).toHaveLength(MAX_KEPT);
+    expect(result.reason).toMatch(/short enough/);
+    expect(annotateCompactedText(result)).not.toContain('NOT summarised');
   });
 
   test('a failed request is a truncated page that says why, cut to the limit', async () => {
@@ -361,5 +385,73 @@ describe('compact: the diagnostic record', () => {
       hitOutputLimit: true,
     });
     expect(JSON.stringify(records)).not.toContain(SUMMARY);
+  });
+});
+
+describe('compact: a cut reply is not a summary', () => {
+  const replying = (text, done = {}) =>
+    async function* reply() {
+      yield { message: { role: 'assistant', content: text }, done: false };
+      yield { message: { content: '' }, done: true, ...done };
+    };
+  const TOO_LONG = 'x'.repeat(LIMIT + 50);
+
+  test('the output cap comes from the limit, whatever the page is', async () => {
+    const { calls, streamChat } = scripted([answering(SUMMARY)]);
+    const big = { ...settings, perPageCharLimit: 5000 };
+    const make = () =>
+      ContentCompactor.create(big, ollamaContext, { streamChat, logDiagnostic: () => {} });
+    await make().compact('word '.repeat(2000));
+    await make().compact('{}[]<>;'.repeat(2000));
+    expect(calls.map((c) => c.maxOutputTokens)).toEqual([3500, 3500]);
+  });
+
+  test.each([
+    ['length', { done_reason: 'length' }, /output token limit/],
+    ['every token used but "stop"', { done_reason: 'stop', eval_count: 512 }, /output token/],
+    ['failed', { done_reason: 'error' }, /failed partway/],
+  ])('%s: incomplete, not retried, and the note says so', async (_name, done, reason) => {
+    const { calls, streamChat } = scripted([replying(SUMMARY, done)]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(calls).toHaveLength(1);
+    expect(result).toMatchObject({ text: SUMMARY, outcome: 'incomplete' });
+    expect(result.reason).toMatch(reason);
+    expect(annotateCompactedText(result)).toContain('INCOMPLETE');
+  });
+
+  test('an over-long cut reply is cut to the limit, not summarised again', async () => {
+    const { calls, streamChat } = scripted([replying(TOO_LONG, { done_reason: 'length' })]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(calls).toHaveLength(1);
+    expect(result.outcome).toBe('incomplete');
+    expect(result.text).toHaveLength(MAX_KEPT);
+  });
+
+  test('a cut retry keeps the whole, over-long summary before it', async () => {
+    const { streamChat } = scripted([
+      replying(TOO_LONG, { done_reason: 'stop' }),
+      replying('short but cut', { done_reason: 'length' }),
+    ]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(result).toMatchObject({ text: TOO_LONG.slice(0, MAX_KEPT), outcome: 'incomplete' });
+    expect(result.reason).toMatch(/longer one was cut/);
+  });
+
+  test('a retry that fails leaves the cut summary, labelled as one', async () => {
+    const { streamChat } = scripted([answering(TOO_LONG), failing(statusError(400))]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(result).toMatchObject({ text: TOO_LONG.slice(0, MAX_KEPT), outcome: 'incomplete' });
+    expect(result.reason).toMatch(/status code 400/);
+  });
+
+  test('cut reasoning with no answer leaves the page, not the reasoning', async () => {
+    const { streamChat } = scripted([
+      async function* thinkingOnly() {
+        yield { message: { content: '', thinking: 'let me think' }, done: false };
+        yield { message: { content: '' }, done: true, done_reason: 'length' };
+      },
+    ]);
+    const result = await compactor(streamChat).compact(PAGE);
+    expect(result).toMatchObject({ text: PAGE.slice(0, LIMIT), outcome: 'truncated' });
   });
 });

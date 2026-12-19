@@ -17,13 +17,13 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
-### C-074 — web page summaries cut off by the output token limit are still accepted
+### C-074 — web summary output cap: providers not probed, and the new cap not yet measured
 
-**Found 2026-12-19** (production database, sub-agent traces): of 1,028 saved web summaries matched to their `maxOutputTokens`, about 92% of those at or above 95% of the limit (cl100k count) end without closing punctuation, against about 26% of those below 85%. `ContentCompactor` sizes `numPredict` from the page's characters per token with 5% spare and accepts a cut reply as `compacted`. Reproduced live the same day: `qwen/qwen4-35b-a3b` on OpenRouter stopped at 490 of 490 tokens (952 characters, limit 2,000) and was accepted.
-
-**Phase 1 done** (detection and logging only; what providers send is under Confirmed). **Pending:** size the cap from the hard limit, and never accept a reply with `hitOutputLimit`.
+**Fixed 2026-12-19** (see CHANGELOG): a web summary cut by its output cap is no longer accepted. What each provider sends for a cut reply is under Confirmed.
 
 **Not verified:** what NVIDIA sends (403 for `qwen/qwen4-35b-a3b`, 404 for `minimaxai/minimax-m3.1-flash`), and a local Ollama runner. **To confirm:** stream a request capped at 16 tokens to a model the account can use; record the final event, stop reason and output token count.
+
+**Not measured:** how often the new cap (0.7 tokens per limit character) is still reached, how often summaries now exceed the limit and are retried, and whether timeouts rise. A live run on a synthetic numbered list once reached the cap on both llama.cpp and OpenRouter (the model kept copying the list); a second run did not. **To confirm:** after a week or two of real use, read the `web_compaction_attempt` records (command in CLAUDE.md) and count `hitOutputLimit`, `outputChars > acceptedChars` (the 10% leeway was chosen from data taken under the old, tight cap) and `result: "timeout"`.
 
 ### C-073 — messages with no database id may still be saved twice after a retry or `/compact`
 

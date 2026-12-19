@@ -1,3 +1,10 @@
+- 2026-12-19: a web summary slightly over the limit is kept (Phase 3)
+  - Up to 10% over `perPageCharLimit` (5,500 for 5,000) is accepted without another model call. A longer one is retried as before, and if still too long is cut to that figure.
+  - A cut over-long summary is now labelled an incomplete summary; it used to say the page was "NOT summarised".
+- 2026-12-19: web page summaries are no longer accepted cut off (Phase 2)
+  - `ContentCompactor`'s output cap comes from `perPageCharLimit` (0.7 tokens a character, at least 512: 3,500 for 5,000), not from the page's characters per token with 5% spare, which cut about a third of saved summaries.
+  - A reply that reached the cap, or failed partway, is outcome `incomplete`: not summarised again, labelled as incomplete, and not put in the page cache. If it was a retry, the previous over-long summary is cut to the limit instead. Cut reasoning with no answer falls back to the start of the page.
+  - Expect more summaries over the limit, and so more retries, now that replies can finish.
 - 2026-12-19: a cut model reply is now detected and recorded (web summaries, Phase 1)
   - The OpenAI-compatible adapter handles `response.incomplete` and `response.failed` (it ignored both: no stop reason, no token counts). A reply cut by the output limit reports `done_reason: "length"` in both paths (was `max_output_tokens` when not streamed), so the main chat now sends its `truncated` status for these, and keeps their token counts.
   - `ContentCompactor` writes one `web_compaction_attempt` debug-log record per request: model, provider, sizes, `maxOutputTokens`, tokens used, stop reason, `hitOutputLimit`, time and result. No page text. `hitOutputLimit` also compares tokens used with the cap, because llama.cpp says `completed` for a cut reply.
