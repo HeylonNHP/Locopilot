@@ -193,6 +193,13 @@ interface CompletedSubAgent {
    * it (see `formatAgentFailure`).
    */
   failure?: string;
+  /**
+   * Set when the user stopped the run while this agent was working. It is
+   * neither a failure (nothing broke) nor a report (the work is unfinished), so
+   * `content` is empty on purpose: text written before the stop is partial and
+   * must not read as a conclusion, for the parent or for sibling agents.
+   */
+  stopped?: boolean;
 }
 
 // What is always true after a compaction. The instruction that follows it
@@ -909,7 +916,11 @@ function prepareAgentBatch(agents: Required<SubAgentSpec>[]): {
 
 // Exported alongside `formatAgentFailure` for the network-free sub-agent
 // failure-reporting regression checks.
-export function formatCombinedResults(results: CompletedSubAgent[], interrupted: boolean): string {
+export function formatCombinedResults(
+  results: CompletedSubAgent[],
+  interrupted: boolean,
+  notStarted: string[] = []
+): string {
   const sections = results.map((result) =>
     [`sub_agent: ${result.id}`, 'final_response:', renderAgentContent(result)].join('\n')
   );
@@ -919,11 +930,15 @@ export function formatCombinedResults(results: CompletedSubAgent[], interrupted:
   }
 
   if (interrupted) {
-    sections.push('[run_subagents interrupted by user.]');
+    sections.push(
+      notStarted.length > 0
+        ? `[run_subagents interrupted by user. Not started: ${notStarted.map((id) => `"${id}"`).join(', ')}.]`
+        : '[run_subagents interrupted by user.]'
+    );
   }
 
   const body = sections.join('\n\n---\n\n');
-  const failures = results.filter((result) => Boolean(result.failure));
+  const failures = results.filter((result) => Boolean(result.failure) && !result.stopped);
   if (failures.length === 0) {
     return body;
   }
@@ -949,6 +964,9 @@ export function formatCombinedResults(results: CompletedSubAgent[], interrupted:
  * rendering path can imply a completed agent with a blank report.
  */
 function renderAgentContent(result: CompletedSubAgent): string {
+  if (result.stopped) {
+    return formatAgentStopped(result.id);
+  }
   if (result.failure) {
     return formatAgentFailure(result.id, result.failure);
   }
@@ -969,6 +987,13 @@ function renderAgentContent(result: CompletedSubAgent): string {
  * Exported alongside `formatCombinedResults` for the network-free sub-agent
  * failure-reporting regression checks.
  */
+export function formatAgentStopped(id: string): string {
+  return (
+    `[Sub-agent "${id}" was STOPPED by the user before it finished. ` +
+    `Its work is incomplete — not failed, and not done. It has no report.]`
+  );
+}
+
 export function formatAgentFailure(id: string, reason: string): string {
   return (
     `[⚠ Sub-agent "${id}" returned NO summary — its work is missing, not empty.\n` +
@@ -1240,7 +1265,7 @@ export function formatPriorResultsBlock(priorResults: CompletedSubAgent[]): stri
   // context would tell the next agent that work which never happened was
   // already done, and that claim would then be repeated in its own summary.
   const isMissing = (result: CompletedSubAgent): boolean =>
-    Boolean(result.failure) || result.content.trim().length === 0;
+    Boolean(result.failure) || Boolean(result.stopped) || result.content.trim().length === 0;
   const usable = priorResults.filter((result) => !isMissing(result));
   const missing = priorResults.filter(isMissing);
 
@@ -2212,7 +2237,11 @@ export class SubAgentTool implements IToolCommand {
         // An agent that ends with no text produced nothing usable. Recording it
         // as a failure makes it loud (leading banner + per-agent notice) instead
         // of a placeholder line buried inside a multi-thousand-token tool result.
-        if (content.trim().length === 0) {
+        if (isInterruptOrAbort(signal)) {
+          // Stopped between turns: the loop returned normally with whatever
+          // text it had, which is not a report.
+          results.push({ id: agent.id, content: '', stopped: true });
+        } else if (content.trim().length === 0) {
           results.push({
             id: agent.id,
             content: '',
@@ -2232,11 +2261,11 @@ export class SubAgentTool implements IToolCommand {
         });
       } catch (err) {
         const failureMessage = err instanceof Error ? err.message : String(err);
-        results.push({
-          id: agent.id,
-          content: '',
-          failure: failureMessage,
-        });
+        results.push(
+          isInterruptOrAbort(signal)
+            ? { id: agent.id, content: '', stopped: true }
+            : { id: agent.id, content: '', failure: failureMessage }
+        );
         debugLog.diagnostic({
           layer: 'subagent',
           phase: isInterruptOrAbort(signal) ? 'abort' : 'error',
@@ -2249,8 +2278,12 @@ export class SubAgentTool implements IToolCommand {
       }
     }
 
+    const interrupted = isInterruptOrAbort(signal);
+    const notStarted = interrupted
+      ? preparedBatch.agents.slice(results.length).map((agent) => agent.id)
+      : [];
     return {
-      content: formatCombinedResults(results, isInterruptOrAbort(signal)),
+      content: formatCombinedResults(results, interrupted, notStarted),
     };
   }
 }
