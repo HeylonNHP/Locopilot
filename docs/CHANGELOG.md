@@ -1,3 +1,6 @@
+- 2026-12-20: `locopilot.db` now shrinks when a conversation is deleted
+  - It never did: `auto_vacuum` was off, so freed pages stayed in the file (about 300 MB of 1.18 GB on the owner's database), and the WAL never truncated. Startup now converts the file once (`auto_vacuum = INCREMENTAL` then `VACUUM`; needs up to 2x the file size in free disk and blocks writers while it runs) and sets `journal_size_limit` to 64 MB. `deleteSession` then runs `incremental_vacuum` and `wal_checkpoint(TRUNCATE)`.
+  - Not changed: compaction, clear-images and the turn-start rewrite free pages but do not release them until the next session delete. A reader holding the WAL can delay the truncate. The in-place conversion on the owner's real database is not yet verified (a scratch database was).
 - 2026-12-19: the browser no longer keeps the messages of idle conversations
   - Every conversation visited kept its full transcript (images, sub-agent traces) until deleted or the page was reloaded. Now only the conversation on screen and those with a turn running do.
   - Cost: returning to an idle conversation shows the empty view until it has loaded. Sending before then fetches the history first; `/compact`, `/dump` and `/clear-images` ask you to wait.

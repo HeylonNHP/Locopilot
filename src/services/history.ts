@@ -150,6 +150,16 @@ function bootstrapStep(label: string, step: () => void): void {
 // WRITE, so a read-only database refuses it — which must not be fatal.
 bootstrapStep('journal_mode', () => db.pragma('journal_mode = WAL'));
 bootstrapStep('foreign_keys', () => db.pragma('foreign_keys = ON'));
+// Let freed pages go back to the disk. A database made before this has
+// auto_vacuum NONE (0); converting it takes ONE VACUUM (needs up to twice the
+// file size in free disk, blocks writers meanwhile), after which this is a no-op.
+bootstrapStep('auto_vacuum', () => {
+  if (db.pragma('auto_vacuum', { simple: true }) !== 0) return;
+  db.pragma('auto_vacuum = INCREMENTAL');
+  db.exec('VACUUM');
+});
+// Keep the WAL from staying at its peak size after a checkpoint (64 MB).
+bootstrapStep('journal_size_limit', () => db.pragma('journal_size_limit = 67108864'));
 
 db.exec(`
     CREATE TABLE IF NOT EXISTS sessions (
@@ -729,6 +739,17 @@ export function searchSessions(query: string): Session[] {
  */
 export function deleteSession(sessionId: number): void {
   stmtDeleteSession.run(sessionId);
+  releaseFreedSpace();
+}
+
+/** Returns freed pages to the disk. Best-effort: a busy reader may block the checkpoint. */
+function releaseFreedSpace(): void {
+  try {
+    db.pragma('incremental_vacuum');
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // The delete itself succeeded; space is reclaimed on a later delete.
+  }
 }
 
 /**
