@@ -280,3 +280,8 @@ export const STAT_TIMEOUT_MS = 5000;
 
 /** How many times a sub-agent may run an identical call that keeps failing. */
 export const MAX_IDENTICAL_FAILED_ATTEMPTS = 3;
+
+/** How long a finished saved sub-agent run is kept (30 days). */
+export const SUBAGENT_RUN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** How many finished saved sub-agent runs one conversation keeps (the newest). */
+export const SUBAGENT_RUN_MAX_PER_SESSION = 50;

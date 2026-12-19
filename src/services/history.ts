@@ -23,6 +23,11 @@ import { debugLog } from '@/app/lib/debugLogger';
 import { DB_PATH } from '@/services/paths';
 import { normalisePruneMark } from '@/services/pruneMark';
 import {
+  createSubagentRunStore,
+  ensureSubagentRunsTable,
+  type SubagentRunStore,
+} from '@/services/subagentRuns/store';
+import {
   coherentCompactionPair,
   selectionFromColumns,
   selectionToColumns,
@@ -216,6 +221,10 @@ bootstrapStep('recent-files-schema', () => {
         ON session_recent_files (session_id, last_seen_at DESC);
   `);
 });
+
+// Saved sub-agent runs (resume). Non-fatal like the recent-files table: a
+// database that cannot create it only loses the feature.
+bootstrapStep('subagent_runs', () => ensureSubagentRunsTable(db));
 
 function addColumnIfMissing(sql: string): void {
   try {
@@ -586,6 +595,31 @@ function getRecentFileStatements(): ReturnType<typeof prepareRecentFileStatement
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
+
+let subagentRunStore: SubagentRunStore | null | undefined;
+
+/**
+ * The saved-sub-agent-run store, built on first use; `null` when this database
+ * cannot hold it (read-only, or the table is missing). Old finished runs are
+ * pruned once, when the store is first built.
+ */
+export function getSubagentRunStore(): SubagentRunStore | null {
+  if (subagentRunStore !== undefined) return subagentRunStore;
+  try {
+    subagentRunStore = createSubagentRunStore(db);
+    subagentRunStore.prune();
+  } catch (err) {
+    subagentRunStore = null;
+    try {
+      debugLog.debug('subagent-run-store-unavailable', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } catch {
+      // The logger itself is best-effort.
+    }
+  }
+  return subagentRunStore;
+}
 
 /**
  * Returns true if a session with the given id exists.
