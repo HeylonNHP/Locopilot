@@ -65,7 +65,7 @@ function hash(text: string): string {
 
 /**
  * What makes a message the same message before and after it is saved: the
- * database strips special tokens and gives every row a new id.
+ * database strips special tokens and may give every row a new id.
  */
 export function messageKey(message: ChatMessage): string {
   const clean = (text: string | undefined) => stripSpecialTokens(text ?? '').trim();

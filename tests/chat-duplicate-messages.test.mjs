@@ -136,4 +136,45 @@ describe('a saved conversation', () => {
     expect(saved.filter((m) => m.content === 'STEER NOW')).toHaveLength(1);
     expect(saved.at(-1).content).toBe('done');
   }, 60_000);
+
+  test('keeps the ids of saved rows while a turn adds tool steps', async () => {
+    const seen = [];
+    let calls = 0;
+    const turn = {};
+    const read = (id) => ({
+      tool_calls: [{ id, function: { name: 'read_file', arguments: { path: notePath } } }],
+    });
+    onRequest = (body) => {
+      // A request without tools is not a step of the turn (title, summary).
+      if ((body.tools ?? []).length === 0) return { content: 'OK' };
+      calls += 1;
+      if (turn.sessionId !== undefined) {
+        seen.push(loadSessionMessages(turn.sessionId).map((m) => [m.id, m.role, m.content]));
+      }
+      if (calls === 1) return { content: 'ready' };
+      if (calls < 4) return read(`r${calls}`);
+      return { content: 'done' };
+    };
+    const { sessionId } = await runTurn([user('start')]);
+    turn.sessionId = sessionId;
+    await runTurn([...loadSessionMessages(sessionId), user('go')], { sessionId });
+
+    // Calls 2, 3 and 4 are the steps of the second turn.
+    const [first, second, third] = seen;
+    expect(second.length).toBeGreaterThan(first.length);
+    expect(second.slice(0, first.length)).toEqual(first);
+    expect(third.slice(0, second.length)).toEqual(second);
+    const saved = loadSessionMessages(sessionId);
+    expect(saved.slice(0, third.length).map((m) => m.id)).toEqual(third.map(([id]) => id));
+    expect(saved.map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+      'tool',
+      'assistant',
+    ]);
+  });
 });

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { SseEventPayloadMap } from '@/types/sse';
 
 import { debugLog } from '@/app/lib/debugLogger';
-import { enqueueSessionWrite } from '@/app/lib/sessionWriteQueue';
+import { enqueueSessionReplace } from '@/app/lib/sessionWriteQueue';
 import { SSE_KEEPALIVE_MS } from '@/constants';
 import { isChatMessage } from '@/services/chatMessageGuard';
 import { compactHistory } from '@/services/compact';
@@ -370,12 +370,12 @@ export async function POST(request: NextRequest): Promise<Response> {
           //
           // The abort is checked INSIDE the write's critical section, the last
           // moment before the commit: the queue may have held this write behind
-          // another one, so a check made before `enqueueSessionWrite` could be
-          // stale by the time it runs. Throwing from the reducer skips the
+          // another one, so a check made before `enqueueSessionReplace` could be
+          // stale by the time it runs. Throwing from the builder skips the
           // write, so a compaction the user stopped is never saved.
-          await enqueueSessionWrite(
+          await enqueueSessionReplace(
             parsedSessionId,
-            (_currentMessages) => {
+            () => {
               if (request.signal.aborted) {
                 throw new DOMException('Compaction was aborted before it was saved.', 'AbortError');
               }

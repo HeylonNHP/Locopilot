@@ -3,7 +3,7 @@
 import { describe, expect, test } from '@jest/globals';
 
 import { mergeClientMessages } from '../src/services/clientMessageMerge.ts';
-import { PendingSessionWrite } from '../src/services/pendingSessionWrite.ts';
+import { PendingSessionWrite, planSessionWrite } from '../src/services/pendingSessionWrite.ts';
 
 const user = (content, id) => ({ role: 'user', content, ...(id === undefined ? {} : { id }) });
 const reply = (content, id) => ({ role: 'assistant', content, id });
@@ -65,5 +65,35 @@ describe('PendingSessionWrite', () => {
     pending.append(user('b'));
     batch.commit();
     expect(save(pending, [user('a')])).toEqual(['a', 'b']);
+  });
+});
+
+describe('planSessionWrite', () => {
+  const syncMarks = (next) => next.map((m) => ({ ...m, marked: true }));
+  const plan = ({ replaced, marksDirty }) => {
+    const pending = new PendingSessionWrite();
+    if (replaced) pending.replaceWith([user('summary')]);
+    pending.append(user('new'));
+    return planSessionWrite(pending.take(), { marksDirty, syncMarks });
+  };
+
+  test.each([
+    { replaced: false, marksDirty: false, kind: 'append', contents: ['new'] },
+    { replaced: true, marksDirty: false, kind: 'replace', contents: ['summary', 'new'] },
+    { replaced: true, marksDirty: true, kind: 'replace', contents: ['summary', 'new'] },
+  ])('replaced=$replaced marksDirty=$marksDirty: $kind', ({ kind, contents, ...batch }) => {
+    const result = plan(batch);
+    expect(result.kind).toBe(kind);
+    expect(result.messages.map((m) => m.content)).toEqual(contents);
+  });
+
+  test('a mark change rebuilds from the stored rows and syncs all of them', () => {
+    const result = plan({ replaced: false, marksDirty: true });
+    expect(result.kind).toBe('rebuild');
+    const built = result.build([user('stored', 1)]);
+    expect(built.map((m) => [m.content, m.marked])).toEqual([
+      ['stored', true],
+      ['new', true],
+    ]);
   });
 });

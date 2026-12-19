@@ -302,7 +302,7 @@ addColumnIfMissing("ALTER TABLE messages_staging ADD COLUMN tool_call_id TEXT NO
 addColumnIfMissing('ALTER TABLE messages_staging ADD COLUMN created_at DATETIME');
 // What the sub-agents of a `run_subagents` call printed, as JSON
 // (`SubagentTrace[]`), on the `tool` row that answers that call. It must exist
-// on BOTH tables: every save goes through `messages_staging`, so a column
+// on BOTH tables: full rewrites go through `messages_staging`, so a column
 // missing there would silently drop every trace on the next write.
 addColumnIfMissing("ALTER TABLE messages ADD COLUMN subagent_traces TEXT NOT NULL DEFAULT '[]'");
 addColumnIfMissing(
@@ -483,6 +483,16 @@ const stmtLoadMessages = db.prepare<[number]>(
 // that on every popover open.
 const stmtLoadMessagesForCounting = db.prepare<[number]>(
   'SELECT role, content, thinking, tool_calls, images, tool_call_id, pruned FROM messages WHERE session_id = ? ORDER BY id ASC'
+);
+
+/** The columns written for a message, in the order of `MessageRow`. */
+const MESSAGE_COLUMNS =
+  'session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned';
+const MESSAGE_PLACEHOLDERS = '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
+
+// Prepared here, after the column migrations above: it names added columns.
+const stmtInsertMessage = db.prepare<MessageRow>(
+  `INSERT INTO messages (${MESSAGE_COLUMNS}) VALUES (${MESSAGE_PLACEHOLDERS})`
 );
 
 // Session search only considers user prompts and assistant replies. Tool
@@ -731,29 +741,171 @@ export function clearStoredContextBreakdown(sessionId: number): void {
 }
 
 /**
- * Replaces all stored messages for a session with the provided array.
- * Used after compaction and when switching sessions.
+ * What is stored: never a system message (the prompt is injected on the fly),
+ * and never a display-only tool message (no `tool_call_id`; the client makes
+ * them from the 'tool_call' and 'tool_progress' events).
+ */
+function isPersistableMessage(message: ChatMessage): boolean {
+  if (message.role === 'system') return false;
+  return message.role !== 'tool' || !!message.tool_call_id;
+}
+
+/** The values of one `messages` row, in the order of {@link MESSAGE_COLUMNS}. */
+type MessageRow = [
+  sessionId: number,
+  role: string,
+  content: string,
+  thinking: string,
+  toolCalls: string,
+  images: string,
+  subagentId: string,
+  subagentTraces: string,
+  toolCallId: string,
+  createdAt: string | null,
+  pruned: string | null,
+];
+
+/** Sanitises a message and maps it to its row. */
+function toMessageRow(sessionId: number, message: ChatMessage, stripTokens: boolean): MessageRow {
+  const sanitized = sanitizeChatMessage(message, { stripTokens });
+  const isTool = sanitized.role === 'tool';
+  return [
+    sessionId,
+    sanitized.role,
+    sanitized.content ?? '',
+    sanitized.thinking ?? '',
+    JSON.stringify(sanitized.tool_calls ?? []),
+    JSON.stringify(sanitized.images ?? []),
+    '',
+    // Only a `tool` row carries traces: they belong to the call it answers.
+    isTool ? JSON.stringify(sanitized.subagentTraces ?? []) : '[]',
+    isTool ? (sanitized.tool_call_id ?? '') : '',
+    // Only user-role messages carry a createdAt; other rows store NULL so
+    // they don't display a misleading timestamp in the UI.
+    sanitized.role === 'user' && typeof sanitized.createdAt === 'string'
+      ? sanitized.createdAt
+      : null,
+    // The sanitiser has already validated it and dropped an empty one.
+    sanitized.pruned ? JSON.stringify(sanitized.pruned) : null,
+  ];
+}
+
+/**
+ * Builds and writes one row per message with `insert`, and logs what was
+ * written. Call inside a transaction.
+ */
+function insertMessageRows(
+  insert: (row: MessageRow) => void,
+  sessionId: number,
+  messages: readonly ChatMessage[],
+  mode: 'append' | 'replace'
+): void {
+  const stripTokens = isSpecialTokenStrippingEnabled();
+  let persisted = 0;
+  let toolCount = 0;
+  let toolWithCallIdCount = 0;
+  for (const message of messages) {
+    if (!isPersistableMessage(message)) continue;
+    const row = toMessageRow(sessionId, message, stripTokens);
+    const role = row[1];
+    const content = row[2];
+    const toolCallId = row[8];
+    const isToolMessage = role === 'tool';
+    debugLog.toolMessage({
+      layer: 'history',
+      action: 'persist',
+      messageIndex: persisted,
+      role,
+      hasToolCallId: toolCallId !== '',
+      tool_call_id: toolCallId || null,
+      contentPreview: content,
+      sessionId,
+      isToolMessage,
+      ...(isToolMessage
+        ? {
+            toolCallIdWritten: toolCallId !== '',
+            note:
+              toolCallId === ''
+                ? 'EMPTY tool_call_id being written for tool message'
+                : 'tool_call_id present',
+          }
+        : {}),
+    });
+    insert(row);
+    persisted++;
+    if (isToolMessage) {
+      toolCount++;
+      if (toolCallId !== '') toolWithCallIdCount++;
+    }
+  }
+
+  debugLog.debug('persist-summary', {
+    sessionId,
+    mode,
+    totalPersisted: persisted,
+    toolMessageCount: toolCount,
+    toolMessagesWithToolCallId: toolWithCallIdCount,
+    toolMessagesWithEmptyToolCallId: toolCount - toolWithCallIdCount,
+  });
+}
+
+/** Stores the turn's token stats; every branch moves `updated_at`. */
+function writeSessionStats(sessionId: number, tokenStats?: SessionTokenStats | null): void {
+  if (!tokenStats) {
+    stmtUpdateSessionTimestamp.run(sessionId);
+    return;
+  }
+  const totalTokens = tokenStats.promptEvalCount + tokenStats.evalCount;
+  if (tokenStats.contextBreakdown === undefined) {
+    // An intermediate flush of the turn: keep whichever breakdown was
+    // stored before (the turn's final flush replaces it).
+    stmtUpdateSessionTokenStats.run(
+      tokenStats.promptEvalCount,
+      tokenStats.evalCount,
+      totalTokens,
+      sessionId
+    );
+  } else {
+    stmtUpdateSessionTokenStatsWithBreakdown.run(
+      tokenStats.promptEvalCount,
+      tokenStats.evalCount,
+      totalTokens,
+      tokenStats.contextBreakdown === null ? null : JSON.stringify(tokenStats.contextBreakdown),
+      sessionId
+    );
+  }
+}
+
+/**
+ * Adds messages after every stored row, without reading or rewriting them, so
+ * saved rows keep their ids. New ids are larger (AUTOINCREMENT), so they sort
+ * last.
+ *
+ * One transaction, and nothing runs after it: a failed call stored nothing,
+ * which is what makes retrying it safe (a repeated append would duplicate).
+ */
+export function appendSessionMessages(
+  sessionId: number,
+  messages: readonly ChatMessage[],
+  tokenStats?: SessionTokenStats | null
+): void {
+  db.transaction(() => {
+    insertMessageRows((row) => stmtInsertMessage.run(...row), sessionId, messages, 'append');
+    writeSessionStats(sessionId, tokenStats);
+  })();
+}
+
+/**
+ * Replaces all stored messages for a session with the provided array; every row
+ * gets a new id. For when the stored rows must change (turn-start merge,
+ * compaction, clear-images, prune marks). To only add, use
+ * {@link appendSessionMessages}.
  */
 export function updateSessionMessages(
   sessionId: number,
   messages: ChatMessage[],
   tokenStats?: SessionTokenStats | null
 ): void {
-  // Strip system messages before persisting — the system prompt is always
-  // injected on-the-fly and should never be stored in the database.
-  // Also drop display-only tool messages that have no real tool_call_id.
-  // Those rows are client-side artifacts created by the 'tool_call' and
-  // 'tool_progress' SSE handlers and are not part of the LLM protocol.
-  const persistableMessages = messages.filter((m) => {
-    if (m.role === 'system') return false;
-    if (
-      m.role === 'tool' &&
-      (m.tool_call_id === null || m.tool_call_id === undefined || m.tool_call_id === '')
-    )
-      return false;
-    return true;
-  });
-
   const run = db.transaction(() => {
     // Insert new messages into a temp staging table first, so the
     // original data survives if the process crashes mid-write.
@@ -771,121 +923,21 @@ export function updateSessionMessages(
     );
     stmtDeleteStaging.run(sessionId);
 
-    const stmtInsertStaging = db.prepare<
-      [number, string, string, string, string, string, string, string, string, string | null, string | null]
-    >(
-      'INSERT INTO messages_staging (session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    const stmtInsertStaging = db.prepare<MessageRow>(
+      `INSERT INTO messages_staging (${MESSAGE_COLUMNS}) VALUES (${MESSAGE_PLACEHOLDERS})`
     );
-    let persistIndex = 0;
-    let persistToolCount = 0;
-    let persistToolWithCallIdCount = 0;
-    const stripTokens = isSpecialTokenStrippingEnabled();
-    for (const msg of persistableMessages) {
-      const sanitizedMessage = sanitizeChatMessage(msg, { stripTokens });
-      const role = sanitizedMessage.role;
-      const content = sanitizedMessage.content ?? '';
-      const thinking = sanitizedMessage.thinking ?? '';
-      const toolCalls = JSON.stringify(sanitizedMessage.tool_calls ?? []);
-      const images = JSON.stringify(sanitizedMessage.images ?? []);
-      const toolCallId =
-        sanitizedMessage.role === 'tool' ? (sanitizedMessage.tool_call_id ?? '') : '';
-      // Only a `tool` row carries traces: they belong to the call it answers.
-      const subagentTraces =
-        sanitizedMessage.role === 'tool'
-          ? JSON.stringify(sanitizedMessage.subagentTraces ?? [])
-          : '[]';
-      // Only user-role messages carry a createdAt; assistant/tool/system rows
-      // store NULL so they don't display a misleading timestamp in the UI.
-      const createdAt =
-        sanitizedMessage.role === 'user' && typeof sanitizedMessage.createdAt === 'string'
-          ? sanitizedMessage.createdAt
-          : null;
-
-      const hasToolCallId = sanitizedMessage.role === 'tool' && toolCallId !== '';
-      debugLog.toolMessage({
-        layer: 'history',
-        action: 'persist',
-        messageIndex: persistIndex,
-        role,
-        hasToolCallId,
-        tool_call_id: toolCallId || null,
-        contentPreview: content,
-        sessionId,
-        isToolMessage: role === 'tool',
-        ...(role === 'tool'
-          ? {
-              toolCallIdWritten: toolCallId !== '',
-              note:
-                toolCallId === ''
-                  ? 'EMPTY tool_call_id being written for tool message'
-                  : 'tool_call_id present',
-            }
-          : {}),
-      });
-      if (role === 'tool') {
-        persistToolCount++;
-        if (toolCallId !== '') persistToolWithCallIdCount++;
-      }
-
-      stmtInsertStaging.run(
-        sessionId,
-        role,
-        content,
-        thinking,
-        toolCalls,
-        images,
-        '',
-        subagentTraces,
-        toolCallId,
-        createdAt,
-        // The sanitiser has already validated it and dropped an empty one.
-        sanitizedMessage.pruned ? JSON.stringify(sanitizedMessage.pruned) : null
-      );
-      persistIndex++;
-    }
-
-    debugLog.debug('persist-summary', {
-      sessionId,
-      totalPersisted: persistableMessages.length,
-      toolMessageCount: persistToolCount,
-      toolMessagesWithToolCallId: persistToolWithCallIdCount,
-      toolMessagesWithEmptyToolCallId: persistToolCount - persistToolWithCallIdCount,
-    });
+    insertMessageRows((row) => stmtInsertStaging.run(...row), sessionId, messages, 'replace');
 
     // Atomic swap: delete originals only after staging is complete,
     // then move staged rows into the real table.
     stmtDeleteMessages.run(sessionId);
     const stmtCopyStaging = db.prepare<[number]>(
-      'INSERT INTO messages (session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned) ' +
-        'SELECT session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned ' +
-        'FROM messages_staging WHERE session_id = ?'
+      `INSERT INTO messages (${MESSAGE_COLUMNS}) ` +
+        `SELECT ${MESSAGE_COLUMNS} FROM messages_staging WHERE session_id = ?`
     );
     stmtCopyStaging.run(sessionId);
     stmtDeleteStaging.run(sessionId);
-
-    if (tokenStats) {
-      const totalTokens = tokenStats.promptEvalCount + tokenStats.evalCount;
-      if (tokenStats.contextBreakdown === undefined) {
-        // An intermediate flush of the turn: keep whichever breakdown was
-        // stored before (the turn's final flush replaces it).
-        stmtUpdateSessionTokenStats.run(
-          tokenStats.promptEvalCount,
-          tokenStats.evalCount,
-          totalTokens,
-          sessionId
-        );
-      } else {
-        stmtUpdateSessionTokenStatsWithBreakdown.run(
-          tokenStats.promptEvalCount,
-          tokenStats.evalCount,
-          totalTokens,
-          tokenStats.contextBreakdown === null ? null : JSON.stringify(tokenStats.contextBreakdown),
-          sessionId
-        );
-      }
-    } else {
-      stmtUpdateSessionTimestamp.run(sessionId);
-    }
+    writeSessionStats(sessionId, tokenStats);
   });
   run();
 }

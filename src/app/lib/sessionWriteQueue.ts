@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@/services/llm';
 
 import {
+  appendSessionMessages,
   loadSessionMessages,
   renameSession,
   sessionExists,
@@ -34,8 +35,43 @@ export function enqueueSessionOperation<T>(
   return enqueueSessionTask(sessionId, operation);
 }
 
+function assertSessionExists(sessionId: number): void {
+  if (!sessionExists(sessionId)) {
+    throw new Error(`Session ${sessionId} no longer exists; skipping write.`);
+  }
+}
+
+/** Queued {@link appendSessionMessages}: adds rows without reading the stored ones. */
+export function enqueueSessionAppend(
+  sessionId: number,
+  messages: readonly ChatMessage[],
+  tokenStats?: SessionTokenStats | null
+): Promise<void> {
+  return enqueueSessionTask(sessionId, () => {
+    assertSessionExists(sessionId);
+    appendSessionMessages(sessionId, messages, tokenStats);
+  });
+}
+
 /**
- * Queue a session-messages write for the given session.  All writes to the
+ * Queue a full replacement that does not depend on the stored messages (a
+ * compaction), so they are not loaded. `buildMessages` runs inside the queue:
+ * throwing from it skips the write.
+ */
+export function enqueueSessionReplace(
+  sessionId: number,
+  buildMessages: () => ChatMessage[],
+  tokenStats?: SessionTokenStats | null
+): Promise<void> {
+  return enqueueSessionTask(sessionId, () => {
+    assertSessionExists(sessionId);
+    updateSessionMessages(sessionId, buildMessages(), tokenStats);
+  });
+}
+
+/**
+ * Queue a session-messages write whose result depends on the stored messages
+ * (otherwise use the append or replace above, which do not load them).  All writes to the
  * same session ID execute sequentially (in FIFO order) regardless of which
  * HTTP request initiated them.
  *
@@ -55,9 +91,7 @@ export async function enqueueSessionWrite(
   tokenStats?: SessionTokenStats | null
 ): Promise<void> {
   return enqueueSessionTask(sessionId, async () => {
-    if (!sessionExists(sessionId)) {
-      throw new Error(`Session ${sessionId} no longer exists; skipping write.`);
-    }
+    assertSessionExists(sessionId);
     const currentMessages = loadSessionMessages(sessionId);
     const newMessages = await buildMessages(currentMessages);
     updateSessionMessages(sessionId, newMessages, tokenStats);

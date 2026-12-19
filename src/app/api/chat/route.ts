@@ -48,7 +48,12 @@ import {
   registerActiveTurn,
   unregisterActiveTurn,
 } from '@/app/lib/modelSwitchRegistry';
-import { enqueueSessionRename, enqueueSessionWrite } from '@/app/lib/sessionWriteQueue';
+import {
+  enqueueSessionAppend,
+  enqueueSessionRename,
+  enqueueSessionReplace,
+  enqueueSessionWrite,
+} from '@/app/lib/sessionWriteQueue';
 import { clearSteerMessages, drainSteerMessages } from '@/app/lib/steerRegistry';
 import {
   DEFAULT_OLLAMA_CHAT_TIMEOUT_MS,
@@ -143,7 +148,7 @@ import {
   MermaidRecoveryTracker,
   validateMermaidFences,
 } from '@/services/mermaidRecovery';
-import { PendingSessionWrite } from '@/services/pendingSessionWrite';
+import { PendingSessionWrite, planSessionWrite } from '@/services/pendingSessionWrite';
 import { checkCompleteness } from '@/services/promptLoop';
 import {
   buildProviderRequestContext,
@@ -594,10 +599,8 @@ export async function POST(req: NextRequest): Promise<Response> {
         // stall noticeably on a successful retry, and we keep
         // `pendingWrite` intact between attempts
         // so every retry persists the SAME content the caller queued.
-        // Each retry re-enters `enqueueSessionWrite`, which refetches
-        // `loadSessionMessages` inside the queue - that's fine because
-        // `db.transaction(...)` in updateSessionMessages rolls back on
-        // throw, so a failed attempt leaves no partial rows.
+        // A retry cannot save anything twice: every write is one
+        // `db.transaction(...)`, which rolls back on throw.
         const writeAttempts = 3;
         const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -633,18 +636,30 @@ export async function POST(req: NextRequest): Promise<Response> {
 
         if (!pendingWrite.isEmpty || pruneMarksDirty) {
           const batch = pendingWrite.take();
-          const syncMarks = pruneMarksDirty && !batch.replacing;
-          const build = (fresh: ChatMessage[]): ChatMessage[] => {
-            const next = batch.build(fresh);
-            return syncMarks ? syncPruneMarks(currentMessages, next) : next;
+          const stats = {
+            promptEvalCount,
+            evalCount,
+            ...statsForFlush({ replacing: batch.replacing, breakdown: turnContextBreakdown }),
           };
-          const result = await writeOnce('flushSessionState', () =>
-            enqueueSessionWrite(sessionId, build, {
-              promptEvalCount,
-              evalCount,
-              ...statsForFlush({ replacing: batch.replacing, breakdown: turnContextBreakdown }),
-            })
-          );
+          // A plain tool step only appends: the stored conversation is neither
+          // loaded nor rewritten.
+          const plan = planSessionWrite(batch, {
+            marksDirty: pruneMarksDirty,
+            syncMarks: (next) => syncPruneMarks(currentMessages, next),
+          });
+          const result = await writeOnce('flushSessionState', () => {
+            switch (plan.kind) {
+              case 'append': {
+                return enqueueSessionAppend(sessionId, plan.messages, stats);
+              }
+              case 'replace': {
+                return enqueueSessionReplace(sessionId, () => [...plan.messages], stats);
+              }
+              case 'rebuild': {
+                return enqueueSessionWrite(sessionId, plan.build, stats);
+              }
+            }
+          });
           if (!result.ok) {
             return result;
           }

@@ -17,6 +17,12 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-075 — append-on-tool-step: memory not measured, not run with a live model
+
+**Changed 2026-12-19:** a tool step appends rows instead of loading and rewriting the conversation. Save time was measured on a synthetic database (see CHANGELOG).
+
+**Not verified:** the heap saved per step, and a real turn in the browser (several tool steps, then an auto-compaction). **To confirm:** run such a turn and reload the page: every message appears once, in order. For heap, in a scratch directory (never `locopilot.db`) sample `process.memoryUsage().heapUsed` around `enqueueSessionAppend` and `enqueueSessionWrite` on a large session with images.
+
 ### C-074 — web summary output cap: providers not probed, and the new cap not yet measured
 
 **Fixed 2026-12-19** (see CHANGELOG): a web summary cut by its output cap is no longer accepted. What each provider sends for a cut reply is under Confirmed.

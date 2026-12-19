@@ -1,3 +1,8 @@
+- 2026-12-19: a tool step appends to the saved conversation instead of rewriting it
+  - After each tool step the chat route used to load the whole conversation (images, sub-agent traces), then delete and re-insert every row. It now inserts only the new rows (`appendSessionMessages`, `planSessionWrite`). Compaction no longer loads the history before replacing it.
+  - Rows now keep their ids for the rest of a turn. Older rows are no longer re-sanitised or re-logged at every step.
+  - Still a full rewrite: the turn-start merge, compaction, clear-images, and a step that changed prune marks.
+  - Saving 2 messages, median of 5, synthetic database: 50 rows 5.7 → 0.10 ms; 500 rows 35 → 0.09 ms; 2,000 rows 131 → 0.06 ms. Memory not measured (CONFIRMATIONS C-075).
 - 2026-12-19: a web summary slightly over the limit is kept (Phase 3)
   - Up to 10% over `perPageCharLimit` (5,500 for 5,000) is accepted without another model call. A longer one is retried as before, and if still too long is cut to that figure.
   - A cut over-long summary is now labelled an incomplete summary; it used to say the page was "NOT summarised".
