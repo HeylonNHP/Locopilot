@@ -190,6 +190,7 @@ import { maybeInjectPromptTimestamp } from '@/services/userMessageStamp';
 import { recordDiscoveredNonVision } from '@/services/visionCache';
 import { filterGrantedMCPTools, isAutoApprovedMCPTarget } from '@/tools/impl/mcpTool';
 import { enterRequestScope, withRunCommandRedactionState } from '@/tools/impl/runCommandTool';
+import { SUBAGENT_RUNNER_TOOLS } from '@/tools/toolNames';
 import { type AgentLineOptions, canonicalSubagentId } from '@/tools/toolOutput';
 import {
   handleToolCall,
@@ -1082,7 +1083,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               reasoningEffort: turnReasoningEffort,
               tools: TOOLS.filter(
                 (tool) =>
-                  tool.function.name !== 'run_subagents' &&
+                  !SUBAGENT_RUNNER_TOOLS.has(tool.function.name) &&
                   !disabledSubAgent.includes(tool.function.name)
               ),
               mcpApprovals: [...mcpApprovalsSet],
@@ -1557,7 +1558,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           ]);
           requestContext.subAgent.tools = mergedTools.filter(
             (tool) =>
-              tool.function.name !== 'run_subagents' &&
+              !SUBAGENT_RUNNER_TOOLS.has(tool.function.name) &&
               tool.function.name !== 'search_mcp_tools' &&
               !disabled.has(tool.function.name)
           );
@@ -2699,7 +2700,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               // ────────────────────────────────────────────────────────────
 
               const startTime = Date.now();
-              if (toolName === 'run_subagents') {
+              if (SUBAGENT_RUNNER_TOOLS.has(toolName)) {
                 debugLog.diagnostic({
                   layer: 'route',
                   phase: 'nested_tool_start',
@@ -2939,7 +2940,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                       requestContext,
                       req.signal
                     )
-                  : toolName === 'run_subagents'
+                  : SUBAGENT_RUNNER_TOOLS.has(toolName)
                     ? await handleToolCall(
                         toolName,
                         toolArgs,
@@ -2975,7 +2976,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               }
 
               const duration = Date.now() - startTime;
-              if (toolName === 'run_subagents') {
+              if (SUBAGENT_RUNNER_TOOLS.has(toolName)) {
                 debugLog.diagnostic({
                   layer: 'route',
                   phase: 'nested_tool_end',

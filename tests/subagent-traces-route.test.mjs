@@ -119,7 +119,7 @@ beforeAll(async () => {
       providers: [{ id: 'fake', name: 'Fake', provider: 'ollama', baseUrl, model: MODEL }],
       model: MODEL,
       compactionModel: '',
-      numCtx: 8192,
+      numCtx: 32_768,
       chatTimeoutMs: 20_000,
       yolo: true,
       thinkingEnabled: false,
@@ -405,9 +405,12 @@ describe('auto-compaction in the middle of a later turn', () => {
     const finalTurn = turn.find((message) => message.role === 'tool').subagentTraces[0].finalTurn;
     expect(finalTurn).toBeGreaterThan(0);
 
-    // About 7,500 tokens of older chatter in an 8,192-token window crosses the
-    // compaction trigger before the next model call.
-    const older = Array.from({ length: 40 }, (_, i) => ({
+    // About 15,000 tokens of older chatter on top of the system prompt and tool
+    // schemas (about 14,000) crosses the 32,768-token window's compaction
+    // trigger before the next model call. The window is sized so that the
+    // system prompt growing by a tool does not decide whether the sub-agent's
+    // tool message survives the trim.
+    const older = Array.from({ length: 80 }, (_, i) => ({
       role: i % 2 === 0 ? 'user' : 'assistant',
       content: `Message ${i + 1}.\n${lines(`older${i}`, 14)}`,
     }));

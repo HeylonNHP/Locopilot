@@ -35,19 +35,48 @@ function logFailure(what: string, err: unknown): void {
   }
 }
 
+/**
+ * Handles of runs a sub-agent loop is working on in this process. A row marked
+ * `running` that is NOT in here was left behind by a crash, so it is resumable;
+ * one that is in here is live, and resuming it would run the agent twice.
+ */
+const activeHandles = new Set<string>();
+
+export function isRunActive(handle: string): boolean {
+  return activeHandles.has(handle);
+}
+
 /** Starts a saved run, or returns null when there is no store or it fails. */
 export function openAgentCheckpoint(
   store: SubagentRunStore | null,
   run: NewSubagentRun
 ): AgentCheckpoint | null {
   if (!store) return null;
-  let handle: string;
   try {
-    handle = store.create(run);
+    return wrapRun(store, store.create(run));
   } catch (err) {
     logFailure('create', err);
     return null;
   }
+}
+
+/** Continues a saved run under its own handle: marks it `running` again. */
+export function resumeAgentCheckpoint(
+  store: SubagentRunStore | null,
+  handle: string
+): AgentCheckpoint | null {
+  if (!store) return null;
+  try {
+    store.setStatus(handle, 'running');
+    return wrapRun(store, handle);
+  } catch (err) {
+    logFailure('resume', err);
+    return null;
+  }
+}
+
+function wrapRun(store: SubagentRunStore, handle: string): AgentCheckpoint {
+  activeHandles.add(handle);
   return {
     handle,
     save(state) {
@@ -58,6 +87,7 @@ export function openAgentCheckpoint(
       }
     },
     finish(status, failure = null) {
+      activeHandles.delete(handle);
       try {
         store.setStatus(handle, status, failure);
       } catch (err) {

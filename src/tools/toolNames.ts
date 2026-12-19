@@ -23,6 +23,7 @@ export type ToolName =
   | 'patch_file'
   | 'write_file'
   | 'run_subagents'
+  | 'resume_subagent'
   | 'load_skill'
   | 'create_skill'
   | 'read_pdf'
@@ -42,6 +43,7 @@ export const TOOL_NAMES = [
   'patch_file',
   'write_file',
   'run_subagents',
+  'resume_subagent',
   'load_skill',
   'create_skill',
   'read_pdf',
@@ -49,6 +51,16 @@ export const TOOL_NAMES = [
   'search_mcp_tools',
   'render_mermaid',
 ] as const satisfies readonly ToolName[];
+
+/**
+ * The tools that run sub-agents on behalf of the caller. They stream the
+ * agents' output, record traces on their tool message, and are never offered to
+ * a sub-agent (no agent starts another).
+ */
+export const SUBAGENT_RUNNER_TOOLS: ReadonlySet<string> = new Set([
+  'run_subagents',
+  'resume_subagent',
+]);
 
 /** Fast O(1) membership check for tool-name validation. */
 export const TOOL_NAME_SET: ReadonlySet<string> = new Set(TOOL_NAMES);

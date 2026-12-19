@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+
 import type { ToolSchema } from '@/tools/tools';
 
 import { debugLog, type DiagnosticPhase } from '@/app/lib/debugLogger';
@@ -119,7 +121,12 @@ import {
 import { abortableSleep, isRetryableError, retryableErrorStatus } from '@/services/retryable';
 import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 import { subAgentContextUsage } from '@/services/subagentContextUsage';
-import { type AgentCheckpoint, openAgentCheckpoint } from '@/services/subagentRuns/checkpoint';
+import {
+  type AgentCheckpoint,
+  isRunActive,
+  openAgentCheckpoint,
+  resumeAgentCheckpoint,
+} from '@/services/subagentRuns/checkpoint';
 import { maybeStripSpecialTokens, sanitizeChatMessage } from '@/services/textUtils';
 import { countMessagesTokens } from '@/services/tokenizer';
 import { LiveThroughputMeter } from '@/services/tokenThroughput';
@@ -179,6 +186,18 @@ interface SubAgentToolArgs extends ToolCallArguments {
   agents?: SubAgentSpec[];
   /** As the model sent it: checked in `validateShareSummaries`. */
   share_summaries?: unknown;
+}
+
+/** What `runSingleAgent` needs to carry on a saved run instead of starting one. */
+export interface ResumedRun {
+  /** The saved run's handle; the resumed run is saved under it again. */
+  handle: string;
+  messages: ChatMessage[];
+  turn: number;
+  workingDirectory: string | null;
+  compactionCount: number;
+  /** The user-role message that tells the agent it was interrupted (`buildResumeMessage`). */
+  resumeMessage: string;
 }
 
 interface CompletedSubAgent {
@@ -992,9 +1011,37 @@ function renderAgentContent(result: CompletedSubAgent): string {
  * Exported alongside `formatCombinedResults` for the network-free sub-agent
  * failure-reporting regression checks.
  */
+/**
+ * The message a resumed agent reads first. It says what happened, that the
+ * history above is its own work, and not to start over. The orchestrator's own
+ * words, when it gave some, come last so they are read as the newest direction.
+ */
+export function buildResumeMessage(options: {
+  status: 'stopped' | 'failed' | 'running';
+  failure: string | null;
+  instruction?: string | undefined;
+}): string {
+  const why =
+    options.status === 'failed'
+      ? `failed before it finished${options.failure ? ` (${options.failure})` : ''}`
+      : 'was interrupted before it finished';
+  const parts = [
+    `[Resumed] This task ${why}. Everything above is your own work so far, kept as it was. ` +
+      `Carry on from where you left off; do not start over or repeat steps that already have results. ` +
+      `If the last step's result is missing, run that step again.`,
+  ];
+  const instruction = options.instruction?.trim();
+  if (instruction) {
+    parts.push(`Further direction from the orchestrator:\n${instruction}`);
+  }
+  return parts.join('\n\n');
+}
+
 /** Appends the saved run's handle to a stopped or failed agent's notice. */
 function withSavedRunNote(notice: string, handle: string | undefined): string {
-  return handle ? `${notice}\nSaved run: ${handle}` : notice;
+  return handle
+    ? `${notice}\nSaved run: ${handle} — continue it with resume_subagent (not run_subagents).`
+    : notice;
 }
 
 export function formatAgentStopped(id: string): string {
@@ -1304,14 +1351,15 @@ async function runSingleAgent(
   signal?: AbortSignal,
   skillSummary?: string,
   priorResults?: CompletedSubAgent[],
-  checkpoint?: AgentCheckpoint | null
+  checkpoint?: AgentCheckpoint | null,
+  resumeFrom?: ResumedRun
 ): Promise<string> {
   // The agent's model-call number. EVERY iteration of the loop below gets a
   // new one, a re-issued (retried) turn included, so a failed attempt is named
   // by its own number and dropping it can never reach the re-issue. 0 is
   // anything written before the first call. Every write goes through `output`,
   // which stamps it with this number (`withAgentTurn`).
-  let turn = 0;
+  let turn = resumeFrom?.turn ?? 0;
   const output = withAgentTurn(baseOutput, () => turn);
   const agentOutput = makeAgentSink(output, agent.id);
 
@@ -1335,7 +1383,12 @@ async function runSingleAgent(
   // commands and relative path resolutions are isolated from the parent
   // and from sibling sub-agents. It STARTS where the parent is now.
   const agentScope = new WorkingDirectoryScope();
-  const startDirectory = getAgentWorkingDirectory(context?.workingDirectoryScope);
+  const parentDirectory = getAgentWorkingDirectory(context?.workingDirectoryScope);
+  // A resumed agent goes back to the folder it had moved to, if it still exists.
+  const startDirectory =
+    resumeFrom?.workingDirectory && existsSync(resumeFrom.workingDirectory)
+      ? resumeFrom.workingDirectory
+      : parentDirectory;
   setAgentWorkingDirectory(agentScope, startDirectory);
   const agentContext: RequestContext = {
     ...(context ?? ({} as RequestContext)),
@@ -1355,22 +1408,30 @@ async function runSingleAgent(
   // both so the agent is grounded in the time this sub-agent started (see
   // buildSubAgentUserMessage for why it lives here rather than in the system
   // prompt).
+  //
+  // A resumed agent starts from its saved history instead: the system prompt and
+  // the original task are already in it, and compaction needs that task message
+  // to keep it verbatim.
   const priorBlock =
     priorResults && priorResults.length > 0 ? formatPriorResultsBlock(priorResults) : '';
-  const orcPromptContent = buildSubAgentUserMessage(
-    agent.prompt,
-    priorBlock,
-    agentStartDate,
-    startDirectory
-  );
-  const orcPrompt: ChatMessage = { role: 'user', content: orcPromptContent };
-  const messages: ChatMessage[] = [
-    {
-      role: 'system',
-      content: buildSubAgentSystemPrompt(skillSummary, context?.citeSources, agentStartDate),
-    },
-    orcPrompt,
-  ];
+  const orcPrompt: ChatMessage = resumeFrom
+    ? (resumeFrom.messages.find((message) => message.role === 'user') ?? {
+        role: 'user',
+        content: agent.prompt,
+      })
+    : {
+        role: 'user',
+        content: buildSubAgentUserMessage(agent.prompt, priorBlock, agentStartDate, startDirectory),
+      };
+  const messages: ChatMessage[] = resumeFrom
+    ? [...resumeFrom.messages, { role: 'user', content: resumeFrom.resumeMessage }]
+    : [
+        {
+          role: 'system',
+          content: buildSubAgentSystemPrompt(skillSummary, context?.citeSources, agentStartDate),
+        },
+        orcPrompt,
+      ];
   // The request carries the tool schemas too, so every measurement of "how
   // full is this agent's window" adds them (tokenised once; the model is read
   // at call time so a mid-turn switch is followed).
@@ -1426,7 +1487,7 @@ async function runSingleAgent(
   // How many times this sub-agent's own auto-compaction has fired. Surfaced
   // in the post-compaction notice so the model can adapt when it repeatedly
   // hits the context limit. Local per sub-agent; not inherited from the parent.
-  let subAgentCompactions = 0;
+  let subAgentCompactions = resumeFrom?.compactionCount ?? 0;
   // Tool calls this agent has made so far; reported in the budget note.
   let subAgentToolCalls = 0;
   // How many times the reactive context-limit path below has force-compacted
@@ -2153,6 +2214,16 @@ async function runSingleAgent(
   }
 }
 
+const SUB_AGENT_RUNTIME_ERROR =
+  '[run_subagents error: sub-agent runtime is not configured. ' +
+  'Ensure a valid RequestContext with subAgent config is provided.]';
+
+/** One agent for a batch to run, with the saved run it continues if it is a resume. */
+interface AgentEntry {
+  agent: Required<SubAgentSpec>;
+  resume?: ResumedRun;
+}
+
 /** Where saved runs live. Resolved on first use so importing this file opens no database. */
 async function defaultRunStore(): Promise<SubagentRunStore | null> {
   const { getSubagentRunStore } = await import('@/services/history');
@@ -2212,13 +2283,117 @@ export class SubAgentTool implements IToolCommand {
       config.numCtx <= 0 ||
       config.tools.length === 0
     ) {
-      return {
-        content:
-          '[run_subagents error: sub-agent runtime is not configured. ' +
-          'Ensure a valid RequestContext with subAgent config is provided.]',
-      };
+      return { content: SUB_AGENT_RUNTIME_ERROR };
     }
 
+    const shareSummaries = subAgentArgs.share_summaries !== false;
+    return this.runBatch(
+      preparedBatch.agents.map((agent) => ({ agent })),
+      shareSummaries,
+      config,
+      output,
+      onProgress,
+      context,
+      signal
+    );
+  }
+
+  /**
+   * Continues a saved run (a stopped or failed agent) under its own handle.
+   * Runs through the same batch runner as `run_subagents`, so approvals, traces
+   * and the report format are the same.
+   */
+  async resume(
+    args: ToolCallArguments,
+    onProgress?: (message: string) => void,
+    output: ToolOutputSink = noopToolOutputSink,
+    context?: RequestContext,
+    signal?: AbortSignal
+  ): Promise<ToolCallResult> {
+    const { handle, instruction } = args as { handle?: unknown; instruction?: unknown };
+    if (typeof handle !== 'string' || handle.trim().length === 0) {
+      return { content: '[resume_subagent error: "handle" is required (e.g. "sa_3fa91c0b72de").]' };
+    }
+    if (instruction !== undefined && typeof instruction !== 'string') {
+      return { content: '[resume_subagent error: "instruction" must be a string.]' };
+    }
+    const config = context?.subAgent;
+    if (
+      !config ||
+      !config.baseUrl ||
+      !config.model ||
+      config.numCtx <= 0 ||
+      config.tools.length === 0
+    ) {
+      return { content: SUB_AGENT_RUNTIME_ERROR };
+    }
+    if (context?.sessionId === undefined) {
+      return {
+        content:
+          '[resume_subagent error: saved runs belong to a conversation, and this call has none.]',
+      };
+    }
+    const store = await this.resolveRunStore().catch(() => null);
+    const record = store?.get(handle.trim(), context.sessionId) ?? null;
+    if (!record) {
+      return {
+        content:
+          `[resume_subagent error: no saved run "${handle.trim()}" in this conversation. ` +
+          `Use the handle exactly as a stopped or failed run_subagents result printed it.]`,
+      };
+    }
+    if (record.status === 'completed') {
+      return {
+        content:
+          `[resume_subagent error: run "${record.handle}" already finished. ` +
+          `Start new work with run_subagents instead.]`,
+      };
+    }
+    if (isRunActive(record.handle)) {
+      return { content: `[resume_subagent error: run "${record.handle}" is still running.]` };
+    }
+    const resume: ResumedRun = {
+      handle: record.handle,
+      messages: record.messages,
+      turn: record.turn,
+      workingDirectory: record.workingDirectory,
+      compactionCount: record.compactionCount,
+      resumeMessage: buildResumeMessage({
+        status: record.status === 'failed' ? 'failed' : 'stopped',
+        failure: record.failure,
+        instruction,
+      }),
+    };
+    return this.runBatch(
+      [{ agent: { id: record.agentId, prompt: '' }, resume }],
+      false,
+      config,
+      output,
+      onProgress,
+      context,
+      signal
+    );
+  }
+
+  /** Reopens a saved run's checkpoint for a resume; null when saving is unavailable. */
+  private async reopenCheckpoint(handle: string): Promise<AgentCheckpoint | null> {
+    try {
+      return resumeAgentCheckpoint(await this.resolveRunStore(), handle);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Runs the agents one after another and formats the combined report. */
+  private async runBatch(
+    entries: AgentEntry[],
+    shareSummaries: boolean,
+    config: SubAgentConfig,
+    output: ToolOutputSink,
+    onProgress: ((message: string) => void) | undefined,
+    context: RequestContext | undefined,
+    signal: AbortSignal | undefined
+  ): Promise<ToolCallResult> {
     const results: CompletedSubAgent[] = [];
 
     // Compute skill summary for sub-agent inheritance
@@ -2254,9 +2429,7 @@ export class SubAgentTool implements IToolCommand {
     // truly independent. When in effect, the next agent's user message
     // is prefixed with the completed summaries of earlier agents in
     // this same `run_subagents` call.
-    const shareSummaries = subAgentArgs.share_summaries !== false;
-
-    for (const agent of preparedBatch.agents) {
+    for (const { agent, resume } of entries) {
       if (isInterruptOrAbort(signal)) {
         break;
       }
@@ -2274,7 +2447,9 @@ export class SubAgentTool implements IToolCommand {
         result: 'dispatch',
       });
 
-      const checkpoint = await this.openCheckpoint(context, agent.id);
+      const checkpoint = resume
+        ? await this.reopenCheckpoint(resume.handle)
+        : await this.openCheckpoint(context, agent.id);
       const handle = checkpoint?.handle;
       try {
         const content = await runSingleAgent(
@@ -2287,7 +2462,8 @@ export class SubAgentTool implements IToolCommand {
           signal,
           skillSummary,
           shareSummaries ? results : undefined,
-          checkpoint
+          checkpoint,
+          resume
         );
         // An agent that ends with no text produced nothing usable. Recording it
         // as a failure makes it loud (leading banner + per-agent notice) instead
@@ -2336,9 +2512,7 @@ export class SubAgentTool implements IToolCommand {
     }
 
     const interrupted = isInterruptOrAbort(signal);
-    const notStarted = interrupted
-      ? preparedBatch.agents.slice(results.length).map((agent) => agent.id)
-      : [];
+    const notStarted = interrupted ? entries.slice(results.length).map((e) => e.agent.id) : [];
     return {
       content: formatCombinedResults(results, interrupted, notStarted),
     };

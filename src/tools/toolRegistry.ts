@@ -311,6 +311,10 @@ export interface SubAgentConfig {
 // --- Shared tool argument and result types ---
 
 export interface ToolCallArguments {
+  /** `resume_subagent`: the saved run to continue. */
+  handle?: string;
+  /** `resume_subagent`: new direction for the resumed agent. */
+  instruction?: string;
   command?: string;
   shell?: string;
   timeout_seconds?: number;
@@ -884,6 +888,17 @@ export const toolRegistry = new Map<string, IToolCommand>([
         const { SubAgentTool } = await import('./impl/subAgentTool');
         const tool = new SubAgentTool();
         return tool.execute(args, onProgress, output, context, signal);
+      },
+    },
+  ],
+  [
+    'resume_subagent',
+    {
+      async execute(args, onProgress, output = noopToolOutputSink, context, signal) {
+        const permErr = checkToolAllowed('resume_subagent', context);
+        if (permErr) return { content: permErr };
+        const { SubAgentTool } = await import('./impl/subAgentTool');
+        return new SubAgentTool().resume(args, onProgress, output, context, signal);
       },
     },
   ],

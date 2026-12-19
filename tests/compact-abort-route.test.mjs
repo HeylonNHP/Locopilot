@@ -59,7 +59,7 @@ beforeAll(async () => {
       providers: [{ id: 'fake', name: 'Fake', provider: 'ollama', baseUrl, model: MODEL }],
       model: MODEL,
       compactionModel: '',
-      numCtx: 8192,
+      numCtx: 24_576,
       chatTimeoutMs: 20_000,
       yolo: true,
       thinkingEnabled: false,

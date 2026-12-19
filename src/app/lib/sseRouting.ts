@@ -6,6 +6,7 @@ import type { SseEventPayloadMap } from '@/types/sse';
 import { positiveInteger } from '@/app/lib/contextWindow';
 import { switchFailureMessage } from '@/app/lib/switchModelClient';
 import { formatCompactionFailureNotice, formatCompactionReceipt } from '@/services/compact/receipt';
+import { SUBAGENT_RUNNER_TOOLS } from '@/tools/toolNames';
 
 /**
  * Routing of one SSE event into the store actions it produces.
@@ -243,7 +244,7 @@ export function routeSseEvent(
       // running anything — clear the steer-target toggle's "sub-agent
       // is active" signal. Sub-agents run sequentially, so there is
       // never more than one to disambiguate.
-      if (data.name === 'run_subagents') {
+      if (data.name !== undefined && SUBAGENT_RUNNER_TOOLS.has(data.name)) {
         actions.push({
           type: 'SET_ACTIVE_SUBAGENT',
           agentId: null,
