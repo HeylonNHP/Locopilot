@@ -38,11 +38,16 @@ const state = (extra = {}) => ({
 describe('create, save and read', () => {
   test('round-trips the saved state, pruning marks included', () => {
     const handle = store.create({ sessionId: 1, parentToolCallId: 'call-1', agentId: 'a' });
-    expect(handle).toMatch(/^sa_[0-9a-f]{12}$/);
+    expect(handle).toMatch(/^sa_[\da-f]{12}$/);
     expect(store.saveState(handle, state())).toBe(true);
 
     const run = store.get(handle, 1);
-    expect(run).toMatchObject({ agentId: 'a', status: 'running', turn: 3, workingDirectory: '/work' });
+    expect(run).toMatchObject({
+      agentId: 'a',
+      status: 'running',
+      turn: 3,
+      workingDirectory: '/work',
+    });
     expect(run.messages).toEqual(state().messages);
   });
 

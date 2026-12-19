@@ -23,11 +23,6 @@ import { debugLog } from '@/app/lib/debugLogger';
 import { DB_PATH } from '@/services/paths';
 import { normalisePruneMark } from '@/services/pruneMark';
 import {
-  createSubagentRunStore,
-  ensureSubagentRunsTable,
-  type SubagentRunStore,
-} from '@/services/subagentRuns/store';
-import {
   coherentCompactionPair,
   selectionFromColumns,
   selectionToColumns,
@@ -35,6 +30,11 @@ import {
   type SessionSelectionColumns,
 } from '@/services/sessionSelection';
 import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
+import {
+  createSubagentRunStore,
+  ensureSubagentRunsTable,
+  type SubagentRunStore,
+} from '@/services/subagentRuns/store';
 
 import { type ChatMessage, type SubagentTrace } from './llm';
 import { emitSessionEvent } from './sessionEvents';

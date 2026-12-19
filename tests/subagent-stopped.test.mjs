@@ -49,7 +49,12 @@ describe('a run stopped during a model call', () => {
 
   test('reports the agent as stopped, not failed', async () => {
     const result = await new SubAgentTool().execute(
-      { agents: [{ id: 'a', prompt: 'go' }, { id: 'b', prompt: 'go' }] },
+      {
+        agents: [
+          { id: 'a', prompt: 'go' },
+          { id: 'b', prompt: 'go' },
+        ],
+      },
       undefined,
       undefined,
       {

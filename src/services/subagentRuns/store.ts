@@ -14,9 +14,8 @@
  * chooses: those repeat across calls and turns.
  */
 
-import { randomBytes } from 'node:crypto';
-
 import type Database from 'better-sqlite3';
+import { randomBytes } from 'node:crypto';
 
 import type { ChatMessage } from '@/services/adapters/llmAdapter';
 
@@ -259,9 +258,7 @@ export function createSubagentRunStore(
     prune(options = {}) {
       const maxAgeMs = options.maxAgeMs ?? SUBAGENT_RUN_RETENTION_MS;
       const maxPerSession = options.maxPerSession ?? SUBAGENT_RUN_MAX_PER_SESSION;
-      return (
-        deleteOld.run(now() - maxAgeMs).changes + deleteOverCap.run(maxPerSession).changes
-      );
+      return deleteOld.run(now() - maxAgeMs).changes + deleteOverCap.run(maxPerSession).changes;
     },
   };
 }
