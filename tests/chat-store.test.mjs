@@ -27,7 +27,12 @@
 import { describe, expect, test } from '@jest/globals';
 import fs from 'node:fs';
 
-import { chatReducer, hasLiveTranscript, initialState } from '../src/app/lib/chatStore.ts';
+import {
+  chatReducer,
+  hasLiveTranscript,
+  initialState,
+  releaseIdleTranscripts,
+} from '../src/app/lib/chatStore.ts';
 import { routeSseEvent } from '../src/app/lib/sseRouting.ts';
 import { createBatchedDispatcher } from '../src/app/lib/updateBatcher.ts';
 import { SubagentTraceBook } from '../src/services/subagentTraces.ts';
@@ -71,6 +76,8 @@ function stateWithSessions() {
   state = chatReducer(state, { type: 'SET_CURRENT_SESSION', id: 5 });
   state = chatReducer(state, { type: 'START_STREAMING', sessionId: 5 });
   state = chatReducer(state, { type: 'ADD_MESSAGE', message: message('visible') });
+  // An off-screen conversation holds a transcript only while its turn runs.
+  state = chatReducer(state, { type: 'START_STREAMING', sessionId: 9 });
   state = chatReducer(state, {
     type: 'ADD_MESSAGE',
     message: message('for nine'),
@@ -1292,15 +1299,17 @@ describe('background updates go through the batched dispatcher', () => {
       },
       { action: { type: 'STOP_STREAMING', sessionId: 7 } },
     ];
-    const batched = play(script, { batched: true });
-    const direct = play(script, { batched: false });
+    // Compared before the turn is stopped, which releases the transcript.
+    const beforeStop = script.slice(0, -1);
+    const batched = play(beforeStop, { batched: true });
+    const direct = play(beforeStop, { batched: false });
     expect(transcripts(batched)).toStrictEqual(transcripts(direct));
     expect(transcripts(batched)[7].map((m) => m.content)).toStrictEqual([
       'go',
       'the final reply',
       STEER_TEXT,
     ]);
-    expect(batched.steerRestoreTexts.has(7)).toBe(false);
+    expect(play(script, { batched: true }).steerRestoreTexts.has(7)).toBe(false);
   });
 
   test('a new chat left before it was saved ends the same batched or not', () => {
@@ -1425,8 +1434,10 @@ describe('a compaction started in one conversation stays in it', () => {
       targetSessionId: 7,
     });
     expect(state.messages).toStrictEqual([]);
+    // Not kept: an idle conversation is reloaded when opened, and the saved
+    // history never holds notices.
     state = chatReducer(state, { type: 'SET_CURRENT_SESSION', id: 7 });
-    expect(state.messages.map((m) => m.content)).toContain('⚡ Conversation compacted');
+    expect(state).toMatchObject({ messages: [], transcriptReleased: true });
   });
 });
 
@@ -1491,5 +1502,146 @@ describe('PROMOTE_SESSION', () => {
     const before = withThreeSessions();
     const after = chatReducer(before, { type: 'PROMOTE_SESSION', sessionId: 3 });
     expect(after.sessions[0]).toBe(before.sessions[2]);
+  });
+});
+
+describe('an idle conversation does not keep its transcript', () => {
+  const run = (state, ...actions) => actions.reduce(chatReducer, state);
+  const go = (id) => ({ type: 'SET_CURRENT_SESSION', id });
+  const add = (content, extra) => ({ type: 'ADD_MESSAGE', message: message(content), ...extra });
+  const start = (sessionId) => ({ type: 'START_STREAMING', sessionId });
+  const stop = (sessionId) => ({ type: 'STOP_STREAMING', sessionId });
+  const contents = (messages) => messages.map((m) => m.content);
+
+  test('leaving it drops the messages and keeps everything else', () => {
+    const left = run(
+      initialState,
+      go(7),
+      add('one'),
+      { type: 'SET_ERROR', error: 'boom' },
+      { type: 'SET_DONE_REASON', reason: 'length' },
+      go(8)
+    );
+    expect(left.sessionStates.get(7)).toMatchObject({
+      messages: [],
+      transcriptReleased: true,
+      error: 'boom',
+      lastDoneReason: 'length',
+    });
+
+    const back = run(left, go(7));
+    expect(back).toMatchObject({ messages: [], transcriptReleased: true, error: 'boom' });
+    const loaded = run(back, {
+      type: 'SET_MESSAGES',
+      messages: [message('one')],
+      targetSessionId: 7,
+    });
+    expect(loaded.transcriptReleased).toBe(false);
+  });
+
+  test('a conversation with a turn running keeps its own until the turn ends', () => {
+    const away = run(initialState, go(7), start(7), add('one'), go(8));
+    expect(contents(away.sessionStates.get(7).messages)).toEqual(['one']);
+    expect(away.sessionStates.get(7).transcriptReleased).toBe(false);
+
+    const ended = run(away, stop(7));
+    expect(ended.sessionStates.get(7).messages).toEqual([]);
+  });
+
+  test('the end of a turn settles a steer draft before the transcript goes', () => {
+    const state = run(
+      initialState,
+      go(7),
+      start(7),
+      {
+        type: 'ADD_STEER_DRAFT',
+        sessionId: 7,
+        draft: { id: 's1', text: 'saved steer', target: 'main', copiesAtSend: 0 },
+      },
+      go(8),
+      {
+        type: 'SET_MESSAGES',
+        messages: [{ ...message('saved steer'), role: 'user' }],
+        targetSessionId: 7,
+      },
+      stop(7)
+    );
+    expect(state.steerRestoreTexts.has(7)).toBe(false);
+    expect(state.sessionStates.get(7).messages).toEqual([]);
+  });
+
+  test('left while the message was being prepared, the turn still has the history', () => {
+    const history = [message('earlier'), message('reply', 'assistant')];
+    const state = run(
+      initialState,
+      go(7),
+      add('earlier'),
+      go(8),
+      start(7),
+      add('new prompt', { targetSessionId: 7, history }),
+      go(7)
+    );
+    expect(contents(state.messages)).toEqual(['earlier', 'reply', 'new prompt']);
+    expect(state.transcriptReleased).toBe(false);
+  });
+
+  test('a transcript that is held is not replaced by the sender copy', () => {
+    const state = run(initialState, go(7), add('held'), add('new', { history: [] }));
+    expect(contents(state.messages)).toEqual(['held', 'new']);
+  });
+
+  test('re-selecting the conversation on screen keeps its messages', () => {
+    const before = run(initialState, go(7), add('one'));
+    expect(run(before, go(7)).messages).toBe(before.messages);
+  });
+
+  test('however many are visited, none of the idle ones holds messages', () => {
+    let state = initialState;
+    for (let id = 1; id <= 20; id += 1) state = run(state, go(id), add(`in ${id}`));
+    const held = [...state.sessionStates.values()].filter((slot) => slot.messages.length > 0);
+    expect(held).toEqual([]);
+    expect(releaseIdleTranscripts(state)).toBe(state);
+  });
+
+  test('unsent text goes back to its own conversation', () => {
+    const state = run(
+      initialState,
+      { type: 'RESTORE_COMPOSER_TEXT', sessionId: 7, text: 'first' },
+      { type: 'RESTORE_COMPOSER_TEXT', sessionId: 7, text: 'second' }
+    );
+    expect(state.steerRestoreTexts.get(7)).toBe('first\nsecond');
+  });
+});
+
+describe('the send path', () => {
+  const source = fs.readFileSync(
+    new URL('../src/app/hooks/useChatStream.ts', import.meta.url),
+    'utf8'
+  );
+  const send = source.slice(source.indexOf('const sendChatMessage'));
+  const at = (text) => {
+    const index = send.indexOf(text);
+    expect(index).toBeGreaterThan(-1);
+    return index;
+  };
+
+  test('the history and its released flag are both updated during render', () => {
+    const refs = fs.readFileSync(
+      new URL('../src/app/hooks/useStableRefs.ts', import.meta.url),
+      'utf8'
+    );
+    const beforeEffects = refs.slice(0, refs.indexOf('useEffect(() => {'));
+    expect(beforeEffects).toContain('messagesRef.current = state.messages;');
+    expect(beforeEffects).toContain('transcriptReleasedRef.current = state.transcriptReleased;');
+  });
+
+  test('fetches a released history before building the request', () => {
+    expect(at('await fetchSessionTranscript(')).toBeLessThan(at('JSON.stringify('));
+  });
+
+  test('marks the turn as streaming before adding the message, with the history', () => {
+    expect(at("type: 'START_STREAMING'")).toBeLessThan(at("type: 'ADD_MESSAGE'"));
+    expect(at('history: currentMessages')).toBeGreaterThan(at("type: 'ADD_MESSAGE'"));
+    expect(at('JSON.stringify(')).toBeLessThan(at("type: 'START_STREAMING'"));
   });
 });

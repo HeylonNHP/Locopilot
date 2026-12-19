@@ -181,6 +181,12 @@ export interface PendingSteerDraft {
 
 export interface SessionState {
   messages: ChatMessage[];
+  /**
+   * True when `messages` was dropped to free memory (`releaseIdleTranscripts`)
+   * and has not been loaded again, so it must not be taken for the
+   * conversation's history.
+   */
+  transcriptReleased: boolean;
   error: string | null;
   tokenStats: {
     promptEvalCount: number;
@@ -500,7 +506,14 @@ export interface ChatState {
   } | null;
   currentTps: number | null;
   compactingPhases: string[];
+  /**
+   * One slot per conversation visited or streaming. Only an off-screen
+   * conversation with a turn running keeps its transcript in its slot
+   * (`releaseIdleTranscripts`); every other field is kept.
+   */
   sessionStates: Map<number, SessionState>;
+  /** `SessionState.transcriptReleased` of the conversation on screen. */
+  transcriptReleased: boolean;
   newSessionState: SessionState;
   streamingSessions: Set<number>;
   /** Unsent text the user had typed before starting history navigation. */
@@ -516,7 +529,15 @@ export type ChatAction =
       targetSessionId?: number;
       allowEmptyWhileStreaming?: boolean;
     }
-  | { type: 'ADD_MESSAGE'; message: ChatMessage; targetSessionId?: number }
+  | {
+      type: 'ADD_MESSAGE';
+      message: ChatMessage;
+      targetSessionId?: number;
+      /** What the sender appended to; used if the store released it since. */
+      history?: ChatMessage[];
+    }
+  /** Put unsent text back in a conversation's composer. */
+  | { type: 'RESTORE_COMPOSER_TEXT'; sessionId: number; text: string }
   | { type: 'UPDATE_LAST_MESSAGE'; content?: string; thinking?: string; targetSessionId?: number }
   | { type: 'APPLY_ASSISTANT_DELTA'; content?: string; thinking?: string; targetSessionId?: number }
   | { type: 'APPEND_TOOL_PROGRESS'; content: string; name?: string; targetSessionId?: number }
@@ -747,6 +768,7 @@ export type ChatAction =
 function emptySessionState(): SessionState {
   return {
     messages: [],
+    transcriptReleased: false,
     error: null,
     tokenStats: null,
     currentTps: null,
@@ -807,8 +829,7 @@ export function hasLiveTranscript(state: ChatState, sessionId: number): boolean 
  * (including the placeholder -1 for a not-yet-created session), update
  * the entry in `sessionStates` (or `newSessionState` when targetId is
  * -1) and leave the top-level state alone — the user is viewing a
- * different session and the buffered event will be replayed when they
- * return.
+ * different session and sees the slot when they return.
  *
  * `mutate` is invoked with the SessionState to update and a `setField`
  * helper that patches one of the top-level SessionState fields back
@@ -990,6 +1011,22 @@ function holdApprovalInSlot(
     pendingApproval: { command, requestId: requestId ?? null },
   }));
   return nextState;
+}
+
+/**
+ * The transcript and flag after `ADD_MESSAGE`. A released transcript is
+ * restored from the sender's copy, or a turn would stream onto an empty one.
+ */
+function appendMessage(
+  target: Pick<SessionState, 'messages' | 'transcriptReleased'>,
+  { message, history }: Extract<ChatAction, { type: 'ADD_MESSAGE' }>
+): Pick<SessionState, 'messages' | 'transcriptReleased'> {
+  const restore = target.transcriptReleased && history !== undefined;
+  const base = restore ? history.filter((m) => m.role !== 'system').map(withId) : target.messages;
+  return {
+    messages: [...base, withId(message)],
+    transcriptReleased: restore ? false : target.transcriptReleased,
+  };
 }
 
 /** The transcript the client holds for a session, wherever it lives. */
@@ -1221,7 +1258,7 @@ function applySelection(state: ChatState, selection: SessionSelection): ChatStat
  * routing rules (which session a targeted action lands in) can be tested
  * directly, without a browser.
  */
-export function chatReducer(state: ChatState, action: ChatAction): ChatState {
+function reduceChat(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case 'SET_MESSAGES': {
       const messages = action.messages.filter((m: ChatMessage) => m.role !== 'system').map(withId);
@@ -1250,12 +1287,14 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         const { nextState } = applyToSession(state, action.targetSessionId, (slot) => ({
           ...slot,
           messages,
+          transcriptReleased: false,
         }));
         return nextState;
       }
       return {
         ...state,
         messages,
+        transcriptReleased: false,
       };
     }
     case 'SAVE_INPUT_DRAFT': {
@@ -1284,19 +1323,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       if (targetsBackgroundSession(state, action.targetSessionId)) {
         const { nextState } = applyToSession(state, action.targetSessionId, (slot) => ({
           ...slot,
-          messages: [...slot.messages, withId(action.message)],
+          ...appendMessage(slot, action),
         }));
         return nextState;
       }
+      const appended = { ...state, ...appendMessage(state, action) };
       if (action.message.role === 'user') {
-        return {
-          ...state,
-          messages: [...state.messages, withId(action.message)],
-          inputDraft: '',
-          historyIndex: null,
-        };
+        return { ...appended, inputDraft: '', historyIndex: null };
       }
-      return { ...state, messages: [...state.messages, withId(action.message)] };
+      return appended;
     }
     case 'UPDATE_LAST_MESSAGE': {
       const msgs = [...state.messages];
@@ -1598,6 +1633,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // 1. Save current active session into its slot
       const snapshot: SessionState = {
         messages: state.messages,
+        transcriptReleased: state.transcriptReleased,
         error: state.error,
         tokenStats: state.tokenStats,
         currentTps: state.currentTps,
@@ -1654,6 +1690,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       nextState = {
         ...nextState,
         messages: restored.messages,
+        transcriptReleased: restored.transcriptReleased,
         error: restored.error,
         tokenStats: restored.tokenStats,
         currentTps: restored.currentTps,
@@ -1845,6 +1882,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       }
       return { ...state, steerDrafts };
     }
+    case 'RESTORE_COMPOSER_TEXT': {
+      const earlier = state.steerRestoreTexts.get(action.sessionId);
+      return {
+        ...state,
+        steerRestoreTexts: new Map(state.steerRestoreTexts).set(
+          action.sessionId,
+          earlier ? `${earlier}\n${action.text}` : action.text
+        ),
+      };
+    }
     case 'CLEAR_STEER_RESTORE': {
       if (!state.steerRestoreTexts.has(action.sessionId)) {
         return state;
@@ -1991,10 +2038,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         const { nextState } = applyToSession(state, action.targetSessionId, (slot) => ({
           ...slot,
           messages: [],
+          transcriptReleased: false,
         }));
         return nextState;
       }
-      return { ...state, messages: [] };
+      return { ...state, messages: [], transcriptReleased: false };
     }
     case 'REMOVE_LAST_ASSISTANT': {
       if (targetsBackgroundSession(state, action.targetSessionId)) {
@@ -2223,9 +2271,42 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   }
 }
 
+/**
+ * Frees the transcripts nothing will read: a slot keeps its messages only
+ * while its conversation is off screen AND streaming, because only then is the
+ * client's copy ahead of the database (`hasLiveTranscript`). Any other
+ * conversation is fetched again when it is opened. Returns `state` itself when
+ * there is nothing to free.
+ */
+export function releaseIdleTranscripts(state: ChatState): ChatState {
+  let sessionStates: Map<number, SessionState> | null = null;
+  for (const [id, slot] of state.sessionStates) {
+    const live = id !== state.currentSessionId && state.streamingSessions.has(id);
+    if (live || slot.messages.length === 0) continue;
+    sessionStates ??= new Map(state.sessionStates);
+    sessionStates.set(id, { ...slot, messages: [], transcriptReleased: true });
+  }
+  return sessionStates ? { ...state, sessionStates } : state;
+}
+
+/**
+ * The one place the release rule is applied: after whichever action left a
+ * conversation, ended its turn or wrote its slot. An action that settles
+ * something against a transcript (`STOP_STREAMING`) has read it by then.
+ */
+export function chatReducer(state: ChatState, action: ChatAction): ChatState {
+  const next = reduceChat(state, action);
+  const unchanged =
+    next.sessionStates === state.sessionStates &&
+    next.streamingSessions === state.streamingSessions &&
+    next.currentSessionId === state.currentSessionId;
+  return unchanged ? next : releaseIdleTranscripts(next);
+}
+
 /** The store's starting state. Exported for the reducer tests. */
 export const initialState: ChatState = {
   messages: [],
+  transcriptReleased: false,
   sessions: [],
   currentSessionId: null,
   model: '',
@@ -2266,6 +2347,7 @@ export const initialState: ChatState = {
   sessionStates: new Map<number, SessionState>(),
   newSessionState: {
     messages: [],
+    transcriptReleased: false,
     error: null,
     tokenStats: null,
     currentTps: null,

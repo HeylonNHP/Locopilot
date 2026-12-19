@@ -5,7 +5,7 @@ import { describeError } from '@/util/error';
 
 import type { SlashCommandHandler } from './types';
 
-import { postJson } from './shared';
+import { postJson, requireLoadedTranscript } from './shared';
 
 /** The messages with their image attachments removed. */
 export function stripImages(messages: readonly ChatMessage[]): ChatMessage[] {
@@ -40,15 +40,14 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
  * `/clear-images`: removes every image attachment from the conversation on
  * screen — on the server first when it is saved, so the database agrees.
  */
-export const clearImagesCommand: SlashCommandHandler = async (
-  _args,
-  { addSystem, dispatch, isCurrentSessionStreaming, refs }
-) => {
+export const clearImagesCommand: SlashCommandHandler = async (_args, ctx) => {
+  const { addSystem, dispatch, isCurrentSessionStreaming, refs } = ctx;
   if (isCurrentSessionStreaming) {
     addSystem('Stop the current response before running /clear-images.');
     return;
   }
 
+  if (!requireLoadedTranscript(ctx)) return;
   const currentMessages = refs.messagesRef.current;
   const sessionId = refs.sessionIdRef.current;
   const counted = countImages(currentMessages);

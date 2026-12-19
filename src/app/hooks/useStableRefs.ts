@@ -26,6 +26,8 @@ export type WritableRef<T> = { current: T };
  */
 export interface StableRefs {
   messagesRef: WritableRef<ChatMessage[]>;
+  /** True while `messagesRef` is not the conversation's history (released, not yet reloaded). */
+  transcriptReleasedRef: WritableRef<boolean>;
   modelRef: WritableRef<string>;
   /**
    * Effective context-window size — the value the server actually sent
@@ -82,6 +84,7 @@ export interface StableRefs {
 }
 
 interface StableRefsInput {
+  transcriptReleased: boolean;
   messages: ChatMessage[];
   model: string;
   effectiveNumCtx: number | null;
@@ -113,6 +116,7 @@ interface StableRefsInput {
  */
 export function useStableRefs(state: StableRefsInput): StableRefs {
   const messagesRef = useRef(state.messages);
+  const transcriptReleasedRef = useRef(state.transcriptReleased);
   const modelRef = useRef(state.model);
   const effectiveNumCtxRef = useRef(state.effectiveNumCtx);
   const baseUrlRef = useRef(state.baseUrl);
@@ -147,6 +151,10 @@ export function useStableRefs(state: StableRefsInput): StableRefs {
   // model (and reasoning levels) the next turn must run on. An effect would
   // leave a window in which a turn sent right after the switch carried the
   // previous conversation's values.
+  // The history and whether it is loaded must change together: a send between
+  // the two would take a released (empty) list for the conversation.
+  messagesRef.current = state.messages;
+  transcriptReleasedRef.current = state.transcriptReleased;
   modelRef.current = state.model;
   activeProviderIdRef.current = state.activeProviderId;
   compactionRef.current = state.compaction;
@@ -157,9 +165,6 @@ export function useStableRefs(state: StableRefsInput): StableRefs {
   reasoningEffortRef.current = state.reasoningEffort;
   compactionReasoningEffortRef.current = state.compactionReasoningEffort;
 
-  useEffect(() => {
-    messagesRef.current = state.messages;
-  }, [state.messages]);
   useEffect(() => {
     effectiveNumCtxRef.current = state.effectiveNumCtx;
   }, [state.effectiveNumCtx]);
@@ -201,6 +206,7 @@ export function useStableRefs(state: StableRefsInput): StableRefs {
   if (!containerRef.current) {
     containerRef.current = {
       messagesRef,
+      transcriptReleasedRef,
       modelRef,
       effectiveNumCtxRef,
       baseUrlRef,

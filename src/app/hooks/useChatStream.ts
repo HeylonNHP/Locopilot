@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ChatAction, type ChatMessage, useChat } from '@/app/lib/chatStore';
 import { retryBodyForSession, streamChatTurn } from '@/app/lib/chatTurn';
 import { withoutSubagentTraces } from '@/app/lib/requestMessages';
+import { fetchSessionTranscript } from '@/app/lib/sessionTranscriptClient';
 import { frameOwner, routeSseEvent, type SseEventData } from '@/app/lib/sseRouting';
 import { NEW_SESSION_KEY, streamKeyFor } from '@/app/lib/streamKey';
 import {
@@ -649,7 +650,8 @@ export function useChatStream(
         return;
       }
 
-      const currentMessages = refs.messagesRef.current;
+      const heldMessages = refs.messagesRef.current;
+      const transcriptReleased = refs.transcriptReleasedRef.current;
       const settings = {
         model: refs.modelRef.current,
         providerId: refs.activeProviderIdRef.current,
@@ -674,6 +676,25 @@ export function useChatStream(
         maxPromptLoopIterations: refs.maxPromptLoopIterationsRef.current,
       };
 
+      // The server gives the model the history in the request body, so a
+      // released one has to be fetched before anything is sent.
+      let currentMessages = heldMessages;
+      if (transcriptReleased && originSessionId !== null) {
+        try {
+          currentMessages = await fetchSessionTranscript(originSessionId);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'unknown error';
+          const files = attachments?.length ? ' Attach your files again.' : '';
+          dispatch({
+            type: 'SET_ERROR',
+            error: `Message not sent: this conversation could not be loaded (${reason}).${files}`,
+            targetSessionId: sessionKey,
+          });
+          dispatch({ type: 'RESTORE_COMPOSER_TEXT', sessionId: sessionKey, text: message });
+          return;
+        }
+      }
+
       // Process attachments into message content + images
       const { content, images } = await resolveAttachments(message, attachments ?? []);
       // Capture the wall-clock send time on the user message. The LLM-bound
@@ -687,19 +708,6 @@ export function useChatStream(
         ...(images.length > 0 ? { images } : {}),
         createdAt: new Date().toISOString(),
       };
-
-      // Every write below is aimed at the origin conversation, which may no
-      // longer be the one on screen.
-      dispatch({ type: 'ADD_MESSAGE', message: userMessage, targetSessionId: sessionKey });
-      dispatch({ type: 'SET_ERROR', error: null, targetSessionId: sessionKey });
-      // The previous turn's rate described THAT turn. It stays on screen
-      // between turns, but a new turn starting must retire it — otherwise
-      // the badge shows the last reply's rate as if it were live, for the
-      // whole prompt-processing phase.
-      clearTokenRates(sessionKey);
-      // A new turn must not inherit the previous turn's completion reason, or
-      // a stale 'length' would flash the truncation notice over the new reply.
-      dispatch({ type: 'SET_DONE_REASON', reason: undefined, targetSessionId: sessionKey });
 
       const allMessages = [...currentMessages, userMessage];
       const filteredMessages = allMessages.filter((m) => {
@@ -732,6 +740,28 @@ export function useChatStream(
         ...settings,
       });
       setRetryPayload(sessionKey, body);
+
+      // Every write below is aimed at the origin conversation, which may no
+      // longer be the one on screen.
+      // Marked as streaming BEFORE the message is added, so that a
+      // conversation left during the upload keeps the transcript restored here.
+      // Nothing between this and `runTurn` may throw.
+      dispatch({ type: 'START_STREAMING', sessionId: sessionKey });
+      dispatch({
+        type: 'ADD_MESSAGE',
+        message: userMessage,
+        targetSessionId: sessionKey,
+        history: currentMessages,
+      });
+      dispatch({ type: 'SET_ERROR', error: null, targetSessionId: sessionKey });
+      // The previous turn's rate described THAT turn. It stays on screen
+      // between turns, but a new turn starting must retire it — otherwise
+      // the badge shows the last reply's rate as if it were live, for the
+      // whole prompt-processing phase.
+      clearTokenRates(sessionKey);
+      // A new turn must not inherit the previous turn's completion reason, or
+      // a stale 'length' would flash the truncation notice over the new reply.
+      dispatch({ type: 'SET_DONE_REASON', reason: undefined, targetSessionId: sessionKey });
 
       await runTurn(sessionKey, body);
     },

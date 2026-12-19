@@ -43,3 +43,13 @@ export async function readErrorMessage(response: Response): Promise<string> {
 
   return responseText.trim().length > 0 ? responseText.trim() : `HTTP ${response.status}`;
 }
+
+/**
+ * For a command that works on the client's copy of the history: false, with a
+ * notice, while that copy was released and has not been reloaded.
+ */
+export function requireLoadedTranscript({ addSystem, refs }: SlashCommandContext): boolean {
+  if (!refs.transcriptReleasedRef.current) return true;
+  addSystem('This conversation has not loaded yet. Open it again from the sidebar, then retry.');
+  return false;
+}

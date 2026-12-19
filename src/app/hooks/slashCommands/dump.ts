@@ -3,7 +3,13 @@ import { describeError, isAbortError } from '@/util/error';
 import type { SlashCommandContext, SlashCommandHandler } from './types';
 
 import { COMPACTION_ABORT_KEY } from './abortKeys';
-import { hasSelectedModel, isVisibleSessionCompacting, postJson, readErrorMessage } from './shared';
+import {
+  hasSelectedModel,
+  isVisibleSessionCompacting,
+  postJson,
+  readErrorMessage,
+  requireLoadedTranscript,
+} from './shared';
 
 const DEFAULT_DUMP_FILE_NAME = 'locopilot-history.md';
 
@@ -48,6 +54,7 @@ function triggerDownload(content: string, fileName: string): void {
 
 /** Reports why `/dump` cannot run now, or returns true when it can. */
 function canDump(ctx: SlashCommandContext): boolean {
+  if (!requireLoadedTranscript(ctx)) return false;
   const { addSystem, isCurrentSessionStreaming, isGeneratingTitleRef } = ctx;
   if (isCurrentSessionStreaming) {
     addSystem('Stop the current response before running /dump.');

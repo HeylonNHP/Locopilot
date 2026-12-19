@@ -1,3 +1,7 @@
+- 2026-12-19: the browser no longer keeps the messages of idle conversations
+  - Every conversation visited kept its full transcript (images, sub-agent traces) until deleted or the page was reloaded. Now only the conversation on screen and those with a turn running do.
+  - Cost: returning to an idle conversation shows the empty view until it has loaded. Sending before then fetches the history first; `/compact`, `/dump` and `/clear-images` ask you to wait.
+  - Not changed: the stored retry body of a failed turn (`useChatStream`) is still not freed on delete.
 - 2026-12-19: a tool step appends to the saved conversation instead of rewriting it
   - After each tool step the chat route used to load the whole conversation (images, sub-agent traces), then delete and re-insert every row. It now inserts only the new rows (`appendSessionMessages`, `planSessionWrite`). Compaction no longer loads the history before replacing it.
   - Rows now keep their ids for the rest of a turn. Older rows are no longer re-sanitised or re-logged at every step.

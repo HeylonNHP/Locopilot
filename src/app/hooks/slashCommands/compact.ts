@@ -10,7 +10,12 @@ import { describeError, isAbortError } from '@/util/error';
 
 import type { SlashCommandContext, SlashCommandHandler } from './types';
 
-import { hasSelectedModel, isVisibleSessionCompacting, postJson } from './shared';
+import {
+  hasSelectedModel,
+  isVisibleSessionCompacting,
+  postJson,
+  requireLoadedTranscript,
+} from './shared';
 
 type CompactionErrorKind = 'client_abort' | 'llm_error' | undefined;
 
@@ -97,6 +102,8 @@ function checkCanCompact(
     );
     return null;
   }
+  // Compacting replaces the saved history with a summary of what is sent.
+  if (!requireLoadedTranscript(ctx)) return null;
   if (refs.messagesRef.current.length <= 1) {
     addSystem('Nothing to compact yet — continue the conversation and try again.');
     return null;

@@ -17,6 +17,12 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-076 — idle transcripts released in the browser: not run in a browser
+
+**Changed 2026-12-19** (see CHANGELOG). Covered by reducer tests and source pins only.
+
+**Not verified:** memory saved; two conversations streaming while switching between them; sending an attachment and switching away during the upload; how long the empty view shows on return. **To confirm:** do those in the running app (each message appears once, in order, and the model remembers earlier turns), and compare DevTools heap snapshots after visiting ten conversations with images, before and after the change.
+
 ### C-075 — append-on-tool-step: memory not measured, not run with a live model
 
 **Changed 2026-12-19:** a tool step appends rows instead of loading and rewriting the conversation. Save time was measured on a synthetic database (see CHANGELOG).
