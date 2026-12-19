@@ -1,6 +1,7 @@
 import type { ChatMessage } from './llm';
 
 import { fencedBlock } from './markdownFence';
+import { describePruneMark } from './pruneLabel';
 import { countSubagentTraces, renderSubagentTraces } from './subagentTraceDump';
 
 export interface ConversationDumpInput {
@@ -129,6 +130,12 @@ function renderImageSection(base64: string, imageIndex: number): string {
   ].join('\n');
 }
 
+/** One line naming what the model no longer receives; the content follows in full. */
+function renderPrunedNote(message: ChatMessage): string[] {
+  const label = describePruneMark(message.pruned);
+  return label === null ? [] : [`> ${label}. Shown here in full.`, ''];
+}
+
 function renderMessageSection(message: ChatMessage, index: number): string {
   const sections: string[] = [];
   const extras: string[] = [];
@@ -149,6 +156,7 @@ function renderMessageSection(message: ChatMessage, index: number): string {
   sections.push(
     `### Message ${index + 1} - ${message.role}${extraSuffix}`,
     '',
+    ...renderPrunedNote(message),
     renderTextSection('Content', message.content)
   );
 

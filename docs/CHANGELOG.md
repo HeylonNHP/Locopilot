@@ -1,3 +1,7 @@
+- 2026-12-19: `manage_context`, the model can remove its own stale material from context (see CLAUDE.md, "Context pruning")
+  - New: `src/services/historyPruning.ts`, `contextPruningController.ts`, `pruneMark.ts`, `pruneLabel.ts`, `src/tools/impl/manageContextTool.ts`, `PrunedBadge`, `scripts/context-pruning-report.mjs`.
+  - Saved as `messages.pruned`; originals kept. Safety net before compaction (`autoPruneToolResults`). Events in the new `context_events` table.
+  - Not run with a live model or in a browser (CONFIRMATIONS C-070).
 - 2026-12-19: a sub-agent's compaction can no longer make its history bigger
   - The task prompt is kept verbatim, so it is no longer handed to the summariser (`applySubAgentCompaction`, `src/tools/impl/subAgentTool.ts`). The latest real user message (a steering message) is put back word for word if the compactor summarised it.
   - The rebuilt history, task and compaction notice included, must be smaller than the one it replaces (`assertSubAgentHistoryShrank`); otherwise the compaction fails, nothing is replaced, and a rejected turn is not re-sent.

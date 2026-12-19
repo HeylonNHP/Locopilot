@@ -16,6 +16,7 @@ import {
 import { fetchImageToolSchema, getToolPrompt as getFetchImagePrompt } from './impl/fetchImageTool';
 import { fetchUrlToolSchema, getToolPrompt as getFetchUrlPrompt } from './impl/fetchUrlTool';
 import { getToolPrompt as getLoadSkillPrompt, loadSkillToolSchema } from './impl/loadSkillTool';
+import { getToolPrompt as getManageContextPrompt, manageContextToolSchema } from './impl/manageContextTool';
 import {
   getToolPrompt as getMCPCallPrompt,
   mcpCallToolSchema,
@@ -190,6 +191,10 @@ export const TOOLS: OllamaTool[] = [
     type: 'function',
     function: renderMermaidToolSchema,
   },
+  {
+    type: 'function',
+    function: manageContextToolSchema,
+  },
 ];
 
 /**
@@ -203,7 +208,7 @@ export function getToolSystemPrompt(yoloMode: boolean, visionSupported?: boolean
       yoloMode
     )}${getWebSearchPrompt()}${getSubAgentPrompt()}${getFetchUrlPrompt()}${
       visionSupported === false ? '' : getFetchImagePrompt()
-    }${getReadFilePrompt()}${getSearchFilesPrompt()}${getPatchFilePrompt()}${getWriteFilePrompt()}${getLoadSkillPrompt()}${getCreateSkillPrompt()}${getReadPdfPrompt()}${getMCPCallPrompt()}${getSearchMcpToolsPrompt()}${getRenderMermaidPrompt()}Tool-use policy:\n` +
+    }${getReadFilePrompt()}${getSearchFilesPrompt()}${getPatchFilePrompt()}${getWriteFilePrompt()}${getLoadSkillPrompt()}${getCreateSkillPrompt()}${getReadPdfPrompt()}${getMCPCallPrompt()}${getSearchMcpToolsPrompt()}${getRenderMermaidPrompt()}${getManageContextPrompt()}Tool-use policy:\n` +
     `- If a user request requires terminal/filesystem/system inspection, call run_command directly.\n` +
     `- Use sub-agents aggressively for any information-heavy or multi-step work — they absorb intermediate results into isolated contexts, preserving your own context window for high-level reasoning. You do NOT need the user to request them.\n` +
     `- ${SHARED_SUMMARIES_GUIDANCE}\n` +

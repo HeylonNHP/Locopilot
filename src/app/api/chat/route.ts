@@ -64,7 +64,12 @@ import {
   TPS_STATUS_MIN_INTERVAL_MS,
 } from '@/constants';
 import { getMCPToolsForRequest, parseMCPToolName } from '@/mcp';
-import { attachBudgetNote, formatBudgetNote, stripBudgetNotes } from '@/services/budgetNote';
+import {
+  attachBudgetNote,
+  BUDGET_NOTE_RECLAIM_FROM_RATIO,
+  formatBudgetNote,
+  stripBudgetNotes,
+} from '@/services/budgetNote';
 import { recordDiscoveredCap } from '@/services/capResolver';
 import { isChatMessage } from '@/services/chatMessageGuard';
 import { createSystemPrompt } from '@/services/chatSession';
@@ -88,6 +93,7 @@ import {
   messagesSentInLastCall,
   statsForFlush,
 } from '@/services/contextBreakdown';
+import { ContextPruning } from '@/services/contextPruningController';
 import {
   compactionModelServiceProblem,
   compactionProblemFor,
@@ -105,9 +111,11 @@ import {
   createSession,
   getSessionName,
   loadRecentFiles,
+  recordContextEvent,
   renameSession,
   sessionExists,
 } from '@/services/history';
+import { MANAGE_CONTEXT_TOOL, syncPruneMarks } from '@/services/historyPruning';
 import {
   buildLlmRequestContext,
   type ChatMessage,
@@ -575,6 +583,15 @@ export async function POST(req: NextRequest): Promise<Response> {
       // many tool calls it has made.
       const budgetRunStartedAt = Date.now();
       let toolCallsThisRequest = 0;
+      // Context pruning (`manage_context` and the safety net before compaction).
+      // Marks sit on `currentMessages`; a change to them must reach rows that
+      // were saved earlier, which an append never touches.
+      let pruneMarksDirty = false;
+      let contextPruning: ContextPruning | undefined;
+      let autoPruneToolResults = true;
+      let contextPruningOffered = false;
+      let compactionsThisRequest = 0;
+      let turnEndRecorded = false;
       // Server-generated messages that have not yet been persisted.
       // flushSessionState appends these to the fresh DB message list.
       // Compaction uses a full replacement instead.
@@ -673,10 +690,16 @@ export async function POST(req: NextRequest): Promise<Response> {
             return result;
           }
           pendingReplace = null;
-        } else if (pendingAppends.length > 0) {
+          pruneMarksDirty = false;
+        } else if (pendingAppends.length > 0 || pruneMarksDirty) {
           const appends = [...pendingAppends];
+          const syncMarks = pruneMarksDirty;
+          const withAppends = (fresh: ChatMessage[]): ChatMessage[] => {
+            const next = [...fresh, ...appends];
+            return syncMarks ? syncPruneMarks(currentMessages, next) : next;
+          };
           const result = await writeOnce('flushSessionState pendingAppends', () =>
-            enqueueSessionWrite(sessionId, (fresh) => [...fresh, ...appends], {
+            enqueueSessionWrite(sessionId, withAppends, {
               promptEvalCount,
               evalCount,
               ...statsForFlush({ replacing: false, breakdown: turnContextBreakdown }),
@@ -686,8 +709,31 @@ export async function POST(req: NextRequest): Promise<Response> {
             return result;
           }
           pendingAppends.length = 0;
+          pruneMarksDirty = false;
         }
         return { ok: true };
+      }
+
+      /** One `turn_end` per turn that ran tools: the base for usage rates. */
+      function recordTurnEnd(outcome: string): void {
+        if (turnEndRecorded || toolCallsThisRequest === 0) return;
+        turnEndRecorded = true;
+        const stats = contextPruning?.stats;
+        recordContextEvent({
+          event: 'turn_end',
+          sessionId: activeSessionId,
+          requestId,
+          windowTokens: effectiveNumCtx,
+          detail: {
+            outcome,
+            toolOffered: contextPruningOffered,
+            toolCalls: toolCallsThisRequest,
+            modelPrunes: stats?.modelPrunes ?? 0,
+            autoStubs: stats?.autoStubs ?? 0,
+            savedTokens: stats?.savedTokens ?? 0,
+            compactions: compactionsThisRequest,
+          },
+        });
       }
 
       const systemMessage: ChatMessage = {
@@ -976,6 +1022,13 @@ export async function POST(req: NextRequest): Promise<Response> {
             }
           });
           const merged = mergeClientMessages(fresh, originalClientMessages);
+          // The saved marks are the authority: the client's copy of an
+          // earlier message may be older than a prune or a restore.
+          currentMessages.splice(
+            0,
+            currentMessages.length,
+            ...syncPruneMarks(fresh, currentMessages)
+          );
           debugLog.messageArraySummary('merge: result', merged, logCtx(activeSessionId));
           return merged;
         });
@@ -1553,6 +1606,38 @@ export async function POST(req: NextRequest): Promise<Response> {
           );
         }
 
+        autoPruneToolResults = config?.autoPruneToolResults ?? true;
+        contextPruningOffered =
+          !(requestContext.disabledMainTools ?? []).includes(MANAGE_CONTEXT_TOOL) &&
+          mergedTools.some((tool) => tool.function.name === MANAGE_CONTEXT_TOOL);
+        contextPruning = new ContextPruning({
+          messages: () => currentMessages,
+          model: () => model as string,
+          usedTokens: () =>
+            countMessagesTokens(currentMessages, model as string) +
+            countCalibratedTextTokens(JSON.stringify(mergedTools ?? []), model as string),
+          record: recordContextEvent,
+          identity: () => ({
+            sessionId: activeSessionId,
+            requestId,
+            provider: llmRequestContext.provider,
+            windowTokens: effectiveNumCtx,
+          }),
+          onChange: () => {
+            pruneMarksDirty = true;
+            // The provider's count describes the history before the change.
+            lastAuthoritativeTokens = 0;
+          },
+        });
+        requestContext.contextPruning = contextPruning;
+        if (requestContext.subAgent) {
+          // A sub-agent's compaction does not know the session it runs for.
+          requestContext.subAgent.recordContextEvent = (event) => {
+            recordContextEvent({ sessionId: activeSessionId, requestId, ...event });
+          };
+          requestContext.subAgent.autoPruneToolResults = autoPruneToolResults;
+        }
+
         // The verdicts are stashed on per-request closure variables so the
         // adapter's synchronous payload builder can read them, and so a
         // mid-turn model switch can replace them wholesale.
@@ -1803,7 +1888,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             // tool schemas are measured with the CALIBRATED counter for the
             // same reason the history is: the raw count is in tokenizer
             // tokens and the window is in provider tokens.
-            const tokensUsed =
+            let tokensUsed =
               lastAuthoritativeTokens > 0
                 ? lastAuthoritativeTokens
                 : countMessagesTokens(currentMessages, model as string) +
@@ -1845,6 +1930,23 @@ export async function POST(req: NextRequest): Promise<Response> {
             // turn.
             const forcedByProvider = compactionForcedByProvider;
             compactionForcedByProvider = false;
+            // Safety net before compaction: dropping old tool results may be
+            // enough on its own, and costs no model call. Not after a provider
+            // refusal, where our estimate has already proved too low.
+            if (
+              autoPruneToolResults &&
+              !forcedByProvider &&
+              tokensUsed >= compactionTriggerTokens
+            ) {
+              const saved = contextPruning.autoStub(tokensUsed, compactionTriggerTokens);
+              if (saved > 0) {
+                tokensUsed -= saved;
+                const flushResult = await flushSessionState();
+                if (!flushResult.ok) {
+                  throw new Error(`Write failed: ${flushResult.error}`);
+                }
+              }
+            }
             if (
               (forcedByProvider || tokensUsed >= compactionTriggerTokens) &&
               currentMessages.length >= 4 &&
@@ -1941,6 +2043,16 @@ export async function POST(req: NextRequest): Promise<Response> {
                 // Prefixed with SYNTHETIC_NUDGE_MARKER so the compaction
                 // pipeline's latest-user-message anchor never latches onto it.
                 compactionsSinceLastPrompt += 1;
+                compactionsThisRequest += 1;
+                recordContextEvent({
+                  event: 'compaction',
+                  sessionId: activeSessionId,
+                  requestId,
+                  model: model as string,
+                  windowTokens: effectiveNumCtx,
+                  tokensBefore: compactResult.stats.oldTokenCount,
+                  tokensAfter: compactResult.stats.newTokenCount,
+                });
                 const adaptiveDirective = pickCompactionDirective(
                   compactionsSinceLastPrompt,
                   'main'
@@ -2479,6 +2591,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 arguments: toolArgs,
                 toolCallId: tc.id,
               });
+              contextPruning?.noteCall(toolName, toolArgs);
 
               // ── Approval gate for run_command (skipped in YOLO mode) ────
               if (toolName === 'run_command' && !effectiveYolo) {
@@ -3002,6 +3115,15 @@ export async function POST(req: NextRequest): Promise<Response> {
                   compactions: compactionsSinceLastPrompt,
                   toolCalls: toolCallsThisRequest,
                   elapsedMs: Date.now() - budgetRunStartedAt,
+                  // Measured only when the note would show it: it tokenises
+                  // the whole history.
+                  reclaimableTokens:
+                    contextPruningOffered &&
+                    budgetUsedTokens >=
+                      computeCompactionTriggerTokens(effectiveNumCtx) *
+                        BUDGET_NOTE_RECLAIM_FROM_RATIO
+                      ? (contextPruning?.reclaimable() ?? 0)
+                      : 0,
                 })
               );
             }
@@ -3393,6 +3515,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             }
           }
           salvageSteerMessages();
+          recordTurnEnd('completed');
           const flushResult = await flushSessionState();
           if (!flushResult.ok) {
             // Bail out of the outer tool loop; the catch handler
@@ -3446,6 +3569,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           // tool message. A batch that never got that far is discarded with
           // the rest of the unpushed assistant-plus-tools block.
           salvageSteerMessages();
+          recordTurnEnd('aborted');
           if (activeSessionId !== undefined && sessionExists(activeSessionId)) {
             await flushSessionState().catch((err_) => {
               logger.error('chat', 'Abort flush failed', { error: err_ });
@@ -3459,6 +3583,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           return;
         }
 
+        recordTurnEnd('failed');
         const message = await getLlmApiErrorMessage(llmRequestContext, err);
         // Use the actual provider for the log tag — previously this was
         // hard-coded to 'ollama' which silently misattributed every

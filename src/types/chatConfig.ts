@@ -135,6 +135,11 @@ export interface ProviderConfig {
 
 export interface Config {
   /**
+   * The safety net before compaction: remove the oldest large tool results if
+   * that alone makes enough room. Absent means on. `config.json` only.
+   */
+  autoPruneToolResults?: boolean;
+  /**
    * Provider endpoints, each with their own authentication and default
    * model. The UI aggregates models from every provider and the user
    * picks which provider/model to use per turn. The legacy top-level

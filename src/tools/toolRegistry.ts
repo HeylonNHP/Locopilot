@@ -14,8 +14,10 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
+import type { ContextPruning } from '@/services/contextPruningController';
 import type { ChatMessage, LlmRequestContext, ToolDefinition } from '@/services/llm';
 import type { ReasoningEffort } from '@/types/chatConfig';
+import type { ContextEvent } from '@/types/contextPruning';
 
 import { normalizeSkillName, validateSkillName } from '@/app/lib/skillName';
 import {
@@ -160,6 +162,12 @@ export interface RequestContext {
    */
   contextUsage?: () => ContextUsage | undefined;
   /**
+   * The pruning of the CALLER's own history, run by `manage_context`. Set by
+   * whoever owns that history, like `contextUsage`: a sub-agent must never be
+   * handed the parent's.
+   */
+  contextPruning?: ContextPruning | undefined;
+  /**
    * Per-request identity token for working-directory tracking. Created
    * once per HTTP request (or sub-agent run) and threaded through to
    * tools that resolve relative paths via `resolveAgentPath`.
@@ -178,6 +186,10 @@ export interface SubAgentConfig {
   model: string;
   numCtx: number;
   compactionModel: string;
+  /** Where a sub-agent's context-pruning events go; absent = not logged. */
+  recordContextEvent?: (event: ContextEvent) => void;
+  /** `Config.autoPruneToolResults`, inherited from the parent. */
+  autoPruneToolResults?: boolean;
   /**
    * Request context for compaction calls. Normal sub-agent LLM calls
    * continue to use the provider/baseUrl above; this context is only for
@@ -347,6 +359,9 @@ export interface ToolCallArguments {
   location?: string;
   start_page?: number;
   end_page?: number;
+  /** `manage_context`. */
+  action?: string;
+  ids?: string[] | string;
   extract_images?: boolean;
   diagram?: string;
   // MCP tool-call args (Phase 1). The LLM should call the namespaced
@@ -558,6 +573,19 @@ async function runReadPdf(
 // --- Tool command registry ---
 
 export const toolRegistry = new Map<string, IToolCommand>([
+  [
+    'manage_context',
+    {
+      async execute(args, _onProgress, _output, context) {
+        const permErr = checkToolAllowed('manage_context', context);
+        if (permErr) return { content: permErr };
+        if (!context?.contextPruning) {
+          return { content: '[Error: manage_context is not available here.]', isError: true };
+        }
+        return { content: context.contextPruning.execute(args) };
+      },
+    },
+  ],
   [
     'run_command',
     {

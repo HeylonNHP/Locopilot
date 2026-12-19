@@ -17,9 +17,11 @@
 import Database from 'better-sqlite3';
 
 import type { ContextBreakdown } from '@/types/contextBreakdown';
+import type { ContextEvent } from '@/types/contextPruning';
 
 import { debugLog } from '@/app/lib/debugLogger';
 import { DB_PATH } from '@/services/paths';
+import { normalisePruneMark } from '@/services/pruneMark';
 import {
   coherentCompactionPair,
   selectionFromColumns,
@@ -306,6 +308,33 @@ addColumnIfMissing("ALTER TABLE messages ADD COLUMN subagent_traces TEXT NOT NUL
 addColumnIfMissing(
   "ALTER TABLE messages_staging ADD COLUMN subagent_traces TEXT NOT NULL DEFAULT '[]'"
 );
+// What requests leave out of a message (`ChatMessage.pruned`, JSON), or NULL.
+// On BOTH tables, for the same reason as the traces.
+addColumnIfMissing('ALTER TABLE messages ADD COLUMN pruned TEXT');
+addColumnIfMissing('ALTER TABLE messages_staging ADD COLUMN pruned TEXT');
+
+// Effectiveness log of context pruning: numbers and names, never message text.
+// NO foreign key: the rows must outlive a deleted session.
+bootstrapStep('context-events-schema', () => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS context_events (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at    DATETIME NOT NULL DEFAULT (${UPDATED_AT_NOW}),
+        session_id    INTEGER,
+        request_id    TEXT,
+        agent_id      TEXT,
+        event         TEXT    NOT NULL,
+        source        TEXT,
+        model         TEXT,
+        provider      TEXT,
+        window_tokens INTEGER,
+        tokens_before INTEGER,
+        tokens_after  INTEGER,
+        item_count    INTEGER,
+        detail        TEXT
+    );
+  `);
+});
 
 // Legacy `subagent_log` rows become traces on the tool row of their call. Runs
 // once per database (it deletes the rows it moves, so a second run finds none),
@@ -444,7 +473,7 @@ const stmtDeleteMessageRange = db.prepare<[number, number, number | null, number
 );
 
 const stmtLoadMessages = db.prepare<[number]>(
-  'SELECT id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at FROM messages WHERE session_id = ? ORDER BY id ASC'
+  'SELECT id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned FROM messages WHERE session_id = ? ORDER BY id ASC'
 );
 
 // Token counting only needs the fields the counter reads (`countMessageTokensWithEncoder`
@@ -453,7 +482,7 @@ const stmtLoadMessages = db.prepare<[number]>(
 // message; `GET /api/context-breakdown` opens on a click and must not pay
 // that on every popover open.
 const stmtLoadMessagesForCounting = db.prepare<[number]>(
-  'SELECT role, content, thinking, tool_calls, images, tool_call_id FROM messages WHERE session_id = ? ORDER BY id ASC'
+  'SELECT role, content, thinking, tool_calls, images, tool_call_id, pruned FROM messages WHERE session_id = ? ORDER BY id ASC'
 );
 
 // Session search only considers user prompts and assistant replies. Tool
@@ -735,7 +764,7 @@ export function updateSessionMessages(
         "thinking TEXT NOT NULL DEFAULT '', tool_calls TEXT NOT NULL DEFAULT '[]', " +
         "images TEXT NOT NULL DEFAULT '[]', subagent_id TEXT NOT NULL DEFAULT '', " +
         "subagent_traces TEXT NOT NULL DEFAULT '[]', " +
-        "tool_call_id TEXT NOT NULL DEFAULT '', created_at DATETIME)"
+        "tool_call_id TEXT NOT NULL DEFAULT '', created_at DATETIME, pruned TEXT)"
     );
     const stmtDeleteStaging = db.prepare<[number]>(
       'DELETE FROM messages_staging WHERE session_id = ?'
@@ -743,9 +772,9 @@ export function updateSessionMessages(
     stmtDeleteStaging.run(sessionId);
 
     const stmtInsertStaging = db.prepare<
-      [number, string, string, string, string, string, string, string, string, string | null]
+      [number, string, string, string, string, string, string, string, string, string | null, string | null]
     >(
-      'INSERT INTO messages_staging (session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO messages_staging (session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     let persistIndex = 0;
     let persistToolCount = 0;
@@ -808,7 +837,9 @@ export function updateSessionMessages(
         '',
         subagentTraces,
         toolCallId,
-        createdAt
+        createdAt,
+        // The sanitiser has already validated it and dropped an empty one.
+        sanitizedMessage.pruned ? JSON.stringify(sanitizedMessage.pruned) : null
       );
       persistIndex++;
     }
@@ -825,8 +856,8 @@ export function updateSessionMessages(
     // then move staged rows into the real table.
     stmtDeleteMessages.run(sessionId);
     const stmtCopyStaging = db.prepare<[number]>(
-      'INSERT INTO messages (session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at) ' +
-        'SELECT session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at ' +
+      'INSERT INTO messages (session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned) ' +
+        'SELECT session_id, role, content, thinking, tool_calls, images, subagent_id, subagent_traces, tool_call_id, created_at, pruned ' +
         'FROM messages_staging WHERE session_id = ?'
     );
     stmtCopyStaging.run(sessionId);
@@ -880,6 +911,16 @@ function parseSubagentTraces(raw: string | null | undefined): SubagentTrace[] {
   }
 }
 
+/** Parses a `pruned` cell; anything malformed reads as "no mark". */
+function parsePruneMark(raw: string | null | undefined): ChatMessage['pruned'] {
+  if (!raw) return undefined;
+  try {
+    return normalisePruneMark(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Loads and returns the full message history for a session.
  */
@@ -895,6 +936,7 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
     subagent_traces: string;
     tool_call_id: string;
     created_at: string | null;
+    pruned: string | null;
   }[];
 
   let loadToolCount = 0;
@@ -972,6 +1014,10 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
     if (row.created_at && row.role === 'user') {
       msg.createdAt = row.created_at;
     }
+    const pruned = parsePruneMark(row.pruned);
+    if (pruned) {
+      msg.pruned = pruned;
+    }
     if (msg.role === 'tool') {
       // role: 'tool' requires tool_call_id, even when it is an empty string
       msg.tool_call_id = row.tool_call_id;
@@ -1006,7 +1052,7 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
 
 /**
  * The minimal message list for TOKEN COUNTING: role, content, thinking,
- * tool-call arguments and images — the fields `countMessagesTokens` reads
+ * tool-call arguments, images and the prune mark — the fields `countMessagesTokens` reads
  * (`src/services/tokenizer.ts`). Display-only tool rows (an empty
  * `tool_call_id` left by older versions) are dropped exactly as
  * `loadSessionMessages` drops them, so the count matches the list a turn
@@ -1025,6 +1071,7 @@ export function loadSessionMessagesForCounting(sessionId: number): ChatMessage[]
     tool_calls: string;
     images: string;
     tool_call_id: string;
+    pruned: string | null;
   }[];
 
   const messages: ChatMessage[] = [];
@@ -1061,6 +1108,10 @@ export function loadSessionMessagesForCounting(sessionId: number): ChatMessage[]
     }
     if (images.length > 0) {
       message.images = images;
+    }
+    const pruned = parsePruneMark(row.pruned);
+    if (pruned) {
+      message.pruned = pruned;
     }
     messages.push(message);
   }
@@ -1235,5 +1286,43 @@ export function loadRecentFiles(sessionId: number, limit: number): RecentFileRow
       // The logger itself is best-effort.
     }
     return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Context pruning events
+// ---------------------------------------------------------------------------
+
+/**
+ * Appends one row to `context_events`. NEVER throws: it is a measurement, and
+ * must not fail the turn that is being measured.
+ */
+export function recordContextEvent(event: ContextEvent): void {
+  try {
+    db.prepare(
+      'INSERT INTO context_events (session_id, request_id, agent_id, event, source, model, provider, window_tokens, tokens_before, tokens_after, item_count, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      event.sessionId ?? null,
+      event.requestId ?? null,
+      event.agentId ?? null,
+      event.event,
+      event.source ?? null,
+      event.model ?? null,
+      event.provider ?? null,
+      event.windowTokens ?? null,
+      event.tokensBefore ?? null,
+      event.tokensAfter ?? null,
+      event.itemCount ?? null,
+      event.detail ? JSON.stringify(event.detail) : null
+    );
+  } catch (err) {
+    try {
+      debugLog.debug('context-event-not-recorded', {
+        event: event.event,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } catch {
+      // The logger itself is best-effort.
+    }
   }
 }

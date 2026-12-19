@@ -10,6 +10,8 @@
 
 import type { ChatMessage, SubagentTrace } from '@/services/adapters/llmAdapter';
 
+import { isPruneMark } from '@/services/pruneMark';
+
 const ROLES: ReadonlySet<string> = new Set(['system', 'user', 'assistant', 'tool']);
 
 /**
@@ -33,8 +35,7 @@ export function isChatMessage(value: unknown): value is ChatMessage {
   const message = value as Record<string, unknown>;
   if (typeof message.role !== 'string' || !ROLES.has(message.role)) return false;
   if (typeof message.content !== 'string') return false;
-  if (message.subagentTraces !== undefined) {
-    return Array.isArray(message.subagentTraces) && message.subagentTraces.every(isSubagentTrace);
-  }
-  return true;
+  if (message.pruned !== undefined && !isPruneMark(message.pruned)) return false;
+  const traces = message.subagentTraces;
+  return traces === undefined || (Array.isArray(traces) && traces.every(isSubagentTrace));
 }

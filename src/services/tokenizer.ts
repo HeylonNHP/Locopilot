@@ -8,6 +8,7 @@ import { APPROX_CHARS_PER_TOKEN, IMAGE_TOKEN_ESTIMATE } from '@/constants';
 // form everywhere means one instance everywhere.
 import { applyTokenCalibration, type TokenCalibrationClass } from '@/services/tokenCalibration';
 
+import { applyPruning } from './historyPruning';
 import { type ChatMessage } from './llm';
 import { stripSpecialTokens } from './textUtils';
 
@@ -127,7 +128,9 @@ function countTextTokensWithEncoder(text: string, activeEncoder: TiktokenLike): 
   return activeEncoder.encode(cleanedText).length;
 }
 
-function countMessageTokensWithEncoder(message: ChatMessage, activeEncoder: TiktokenLike): number {
+function countMessageTokensWithEncoder(stored: ChatMessage, activeEncoder: TiktokenLike): number {
+  // Counted as it is SENT: every count goes through here.
+  const message = applyPruning(stored);
   let total = 4;
   total += countTextTokensWithEncoder(message.role, activeEncoder);
   total += countTextTokensWithEncoder(message.content ?? '', activeEncoder);

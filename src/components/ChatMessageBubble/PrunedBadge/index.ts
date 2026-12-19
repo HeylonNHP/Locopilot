@@ -1,0 +1,1 @@
+export { PrunedBadge } from './PrunedBadge';

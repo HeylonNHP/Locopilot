@@ -26,6 +26,7 @@ import type {
   ReasoningEffort,
 } from '@/types/chatConfig';
 import type { ContextBreakdown } from '@/types/contextBreakdown';
+import type { PruneMark } from '@/types/contextPruning';
 
 import { positiveInteger, withProviderNumCtx } from '@/app/lib/contextWindow';
 import { randomId } from '@/app/lib/randomId';
@@ -83,6 +84,12 @@ export interface ChatMessage {
   images?: string[];
   /** OpenAI-compatible: identifies which tool call this result answers. */
   tool_call_id?: string;
+  /**
+   * Parts of this saved message the model is no longer sent. The page still
+   * shows everything and badges the bubble; the field is kept when the history
+   * is posted back (`/compact`, `/dump`).
+   */
+  pruned?: PruneMark;
   /**
    * ISO-8601 wall-clock time captured at the moment the user pressed Enter.
    * Set on every user-role message; persisted to the messages.created_at

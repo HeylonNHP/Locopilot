@@ -17,6 +17,12 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-070 — context pruning (`manage_context`): not run with a live model or in a browser
+
+- **Status:** Not verified (2026-12-19). Covered by tests with a scripted provider only.
+- **Claims:** models call the tool usefully without being told to; removing old results does not make them repeat work or lose facts; the badge shows correctly in the page, live and after reload; removing old `thinking` saves real tokens on Ollama (its templates may not replay it at all).
+- **To confirm:** in a running app, ask for a long file-reading task at a small context window, then tell the model to call `manage_context`; check the badge, `/dump`, and a reload. After a week or so of normal use run `node scripts/context-pruning-report.mjs` and look at the share of turns that used the tool, `restore` and `refetch` counts, and compactions with and without pruning. For thinking: send one Ollama request with and without the earlier `thinking` fields and compare `prompt_eval_count`.
+
 ### C-069 — sub-agent compaction summaries written without the task prompt
 
 - **Status:** Not verified (2026-12-19). `applySubAgentCompaction` no longer hands the task prompt to the summariser (CHANGELOG 2026-12-19).

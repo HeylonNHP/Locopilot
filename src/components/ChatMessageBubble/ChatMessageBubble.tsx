@@ -6,6 +6,7 @@ import { type ChatMessage } from '@/app/lib/chatStore';
 
 import { CopyMarkdownButton } from './CopyMarkdownButton';
 import { MarkdownErrorBoundary } from './MarkdownErrorBoundary';
+import { PrunedBadge } from './PrunedBadge';
 import { ReasoningBlock } from './ReasoningBlock';
 import { SystemMessageBubble } from './SystemMessageBubble';
 import { ToolMessageBubble } from './ToolMessageBubble';
@@ -76,8 +77,10 @@ function ChatMessageBubble({ message, onDeletePrompt, canDelete, isDeletingPromp
     setMarkdownMounted(true);
   }, []);
 
+  // A tool-call turn with no text draws nothing of its own, but a removal
+  // mark on it (its arguments) still has to be visible.
   if (isEmptyAssistantPlaceholder) {
-    return null;
+    return message.pruned ? <PrunedBadge mark={message.pruned} /> : null;
   }
 
   switch (message.role) {
@@ -104,6 +107,7 @@ function ChatMessageBubble({ message, onDeletePrompt, canDelete, isDeletingPromp
       return (
         <div className="bubble-ai-wrap">
           <CopyMarkdownButton content={message.content ?? ''} disabled={!hasContent} />
+          {message.pruned && <PrunedBadge mark={message.pruned} />}
           {hasThinking && (
             <ReasoningBlock
               text={message.thinking ?? ''}

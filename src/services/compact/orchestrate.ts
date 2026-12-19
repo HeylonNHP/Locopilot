@@ -11,6 +11,7 @@ import type { RecentFileRow } from '@/services/history';
 import type { ChatMessage } from '@/services/llm';
 
 import { debugLog } from '@/app/lib/debugLogger';
+import { materialisePruning } from '@/services/historyPruning';
 import { pinTokenCalibration, unpinTokenCalibration } from '@/services/tokenCalibration';
 
 import type { CompactionLlmCall, CompactResult } from './types';
@@ -127,7 +128,9 @@ type RecentFilesInput = NonNullable<CompactHistoryOptions['recentFiles']>;
  */
 export async function compactHistory(options: CompactHistoryOptions): Promise<CompactResult> {
   const { messages, recentFiles, ...request } = options;
-  return compactWithPin(request, messages, FIRST_ATTEMPT, recentFiles);
+  // Removed parts are replaced by their stubs first, so the summariser, the
+  // distiller and the preserved window all see the reduced history.
+  return compactWithPin(request, materialisePruning(messages), FIRST_ATTEMPT, recentFiles);
 }
 
 /**

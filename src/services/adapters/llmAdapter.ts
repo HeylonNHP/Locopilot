@@ -1,5 +1,6 @@
 import type { ToolCallArguments } from '@/tools/tools';
 import type { LlmProvider, ReasoningEffort } from '@/types/chatConfig';
+import type { PruneMark } from '@/types/contextPruning';
 
 /**
  * Per-request LLM context. Threaded through every LLM call so concurrent
@@ -101,6 +102,13 @@ export interface ChatMessage {
    * to the database, and is dropped by every compaction.
    */
   budgetNote?: string;
+  /**
+   * Parts of this message that are left out of requests and token counts,
+   * because the model or the automatic safety net removed them
+   * (`services/historyPruning.ts`). Saved with the message; the fields
+   * themselves are never changed. Never sent to a model.
+   */
+  pruned?: PruneMark;
   /**
    * ISO-8601 timestamp captured at the moment the user pressed Enter.
    * Persisted in the messages table for every user-role row. Used by the

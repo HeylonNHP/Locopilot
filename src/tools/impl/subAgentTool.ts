@@ -70,7 +70,12 @@ export const subAgentToolSchema: ToolSchema = {
 };
 
 import { MAX_COMPACTION_FAILURES_PER_TURN, TPS_STATUS_MIN_INTERVAL_MS } from '@/constants';
-import { attachBudgetNote, formatBudgetNote, stripBudgetNotes } from '@/services/budgetNote';
+import {
+  attachBudgetNote,
+  BUDGET_NOTE_RECLAIM_FROM_RATIO,
+  formatBudgetNote,
+  stripBudgetNotes,
+} from '@/services/budgetNote';
 import { recordDiscoveredCap } from '@/services/capResolver';
 import {
   compactHistory,
@@ -80,12 +85,14 @@ import {
   SYNTHETIC_NUDGE_MARKER,
 } from '@/services/compact';
 import { findLatestUserMessageIndex } from '@/services/compact/split';
+import { ContextPruning } from '@/services/contextPruningController';
 import {
   buildEmptyResponseRecoveryNudge,
   EmptyResponseRecoveryTracker,
   hasMeaningfulAssistantContent,
   MAX_EMPTY_RESPONSE_RECOVERY_ATTEMPTS,
 } from '@/services/emptyResponseRecovery';
+import { MANAGE_CONTEXT_TOOL } from '@/services/historyPruning';
 import {
   buildLlmRequestContext,
   type ChatMessage,
@@ -754,6 +761,14 @@ async function autoCompactSubAgentIfNeeded(
     const newTokenCount = countInput(nextMessages);
     assertSubAgentHistoryShrank(tokensUsed, newTokenCount);
     messages.splice(0, messages.length, ...nextMessages);
+    config.recordContextEvent?.({
+      event: 'compaction',
+      agentId,
+      model: config.model,
+      windowTokens: config.numCtx,
+      tokensBefore: tokensUsed,
+      tokensAfter: newTokenCount,
+    });
 
     if (newTokenCount > config.numCtx) {
       agentOutput.notice(
@@ -1315,6 +1330,23 @@ async function runSingleAgent(
   const schemaTokens = createToolSchemaTokenCounter(tools);
   const countInput = (msgs: ChatMessage[]): number =>
     countRequestInputTokens(msgs, config.model, schemaTokens);
+  // This agent's own pruning, over its own history. It replaces whatever the
+  // parent's context carries, which would edit the PARENT's history.
+  const offersPruning = tools.some((tool) => tool.function.name === MANAGE_CONTEXT_TOOL);
+  const contextPruning = new ContextPruning({
+    messages: () => messages,
+    model: () => config.model,
+    usedTokens: () => countInput(messages),
+    record: (event) => config.recordContextEvent?.(event),
+    identity: () => ({
+      sessionId: context?.sessionId,
+      requestId: context?.requestId,
+      agentId: agent.id,
+      provider: config.provider,
+      windowTokens: config.numCtx,
+    }),
+  });
+  agentContext.contextPruning = contextPruning;
 
   // Phase 3.4: per-sub-agent MCP approval ledger. Seeded from the
   // sub-agent config's `mcpApprovals` (the chat route copies the
@@ -1403,6 +1435,14 @@ async function runSingleAgent(
       await config.applySteerMessages?.(messages, agent.id);
       // The user may be asking for something to be checked again.
       if (messages.length > messagesBeforeSteer) repeatCalls.reset();
+      // Safety net before compaction (see the chat route).
+      if ((config.autoPruneToolResults ?? true) && config.numCtx > 0) {
+        const trigger = computeCompactionTriggerTokens(config.numCtx);
+        const used = countInput(messages);
+        if (used >= trigger && contextPruning.autoStub(used, trigger) > 0) {
+          repeatCalls.reset(); // reading it again is now allowed
+        }
+      }
       // After SUBAGENT_MAX_COMPACTION_FAILURES failures in a row the agent stops
       // trying: the trigger stays reached, so each iteration would pay for the
       // same failing request again. The streak is reset by any success.
@@ -1902,6 +1942,7 @@ async function runSingleAgent(
         const callOutput = makeAgentSink(output, agent.id, { nestedCallId: cardKey });
 
         let toolResult: ToolCallResult;
+        contextPruning.noteCall(toolCall.function.name, toolCall.function.arguments);
         if (repeatCalls.refuses(toolCall.function.name, toolCall.function.arguments)) {
           // The model is repeating an identical tool call. We must still emit a
           // tool response for this tool_call_id to keep the OpenAI message ordering
@@ -1991,6 +2032,12 @@ async function runSingleAgent(
             compactions: subAgentCompactions,
             toolCalls: subAgentToolCalls,
             elapsedMs: Date.now() - agentStartedAt,
+            reclaimableTokens:
+              offersPruning &&
+              usedAfterTurn >=
+                computeCompactionTriggerTokens(config.numCtx) * BUDGET_NOTE_RECLAIM_FROM_RATIO
+                ? contextPruning.reclaimable()
+                : 0,
           })
         );
       }

@@ -8,6 +8,7 @@
  */
 import type { ChatMessage, SubagentTrace, ToolCall } from './adapters/llmAdapter';
 
+import { normalisePruneMark } from './pruneMark';
 import { mapStepText, normaliseSubagentSteps } from './subagentSteps';
 
 const SPECIAL_LLM_TOKENS = [
@@ -87,6 +88,11 @@ export function sanitizeChatMessage(
 
   if (message.images?.length) {
     sanitizedMessage.images = [...message.images];
+  }
+
+  const pruned = normalisePruneMark(message.pruned);
+  if (pruned) {
+    sanitizedMessage.pruned = pruned;
   }
 
   if (message.tool_call_id !== undefined) {

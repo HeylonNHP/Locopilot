@@ -5,7 +5,8 @@
  * WHY. A model with a 500k window has no sense of how much of it a long run
  * has used, or how many times its history has been compacted. The note states
  * those facts and nothing else: it is not an instruction, and it never asks
- * the model to be brief. It is advice-free information; the hard ceilings live
+ * the model to be brief. It also states how much `manage_context` could free
+ * (the owner's choice, as the prompt for the model to use that tool). It is advice-free information; the hard ceilings live
  * elsewhere.
  *
  * HOW IT TRAVELS. The note is a LLM-only field (`ChatMessage.budgetNote`) on
@@ -41,7 +42,14 @@ export interface BudgetNoteInput {
   toolCalls: number;
   /** Milliseconds since the run started. */
   elapsedMs: number;
+  /** Tokens `manage_context` could free, when the model has that tool. */
+  reclaimableTokens?: number;
 }
+
+/** The reclaimable figure appears from this share of the trigger ... */
+export const BUDGET_NOTE_RECLAIM_FROM_RATIO = 0.4;
+/** ... and only when there is at least this much to free. */
+export const BUDGET_NOTE_MIN_RECLAIM_TOKENS = 2000;
 
 /** `212,000` tokens as `~212k`; small values to the nearest hundred. */
 export function formatApproxTokens(tokens: number): string {
@@ -84,6 +92,13 @@ export function formatBudgetNote(input: BudgetNoteInput): string | null {
     `tool calls: ${Math.max(0, toolCalls)}`,
     `elapsed: ${formatElapsed(elapsedMs)}`,
   ];
+  const { reclaimableTokens = 0 } = input;
+  if (
+    reclaimableTokens >= BUDGET_NOTE_MIN_RECLAIM_TOKENS &&
+    usedTokens >= triggerTokens * BUDGET_NOTE_RECLAIM_FROM_RATIO
+  ) {
+    parts.push(`removable with manage_context: ${formatApproxTokens(reclaimableTokens)}`);
+  }
   let note = `[Budget: ${parts.join(' · ')}`;
   if (remaining > 0 && remaining / triggerTokens <= BUDGET_NOTE_LOW_ROOM_RATIO) {
     note += ` · under ${Math.round(BUDGET_NOTE_LOW_ROOM_RATIO * 100)}% of the room before compaction remains`;

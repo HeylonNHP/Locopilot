@@ -2,6 +2,7 @@
 import React from 'react';
 
 import { type ChatMessage } from '@/app/lib/chatStore';
+import { PrunedBadge } from '@/components/ChatMessageBubble/PrunedBadge';
 import { SubagentTraceBubble } from '@/components/ChatMessageBubble/SubagentTraceBubble';
 
 import './ToolMessageBubble.scss';
@@ -37,6 +38,7 @@ export function ToolMessageBubble({ message }: Props) {
       <div className="bubble-tool">
         <div className="bubble-tool-content">{message.content}</div>
       </div>
+      {message.pruned && <PrunedBadge mark={message.pruned} />}
     </div>
   );
   if (traces.length === 0) {
