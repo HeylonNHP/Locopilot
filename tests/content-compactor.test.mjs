@@ -11,7 +11,11 @@
 import { describe, expect, test } from '@jest/globals';
 
 import { WEB_COMPACTION_REQUEST_TIMEOUT_MS } from '../src/constants.ts';
-import { buildTruncationNote, ContentCompactor } from '../src/tools/impl/contentCompactor.ts';
+import {
+  buildTruncationNote,
+  ContentCompactor,
+  hitOutputLimit,
+} from '../src/tools/impl/contentCompactor.ts';
 import { ConcurrencyLimiter } from '../src/util/concurrencyLimiter.ts';
 
 const LIMIT = 200;
@@ -64,6 +68,7 @@ function compactor(streamChat, overrides = {}) {
     retryPolicy: FAST_RETRY,
     sleep: async () => false,
     limiter: new ConcurrencyLimiter(4),
+    logDiagnostic: () => {},
     ...overrides,
   });
 }
@@ -313,5 +318,48 @@ describe('compact: the shared request cap', () => {
     );
     expect(peak).toBe(2);
     expect(results.every((r) => r.outcome === 'compacted')).toBe(true);
+  });
+});
+
+describe('hitOutputLimit', () => {
+  test.each([
+    ['the provider says length', 'length', 10, 100, true],
+    ['llama.cpp: says stop but used every token', 'stop', 100, 100, true],
+    ['stopped on its own', 'stop', 99, 100, false],
+    ['nothing reported', undefined, undefined, 100, false],
+  ])('%s', (_name, reason, used, cap, expected) => {
+    expect(hitOutputLimit(reason, used, cap)).toBe(expected);
+  });
+});
+
+describe('compact: the diagnostic record', () => {
+  test('one record per request, with sizes and the stop reason but no text', async () => {
+    const records = [];
+    const { streamChat } = scripted([
+      failing(statusError(429)),
+      async function* cut() {
+        yield { message: { role: 'assistant', content: SUMMARY }, done: false };
+        yield { message: { content: '' }, done: true, done_reason: 'length', eval_count: 7 };
+      },
+    ]);
+    await compactor(streamChat, { logDiagnostic: (entry) => records.push(entry) }).compact(PAGE);
+
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ result: 'error', requestAttempt: 1, outputChars: 0 });
+    expect(records[1]).toMatchObject({
+      phase: 'web_compaction_attempt',
+      model: 'test-model',
+      provider: 'ollama',
+      result: 'ok',
+      attempt: 1,
+      requestAttempt: 2,
+      sourceChars: PAGE.length,
+      hardLimitChars: LIMIT,
+      outputChars: SUMMARY.length,
+      outputTokens: 7,
+      doneReason: 'length',
+      hitOutputLimit: true,
+    });
+    expect(JSON.stringify(records)).not.toContain(SUMMARY);
   });
 });

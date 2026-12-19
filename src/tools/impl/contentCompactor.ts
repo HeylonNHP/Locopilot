@@ -9,6 +9,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { debugLog } from '@/app/lib/debugLogger';
 import {
   APPROX_CHARS_PER_TOKEN,
   WEB_COMPACTION_MAX_CONCURRENT_REQUESTS,
@@ -280,6 +281,36 @@ export function annotateCompactedText(result: CompactionResult): string {
   }
 }
 
+/**
+ * Whether the output limit cut a reply. The stop reason alone is not enough:
+ * llama.cpp's Responses endpoint reports `completed` for a reply it cut, and
+ * only the output token count shows it (measured, CONFIRMATIONS C-074).
+ */
+export function hitOutputLimit(
+  doneReason: string | undefined,
+  outputTokens: number | undefined,
+  maxOutputTokens: number
+): boolean {
+  return doneReason === 'length' || (outputTokens !== undefined && outputTokens >= maxOutputTokens);
+}
+
+/** What one request attempt was asked for, for its diagnostic record. */
+interface CompactionAttemptInfo {
+  attempt: number;
+  /** The text this attempt was given: the page, or the previous summary. */
+  sourceChars: number;
+  targetChars: number;
+  hardLimitChars: number;
+}
+
+/** What the stream of one request produced; filled in as it arrives. */
+interface CompactionStreamStats {
+  outputChars: number;
+  thinkingChars: number;
+  doneReason?: string | undefined;
+  outputTokens?: number | undefined;
+}
+
 /** A compaction request that ran past `WEB_COMPACTION_REQUEST_TIMEOUT_MS`. */
 class CompactionTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -307,6 +338,8 @@ export interface ContentCompactorOptions {
   retryPolicy?: TransientRetryPolicy;
   /** Replaceable for tests; defaults to `WEB_COMPACTION_REQUEST_TIMEOUT_MS`. */
   requestTimeoutMs?: number;
+  /** Replaceable for tests; defaults to the debug log. */
+  logDiagnostic?: typeof debugLog.diagnostic;
   /** Replaceable for tests; resolves true when the sleep was cut short by an abort. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<boolean>;
 }
@@ -319,6 +352,7 @@ export class ContentCompactor {
   private readonly retryPolicy: TransientRetryPolicy;
   private readonly requestTimeoutMs: number;
   private readonly sleep: ContentCompactorOptions['sleep'];
+  private readonly logDiagnostic: typeof debugLog.diagnostic;
   private debugLines: string[] = [];
 
   constructor(options: ContentCompactorOptions) {
@@ -335,6 +369,7 @@ export class ContentCompactor {
         ? { ...DEFAULT_RETRY_POLICY, maxAttempts: 1 }
         : DEFAULT_RETRY_POLICY);
     this.sleep = options.sleep;
+    this.logDiagnostic = options.logDiagnostic ?? ((entry) => debugLog.diagnostic(entry));
   }
 
   /**
@@ -472,9 +507,19 @@ export class ContentCompactor {
     // The slot is taken per REQUEST attempt and given back during a retry's
     // backoff sleep, so a rate-limited provider is not kept saturated by
     // requests that are only waiting.
+    const info: CompactionAttemptInfo = {
+      attempt,
+      sourceChars: content.length,
+      targetChars: effectiveCharLimit,
+      hardLimitChars: charLimit,
+    };
+
     return await retryOnTransientError(
       (retryAttempt) =>
-        this.limiter.run(() => this.requestWithDeadline(params, signal, retryAttempt), signal),
+        this.limiter.run(
+          () => this.requestWithDeadline(params, signal, retryAttempt, info),
+          signal
+        ),
       {
         ...this.retryPolicy,
         signal,
@@ -496,7 +541,8 @@ export class ContentCompactor {
   private async requestWithDeadline(
     params: StreamChatParams,
     signal: AbortSignal | undefined,
-    retryAttempt: number
+    retryAttempt: number,
+    info: CompactionAttemptInfo
   ): Promise<string> {
     if (retryAttempt > 1) {
       this.recordDebugLine(`Web content compaction: request attempt ${retryAttempt}.`);
@@ -507,19 +553,61 @@ export class ContentCompactor {
       timeoutMs: this.requestTimeoutMs,
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     };
+    const startedAt = Date.now();
+    const stats: CompactionStreamStats = { outputChars: 0, thinkingChars: 0 };
+    let result: 'ok' | 'timeout' | 'error' | 'aborted' = 'ok';
+    let failure: unknown;
     try {
-      const text = await this.runCompactionStream(requestParams);
+      const text = await this.runCompactionStream(requestParams, stats);
       if (deadline.aborted && !signal?.aborted)
         throw new CompactionTimeoutError(this.requestTimeoutMs);
+      stats.outputChars = text.length;
       return text;
     } catch (err) {
-      if (deadline.aborted && !signal?.aborted)
-        throw new CompactionTimeoutError(this.requestTimeoutMs);
-      throw err;
+      const timedOut = deadline.aborted && !signal?.aborted;
+      result = signal?.aborted ? 'aborted' : timedOut ? 'timeout' : 'error';
+      failure = timedOut ? new CompactionTimeoutError(this.requestTimeoutMs) : err;
+      throw failure;
+    } finally {
+      this.recordAttempt(params, info, stats, {
+        requestAttempt: retryAttempt,
+        elapsedMs: Date.now() - startedAt,
+        result,
+        error: failure,
+      });
     }
   }
 
-  private async runCompactionStream(params: StreamChatParams): Promise<string> {
+  /**
+   * One debug-log record per request: sizes, the stop reason and the time
+   * taken, never any text. It is the only lasting record of a main-chat
+   * summary.
+   */
+  private recordAttempt(
+    params: StreamChatParams,
+    info: CompactionAttemptInfo,
+    stats: CompactionStreamStats,
+    outcome: { requestAttempt: number; elapsedMs: number; result: string; error: unknown }
+  ): void {
+    const maxOutputTokens = params.maxOutputTokens ?? 0;
+    this.logDiagnostic({
+      layer: 'web',
+      phase: 'web_compaction_attempt',
+      model: params.model,
+      provider: this.llmRequestContext.provider,
+      baseUrl: this.llmRequestContext.baseUrl,
+      ...info,
+      ...stats,
+      maxOutputTokens,
+      hitOutputLimit: hitOutputLimit(stats.doneReason, stats.outputTokens, maxOutputTokens),
+      ...outcome,
+    });
+  }
+
+  private async runCompactionStream(
+    params: StreamChatParams,
+    stats: CompactionStreamStats
+  ): Promise<string> {
     let compactedText = '';
     let reasoningText = '';
     let chunkCount = 0;
@@ -533,6 +621,10 @@ export class ContentCompactor {
       const thinking = chunk.message?.thinking ?? '';
       const content = chunk.message?.content ?? '';
       const toolCalls = chunk.message?.tool_calls;
+      stats.thinkingChars += thinking.length;
+      stats.outputChars += content.length;
+      stats.doneReason = chunk.done_reason ?? stats.doneReason;
+      stats.outputTokens = chunk.eval_count ?? stats.outputTokens;
       lastChunkDebug = JSON.stringify({
         hasContent: content.length > 0,
         contentLen: content.length,

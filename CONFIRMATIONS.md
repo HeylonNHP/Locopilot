@@ -17,6 +17,14 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-074 — web page summaries cut off by the output token limit are still accepted
+
+**Found 2026-12-19** (production database, sub-agent traces): of 1,028 saved web summaries matched to their `maxOutputTokens`, about 92% of those at or above 95% of the limit (cl100k count) end without closing punctuation, against about 26% of those below 85%. `ContentCompactor` sizes `numPredict` from the page's characters per token with 5% spare and accepts a cut reply as `compacted`. Reproduced live the same day: `qwen/qwen4-35b-a3b` on OpenRouter stopped at 490 of 490 tokens (952 characters, limit 2,000) and was accepted.
+
+**Phase 1 done** (detection and logging only; what providers send is under Confirmed). **Pending:** size the cap from the hard limit, and never accept a reply with `hitOutputLimit`.
+
+**Not verified:** what NVIDIA sends (403 for `qwen/qwen4-35b-a3b`, 404 for `minimaxai/minimax-m3.1-flash`), and a local Ollama runner. **To confirm:** stream a request capped at 16 tokens to a model the account can use; record the final event, stop reason and output token count.
+
 ### C-073 — messages with no database id may still be saved twice after a retry or `/compact`
 
 - **Claim (inferred from the code, 2026-12-19; not run):** `mergeClientMessages` (`src/services/clientMessageMerge.ts`) appends every id-less client message past the common prefix. A Retry replays a body holding the user message the failed attempt already saved (duplicated if a compaction rewrote the history in between), and the page's copy of a `/compact` summary has a temporary id until the next reload.
@@ -860,6 +868,7 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Confirmed
 
+- **What a provider sends for a reply cut by the output limit (2026-12-19, live, cap 16 tokens, streamed; C-074).** llama.cpp `/v1/responses` (`Qwen4-35B-A3B-UD-Q4_K_M`): `response.completed`, status `completed`, `usage.output_tokens` 16, so ONLY the token count shows the cut. OpenRouter (`openrouter/free`, `qwen/qwen4-35b-a3b`): `response.incomplete`, reason `max_output_tokens`, 16 tokens. Ollama Cloud (`minimax-m3.1-flash`, `deepseek-v4.1-flash:1214`): `done_reason: "length"`, `eval_count` 16.
 - **C-059B — The streamed-chunk label rule dropped ordinary words (2026-12-14; fixed).**
   - Evidence: a local Ollama model (`qwen3:0.6b`, nothing left the machine), asked to repeat "I thought the final analysis and commentary were fine.", streamed one word per chunk: `["I"," thought"," the"," final"," analysis"," and"," commentary"," were"," fine","."]`. The per-chunk rule (`sanitizeAssistantTextFragment`) blanked four of them, giving "I the and were fine."
   - The main route builds the saved reply from the cleaned chunks, so the words were lost from the database too.

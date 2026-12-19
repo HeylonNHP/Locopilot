@@ -1,3 +1,7 @@
+- 2026-12-19: a cut model reply is now detected and recorded (web summaries, Phase 1)
+  - The OpenAI-compatible adapter handles `response.incomplete` and `response.failed` (it ignored both: no stop reason, no token counts). A reply cut by the output limit reports `done_reason: "length"` in both paths (was `max_output_tokens` when not streamed), so the main chat now sends its `truncated` status for these, and keeps their token counts.
+  - `ContentCompactor` writes one `web_compaction_attempt` debug-log record per request: model, provider, sizes, `maxOutputTokens`, tokens used, stop reason, `hitOutputLimit`, time and result. No page text. `hitOutputLimit` also compares tokens used with the cap, because llama.cpp says `completed` for a cut reply.
+  - Summaries themselves are unchanged: a cut one is still accepted (CONFIRMATIONS C-074).
 - 2026-12-19: six bugs from a code audit
   - `patch_file` refuses a file that is not valid UTF-8 (it used to rewrite every invalid byte as U+FFFD).
   - Stop no longer cancels a write in progress (`write_file`, `patch_file`): it left the file empty or cut short. It takes effect before the write starts (`src/tools/stopBeforeWriting.ts`). A crash or kill during a write can still truncate.

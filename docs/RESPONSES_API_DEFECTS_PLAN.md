@@ -3,6 +3,12 @@
 Status: **proposed** (2026-11-24). Branch: `dev`. No source file has been
 changed by this document.
 
+Update 2026-12-19: parts of A1 and A2 are done. `response.failed` and
+`response.incomplete` now set the stop reason and token counts, and
+`max_output_tokens` is reported as `length`. Still open: a failed response is
+reported as `error`, not raised; the `error` event is unhandled; and the chat
+route still drops `content_filter` and `error`.
+
 Companion to `docs/OPENAI_CHAT_COMPLETIONS_PLAN.md`, which plans the
 **`/v1/chat/completions`** endpoint. This document is about the endpoint
 Locopilot already uses: **`/v1/responses`**.

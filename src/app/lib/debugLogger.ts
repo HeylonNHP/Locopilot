@@ -97,6 +97,7 @@ export interface ToolTraceEntry {
 }
 
 export type DiagnosticPhase =
+  | 'web_compaction_attempt'
   | 'request_start'
   | 'model_request_start'
   | 'model_wait'
@@ -134,7 +135,7 @@ export type DiagnosticPhase =
   | 'oauth_error';
 
 export interface DiagnosticTraceEntry {
-  layer: 'route' | 'subagent' | 'adapter' | 'mcp' | 'compact';
+  layer: 'route' | 'subagent' | 'adapter' | 'mcp' | 'compact' | 'web';
   phase: DiagnosticPhase;
   requestId?: string | undefined;
   sessionId?: number | undefined;

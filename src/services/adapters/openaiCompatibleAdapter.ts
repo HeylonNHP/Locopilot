@@ -564,22 +564,7 @@ function toChatApiResponse(response: Response): ChatApiResponse {
     }
   }
 
-  // Determine done_reason from response status / incomplete_details.
-  let doneReason: string | undefined;
-  switch (response.status) {
-    case 'failed': {
-      doneReason = 'error';
-      break;
-    }
-    case 'incomplete': {
-      doneReason = response.incomplete_details?.reason || 'length';
-      break;
-    }
-    case 'completed': {
-      doneReason = 'stop';
-      break;
-    }
-  }
+  const doneReason = doneReasonOf(response);
 
   return {
     model: response.model,
@@ -687,6 +672,29 @@ export function finalizeToolCalls(
   }
 
   return calls.length > 0 ? (calls as unknown as [ToolCall, ...ToolCall[]]) : undefined;
+}
+
+/**
+ * A response's status as the `done_reason` the app reads, which is Ollama's
+ * vocabulary: a reply cut by the output limit is `length` (the Responses API
+ * calls it `max_output_tokens`). Another incomplete reason is passed through.
+ */
+function doneReasonOf(response: Response): string | undefined {
+  switch (response.status) {
+    case 'completed': {
+      return 'stop';
+    }
+    case 'incomplete': {
+      const reason = response.incomplete_details?.reason;
+      return !reason || reason === 'max_output_tokens' ? 'length' : reason;
+    }
+    case 'failed': {
+      return 'error';
+    }
+    default: {
+      return undefined;
+    }
+  }
 }
 
 /**
@@ -825,7 +833,11 @@ async function* streamResponseEvents(
         break;
       }
 
-      case 'response.completed': {
+      // All three end the stream with the final response. A reply cut by the
+      // output limit arrives as `response.incomplete`, not `.completed`.
+      case 'response.completed':
+      case 'response.incomplete':
+      case 'response.failed': {
         const completedEvent = event as { response: Response };
         finalResponse = completedEvent.response;
         break;
@@ -892,15 +904,7 @@ async function* streamResponseEvents(
   // it in that case would silently lose every tool call the model already
   // produced, plus the terminal done signal the route needs to finalize.
   const toolCalls = finalizeToolCalls(toolCallAccumulator, diagnostic);
-  const doneReason = finalResponse
-    ? finalResponse.status === 'completed'
-      ? 'stop'
-      : finalResponse.status === 'incomplete'
-        ? finalResponse.incomplete_details?.reason || 'length'
-        : finalResponse.status === 'failed'
-          ? 'error'
-          : undefined
-    : undefined;
+  const doneReason = finalResponse ? doneReasonOf(finalResponse) : undefined;
 
   yield {
     model: finalResponse?.model ?? '',
