@@ -56,7 +56,7 @@ export interface NewSubagentRun {
 }
 
 export interface PruneOptions {
-  /** Finished runs not touched for this long are deleted. */
+  /** Runs not touched for this long are deleted (a crashed `running` one included). */
   maxAgeMs: number;
   /** Each session keeps at most this many finished runs (the newest). */
   maxPerSession: number;
@@ -71,7 +71,7 @@ export interface SubagentRunStore {
   /** The run, only if it belongs to `sessionId`; otherwise null. */
   get(handle: string, sessionId: number): SubagentRunRecord | null;
   listForSession(sessionId: number): SubagentRunSummary[];
-  /** Deletes finished runs by age and per-session count. Returns rows deleted. */
+  /** Deletes runs by age, and finished runs beyond the per-session cap. Returns rows deleted. */
   prune(options?: Partial<PruneOptions>): number;
 }
 
@@ -191,9 +191,9 @@ export function createSubagentRunStore(
             json_array_length(messages_json) AS message_count
        FROM subagent_runs WHERE session_id = ? ORDER BY updated_at DESC, handle ASC`
   );
-  const deleteOld = db.prepare(
-    "DELETE FROM subagent_runs WHERE status != 'running' AND updated_at < ?"
-  );
+  // Age applies to a `running` row too: one left behind by a crash would
+  // otherwise stay forever. The per-session cap below spares running rows.
+  const deleteOld = db.prepare('DELETE FROM subagent_runs WHERE updated_at < ?');
   const deleteOverCap = db.prepare(
     `DELETE FROM subagent_runs
       WHERE status != 'running'

@@ -98,8 +98,8 @@ describe('lifecycle', () => {
       return handle;
     };
     const old = make('stopped');
-    const running = store.create({ sessionId: 1, parentToolCallId: '', agentId: 'live' });
     clock += 40 * DAY;
+    const running = store.create({ sessionId: 1, parentToolCallId: '', agentId: 'live' });
     const newer = [make('failed'), make('completed'), make('stopped')];
     clock += 1;
 

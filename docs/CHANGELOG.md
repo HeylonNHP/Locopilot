@@ -1,3 +1,9 @@
+- 2026-12-20: sub-agent runs are saved as they work (resume feature, phase 2)
+  - Each `run_subagents` agent in a conversation gets a saved run (`subagent_runs`) with a handle. Its real message history is saved at start, after every tool-call turn, after its final reply and after a compaction (`saveCheckpoint` in `runSingleAgent`); the run ends as `completed`, `stopped` or `failed` (with the reason). A save that fails is logged and never affects the agent.
+  - A stopped or failed agent's notice now ends with `Saved run: sa_…`. Nothing can resume it yet (phase 3), so the notice does not name a tool.
+  - Needs a conversation: a call with no `sessionId` saves nothing. The route passes the call's id to the tool (`RequestContext.toolCallId`, set for `run_subagents` only), stored as the run's `parent_tool_call_id`.
+  - Pruning now also deletes a run left `running` by a crash once it is older than 30 days; the per-conversation cap still spares running rows.
+  - Not saved: the extra bookkeeping a resumed agent will rebuild (repeat-call guard, counters, MCP approvals). Tests: `tests/subagent-run-checkpoints.test.mjs`.
 - 2026-12-20: saved sub-agent runs, storage only (resume feature, phase 1)
   - New table `subagent_runs` (`src/services/subagentRuns/store.ts`, created at startup in `history.ts`, cascades when a conversation is deleted) and `getSubagentRunStore()`. A run has a server-made handle (`sa_` + 12 hex), status (`running`/`stopped`/`failed`/`completed`), turn, working directory, compaction count and its real message history. Handles are readable only from their own conversation.
   - Snapshots drop image data (replaced by a note in the text), `budgetNote` and UI traces; prune marks are kept, so a resumed agent will not see images it was shown before. Finished runs are pruned after 30 days and beyond 50 per conversation (once, when the store is first used).

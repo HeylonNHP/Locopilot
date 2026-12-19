@@ -141,6 +141,8 @@ export interface RequestContext {
   requestId?: string;
   /** Owning chat session ID used for diagnostic correlation. */
   sessionId?: number;
+  /** The provider's id of the tool call being run, set for `run_subagents` (saved runs record it). */
+  toolCallId?: string;
   /** Model name for the current request (top-level, used by tools like read_pdf even outside sub-agents) */
   model?: string;
   /** Context window size for the current request (top-level, used by tools like read_pdf even outside sub-agents) */

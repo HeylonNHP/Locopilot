@@ -69,6 +69,8 @@ export const subAgentToolSchema: ToolSchema = {
   },
 };
 
+import type { SubagentRunStore } from '@/services/subagentRuns/store';
+
 import {
   MAX_COMPACTION_FAILURES_PER_TURN,
   MAX_IDENTICAL_FAILED_ATTEMPTS,
@@ -117,6 +119,7 @@ import {
 import { abortableSleep, isRetryableError, retryableErrorStatus } from '@/services/retryable';
 import { isSpecialTokenStrippingEnabled } from '@/services/specialTokenSetting';
 import { subAgentContextUsage } from '@/services/subagentContextUsage';
+import { type AgentCheckpoint, openAgentCheckpoint } from '@/services/subagentRuns/checkpoint';
 import { maybeStripSpecialTokens, sanitizeChatMessage } from '@/services/textUtils';
 import { countMessagesTokens } from '@/services/tokenizer';
 import { LiveThroughputMeter } from '@/services/tokenThroughput';
@@ -200,6 +203,8 @@ interface CompletedSubAgent {
    * must not read as a conclusion, for the parent or for sibling agents.
    */
   stopped?: boolean;
+  /** The saved run (`subagent_runs`) this agent's history was kept under, if any. */
+  handle?: string | undefined;
 }
 
 // What is always true after a compaction. The instruction that follows it
@@ -965,10 +970,10 @@ export function formatCombinedResults(
  */
 function renderAgentContent(result: CompletedSubAgent): string {
   if (result.stopped) {
-    return formatAgentStopped(result.id);
+    return withSavedRunNote(formatAgentStopped(result.id), result.handle);
   }
   if (result.failure) {
-    return formatAgentFailure(result.id, result.failure);
+    return withSavedRunNote(formatAgentFailure(result.id, result.failure), result.handle);
   }
   const trimmed = result.content.trim();
   if (trimmed.length > 0) {
@@ -987,6 +992,11 @@ function renderAgentContent(result: CompletedSubAgent): string {
  * Exported alongside `formatCombinedResults` for the network-free sub-agent
  * failure-reporting regression checks.
  */
+/** Appends the saved run's handle to a stopped or failed agent's notice. */
+function withSavedRunNote(notice: string, handle: string | undefined): string {
+  return handle ? `${notice}\nSaved run: ${handle}` : notice;
+}
+
 export function formatAgentStopped(id: string): string {
   return (
     `[Sub-agent "${id}" was STOPPED by the user before it finished. ` +
@@ -1293,7 +1303,8 @@ async function runSingleAgent(
   context?: RequestContext,
   signal?: AbortSignal,
   skillSummary?: string,
-  priorResults?: CompletedSubAgent[]
+  priorResults?: CompletedSubAgent[],
+  checkpoint?: AgentCheckpoint | null
 ): Promise<string> {
   // The agent's model-call number. EVERY iteration of the loop below gets a
   // new one, a re-issued (retried) turn included, so a failed attempt is named
@@ -1422,6 +1433,16 @@ async function runSingleAgent(
   // this agent's history. Distinct from `subAgentCompactions`, which counts
   // *every* compaction (that one feeds the post-compaction notice text).
   let contextLimitCompactions = 0;
+  // Saves the history at the points where it is valid to send to a model again
+  // (see `src/services/subagentRuns/store.ts`). Never throws.
+  const saveCheckpoint = (): void =>
+    checkpoint?.save({
+      messages,
+      turn,
+      workingDirectory: getAgentWorkingDirectory(agentScope),
+      compactionCount: subAgentCompactions + contextLimitCompactions,
+    });
+  saveCheckpoint();
   // Compactions that failed in a row (reset by a success); see
   // SUBAGENT_MAX_COMPACTION_FAILURES.
   let compactionFailureStreak = 0;
@@ -1504,6 +1525,7 @@ async function runSingleAgent(
         subAgentCompactions += 1;
         repeatCalls.reset(); // the earlier result may be summarised away
         compactionFailureStreak = 0;
+        saveCheckpoint();
       } else if (compaction === 'failed') {
         compactionFailureStreak += 1;
       }
@@ -1775,6 +1797,7 @@ async function runSingleAgent(
             subAgentCompactions += 1;
             repeatCalls.reset(); // the earlier result may be summarised away
             compactionFailureStreak = 0;
+            saveCheckpoint();
             reportContext();
             // The failed attempt's streamed text has to go BEFORE the
             // marker, exactly as in the transient branch below: the re-issued
@@ -1944,6 +1967,7 @@ async function runSingleAgent(
           continue;
         }
         messages.push(assistantMessage);
+        saveCheckpoint();
         onProgress?.(`Sub-agent ${agent.id}: completed`);
         break;
       }
@@ -2091,6 +2115,7 @@ async function runSingleAgent(
         );
       }
       messages.push(assistantMessage, ...toolResults);
+      saveCheckpoint();
       reportContext(usedAfterTurn);
     }
     // The trace marks the turn the report came from, so the page can show it
@@ -2128,7 +2153,34 @@ async function runSingleAgent(
   }
 }
 
+/** Where saved runs live. Resolved on first use so importing this file opens no database. */
+async function defaultRunStore(): Promise<SubagentRunStore | null> {
+  const { getSubagentRunStore } = await import('@/services/history');
+  return getSubagentRunStore();
+}
+
 export class SubAgentTool implements IToolCommand {
+  constructor(
+    private readonly resolveRunStore: () => Promise<SubagentRunStore | null> = defaultRunStore
+  ) {}
+
+  /** A saved run for one agent. Needs a conversation to belong to; null without one. */
+  private async openCheckpoint(
+    context: RequestContext | undefined,
+    agentId: string
+  ): Promise<AgentCheckpoint | null> {
+    if (context?.sessionId === undefined) return null;
+    try {
+      return openAgentCheckpoint(await this.resolveRunStore(), {
+        sessionId: context.sessionId,
+        parentToolCallId: context.toolCallId ?? '',
+        agentId,
+      });
+    } catch {
+      return null;
+    }
+  }
+
   async execute(
     args: ToolCallArguments,
     onProgress?: (message: string) => void,
@@ -2222,6 +2274,8 @@ export class SubAgentTool implements IToolCommand {
         result: 'dispatch',
       });
 
+      const checkpoint = await this.openCheckpoint(context, agent.id);
+      const handle = checkpoint?.handle;
       try {
         const content = await runSingleAgent(
           agent,
@@ -2232,7 +2286,8 @@ export class SubAgentTool implements IToolCommand {
           context,
           signal,
           skillSummary,
-          shareSummaries ? results : undefined
+          shareSummaries ? results : undefined,
+          checkpoint
         );
         // An agent that ends with no text produced nothing usable. Recording it
         // as a failure makes it loud (leading banner + per-agent notice) instead
@@ -2240,15 +2295,15 @@ export class SubAgentTool implements IToolCommand {
         if (isInterruptOrAbort(signal)) {
           // Stopped between turns: the loop returned normally with whatever
           // text it had, which is not a report.
-          results.push({ id: agent.id, content: '', stopped: true });
+          results.push({ id: agent.id, content: '', stopped: true, handle });
+          checkpoint?.finish('stopped');
         } else if (content.trim().length === 0) {
-          results.push({
-            id: agent.id,
-            content: '',
-            failure: `the model returned no text response (${MAX_EMPTY_RESPONSE_RECOVERY_ATTEMPTS} empty-response recovery attempts were exhausted)`,
-          });
+          const failure = `the model returned no text response (${MAX_EMPTY_RESPONSE_RECOVERY_ATTEMPTS} empty-response recovery attempts were exhausted)`;
+          results.push({ id: agent.id, content: '', failure, handle });
+          checkpoint?.finish('failed', failure);
         } else {
-          results.push({ id: agent.id, content });
+          results.push({ id: agent.id, content, handle });
+          checkpoint?.finish('completed');
         }
         debugLog.diagnostic({
           layer: 'subagent',
@@ -2261,11 +2316,13 @@ export class SubAgentTool implements IToolCommand {
         });
       } catch (err) {
         const failureMessage = err instanceof Error ? err.message : String(err);
-        results.push(
-          isInterruptOrAbort(signal)
-            ? { id: agent.id, content: '', stopped: true }
-            : { id: agent.id, content: '', failure: failureMessage }
-        );
+        if (isInterruptOrAbort(signal)) {
+          results.push({ id: agent.id, content: '', stopped: true, handle });
+          checkpoint?.finish('stopped');
+        } else {
+          results.push({ id: agent.id, content: '', failure: failureMessage, handle });
+          checkpoint?.finish('failed', failureMessage);
+        }
         debugLog.diagnostic({
           layer: 'subagent',
           phase: isInterruptOrAbort(signal) ? 'abort' : 'error',

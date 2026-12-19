@@ -2945,7 +2945,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                         toolArgs,
                         undefined,
                         subagentOutputSink,
-                        requestContext,
+                        { ...requestContext, toolCallId: tc.id },
                         req.signal
                       )
                     : toolName === 'run_command'
