@@ -394,6 +394,11 @@ export interface ToolCallResult {
   isError?: boolean;
   /** The user refused the call: an error, but never one to try again. */
   rejected?: boolean;
+  /**
+   * Set by the sub-agent tools: the saved runs of agents that stopped or failed
+   * and can be resumed. The chat route attaches each to that agent's trace.
+   */
+  savedRuns?: { agentId: string; handle: string; status: 'stopped' | 'failed' }[];
 }
 
 // --- Command interface ---

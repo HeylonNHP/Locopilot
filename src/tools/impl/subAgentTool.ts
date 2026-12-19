@@ -2513,8 +2513,20 @@ export class SubAgentTool implements IToolCommand {
 
     const interrupted = isInterruptOrAbort(signal);
     const notStarted = interrupted ? entries.slice(results.length).map((e) => e.agent.id) : [];
+    const savedRuns = results.flatMap((result) =>
+      result.handle && (result.stopped || result.failure)
+        ? [
+            {
+              agentId: result.id,
+              handle: result.handle,
+              status: result.stopped ? ('stopped' as const) : ('failed' as const),
+            },
+          ]
+        : []
+    );
     return {
       content: formatCombinedResults(results, interrupted, notStarted),
+      ...(savedRuns.length > 0 ? { savedRuns } : {}),
     };
   }
 }

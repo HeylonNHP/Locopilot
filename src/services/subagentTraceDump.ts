@@ -139,6 +139,7 @@ function describeTrace(trace: SubagentTrace, steps: SubagentStep[] | undefined):
   const tools = steps.filter((s) => s.kind === 'tool').length;
   const facts = [plural(turns, 'model call'), plural(tools, 'tool call')];
   facts.push(trace.finalTurn === undefined ? 'no final report' : 'with a final report');
+  if (trace.savedRun) facts.push(`saved run ${trace.savedRun.handle} (${trace.savedRun.status})`);
   return facts.join(', ');
 }
 

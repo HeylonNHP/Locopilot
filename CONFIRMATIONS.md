@@ -17,6 +17,20 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-077 — resumable sub-agents: not run with a live model or in a browser
+
+**Added 2026-12-20** (see CHANGELOG: saved runs, `resume_subagent`, `get_subagent_transcript`, the "resumable" badge). Covered by tests against a fake Ollama server and in-memory databases only.
+
+**Not verified, each with how to confirm (use a scratch directory or a throwaway conversation; never record keys here):**
+
+1. **A real model resumes well.** Start a `run_subagents` call that makes several tool calls, press Stop, then send "continue". **Confirm:** the result shows `Saved run: sa_…`; the model calls `resume_subagent` instead of redoing the work; the resumed agent does not repeat finished steps and finishes. Repeat with a failure (disconnect the provider mid-run).
+2. **The badge.** After the turn ends the stopped agent's card shows "↻ resumable" (it is added to the saved trace, so it appears after the end-of-turn reload, not live). **Confirm:** it shows after a page reload and not on a completed agent.
+3. **Image size.** A snapshot replaces images with a note, on the guess that base64 images are large (hundreds of KB to MB each). **Confirm:** save a run whose tool result attached a screenshot and compare `length(messages_json)` with the original; a resumed agent is told the images were omitted.
+4. **Aborted batch.** Whether a second tool call in the same model turn still runs after Stop (the tests assert request counts only). **Confirm:** stop during a turn that issues two `run_command` calls and see which ran.
+5. **Pruning and compaction state.** A saved history keeps prune marks and an agent's own compaction summary; a resumed agent's `manage_context` ids and the budget note start fresh. **Confirm:** resume an agent that had pruned something and check `manage_context(action="list")` is coherent.
+6. **Database growth.** Every `run_subagents` agent in a conversation is saved after each turn (full history rewritten each time). **Confirm:** after a long sub-agent sweep, check `SELECT handle, length(messages_json) FROM subagent_runs ORDER BY 2 DESC LIMIT 5` in a copy of `locopilot.db`, and the time a turn spends saving (debug log `subagent-run-checkpoint-failed` should be absent).
+7. **Window size in three tests.** `compact-abort-route`, `subagent-traces-route` and `chat-route-pair-gates` were changed from an 8,192-token window to 24,576 / 32,768 because the system prompt plus tool schemas (about 14,000 tokens) already exceed 8,192. **Confirm:** that figure (the status event's `tokensUsed` for a short conversation) and whether an 8,192-token window can work at all with all tools enabled.
+
 ### C-076 — idle transcripts released in the browser: not run in a browser
 
 **Changed 2026-12-19** (see CHANGELOG). Covered by reducer tests and source pins only.

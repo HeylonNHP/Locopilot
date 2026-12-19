@@ -196,6 +196,7 @@ import {
   handleToolCall,
   type RequestContext,
   sanitize,
+  type ToolCallResult,
   type ToolOutputSink,
   TOOLS,
 } from '@/tools/tools';
@@ -2929,7 +2930,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               // exception never leaves a tool_call_id without a matching
               // tool response, which would break the OpenAI message ordering
               // contract on the next turn.
-              let result: { content: string; images?: string[] };
+              let result: ToolCallResult;
               try {
                 result = shouldSurfaceToolProgress
                   ? await handleToolCall(
@@ -3007,7 +3008,14 @@ export async function POST(req: NextRequest): Promise<Response> {
               // answers the call (empty for every other tool).
               const callTraces = subagentTraces.take(tc.id);
               if (callTraces.length > 0) {
-                toolMessage.subagentTraces = callTraces;
+                // A stopped or failed agent's saved run rides on its trace (a
+                // badge on the card; the handle is also in the result text).
+                toolMessage.subagentTraces = callTraces.map((trace) => {
+                  const saved = result.savedRuns?.find((run) => run.agentId === trace.agentId);
+                  return saved
+                    ? { ...trace, savedRun: { handle: saved.handle, status: saved.status } }
+                    : trace;
+                });
               }
               toolResults.push(toolMessage);
               debugLog.toolMessage({

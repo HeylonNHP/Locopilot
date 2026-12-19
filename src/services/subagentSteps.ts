@@ -36,6 +36,7 @@
 
 import type {
   SubagentNoticeTone,
+  SubagentSavedRun,
   SubagentStep,
   SubagentToolResult,
   SubagentTrace,
@@ -321,6 +322,15 @@ export function mapStepText(
   }
 }
 
+/** A saved-run badge from untrusted input, or `undefined` when it is not one. */
+export function normaliseSavedRun(value: unknown): SubagentSavedRun | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { handle, status } = value as Record<string, unknown>;
+  if (typeof handle !== 'string' || handle.length === 0 || handle.length > 64) return undefined;
+  if (status !== 'stopped' && status !== 'failed') return undefined;
+  return { handle, status };
+}
+
 /**
  * A trace from untrusted input, or `null` when it is not one. A trace needs an
  * agent id and either steps or the legacy flat `content`.
@@ -336,5 +346,7 @@ export function normaliseSubagentTrace(value: unknown): SubagentTrace | null {
   if (hasContent) out.content = trace.content as string;
   if (hasSteps) out.steps = normaliseSubagentSteps(trace.steps);
   if (isTurn(trace.finalTurn)) out.finalTurn = trace.finalTurn;
+  const savedRun = normaliseSavedRun(trace.savedRun);
+  if (savedRun) out.savedRun = savedRun;
   return out;
 }

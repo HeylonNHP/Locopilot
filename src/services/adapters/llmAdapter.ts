@@ -167,6 +167,12 @@ export interface SubagentToolResult {
   images?: number;
 }
 
+/** A stopped or failed sub-agent's saved run, as the page shows it. */
+export interface SubagentSavedRun {
+  handle: string;
+  status: 'stopped' | 'failed';
+}
+
 /**
  * One sub-agent's transcript.
  *
@@ -183,6 +189,11 @@ export interface SubagentTrace {
   steps?: SubagentStep[];
   /** The turn whose text is the agent's final report (set from Phase 3). */
   finalTurn?: number;
+  /**
+   * The saved run (`subagent_runs`) this agent can be resumed from, set when it
+   * was stopped or failed. Shown as a badge; `resume_subagent` is how it is used.
+   */
+  savedRun?: SubagentSavedRun;
   /**
    * The agent's context usage as last reported while it ran (live-only: never
    * saved, so it is gone after the end-of-turn reload). Shown in the trace's

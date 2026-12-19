@@ -1,7 +1,11 @@
 'use client';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import type { SubagentContextUsage, SubagentStep } from '@/services/adapters/llmAdapter';
+import type {
+  SubagentContextUsage,
+  SubagentSavedRun,
+  SubagentStep,
+} from '@/services/adapters/llmAdapter';
 
 import { describeSubagentContext } from '@/app/lib/subagentContextLabel';
 import {
@@ -32,6 +36,8 @@ interface Props {
   live: boolean;
   /** The turn of the agent's final report, once it has one (Phase 3). */
   finalTurn?: number | undefined;
+  /** The saved run a stopped or failed agent can be resumed from. */
+  savedRun?: SubagentSavedRun | undefined;
 }
 
 /**
@@ -54,6 +60,7 @@ export function SubagentTraceBubble({
   contextUsage,
   live,
   finalTurn,
+  savedRun,
 }: Props) {
   const [subagentCollapsed, setSubagentCollapsed] = useState(false);
   const traceRef = useRef<HTMLDivElement>(null);
@@ -162,6 +169,14 @@ export function SubagentTraceBubble({
               title={contextLabel.title}
             >
               {contextLabel.text}
+            </span>
+          )}
+          {savedRun && !live && (
+            <span
+              className="bubble-subagent-context bubble-subagent-context-near"
+              title={`This agent ${savedRun.status === 'failed' ? 'failed' : 'was stopped'} and its work is saved as ${savedRun.handle}. The model can continue it with resume_subagent.`}
+            >
+              ↻ resumable
             </span>
           )}
         </button>

@@ -88,6 +88,7 @@ describe('saved runs', () => {
     ]);
     expect(record.messages[3].content).toContain('some notes');
     expect(result.content).toContain(`Saved run: ${saved.handle}`);
+    expect(result.savedRuns).toEqual([{ agentId: 'a', handle: saved.handle, status: 'stopped' }]);
   });
 
   test('a failed run is marked failed with its reason', async () => {
@@ -98,12 +99,14 @@ describe('saved runs', () => {
     expect(saved.status).toBe('failed');
     expect(saved.failure).toBeTruthy();
     expect(result.content).toContain(`Saved run: ${saved.handle}`);
+    expect(result.savedRuns).toEqual([{ agentId: 'a', handle: saved.handle, status: 'failed' }]);
   });
 
   test('a completed run is marked completed', async () => {
     behaviour = () => ({ text: 'all done' });
-    await run({ sessionId: SESSION });
+    const result = await run({ sessionId: SESSION });
     expect(store.listForSession(SESSION).map((saved) => saved.status)).toEqual(['completed']);
+    expect(result.savedRuns).toBeUndefined();
   });
 
   test('nothing is saved without a conversation', async () => {
