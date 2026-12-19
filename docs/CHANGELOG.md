@@ -1,3 +1,5 @@
+- 2026-12-19: the budget note suggests `run_subagents` under context pressure
+  - `src/services/budgetNote.ts`: from 40 % of the compaction trigger the main chat's note adds a suggestion to hand work that could cause a compaction to sub-agents, which use their own context. Not shown once compaction is due, when `run_subagents` is unavailable, or to sub-agents.
 - 2026-12-19: `manage_context`, the model can remove its own stale material from context (see CLAUDE.md, "Context pruning")
   - New: `src/services/historyPruning.ts`, `contextPruningController.ts`, `pruneMark.ts`, `pruneLabel.ts`, `src/tools/impl/manageContextTool.ts`, `PrunedBadge`, `scripts/context-pruning-report.mjs`.
   - Saved as `messages.pruned`; originals kept. Safety net before compaction (`autoPruneToolResults`). Events in the new `context_events` table.

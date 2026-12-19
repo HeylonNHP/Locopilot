@@ -3115,6 +3115,9 @@ export async function POST(req: NextRequest): Promise<Response> {
                   compactions: compactionsSinceLastPrompt,
                   toolCalls: toolCallsThisRequest,
                   elapsedMs: Date.now() - budgetRunStartedAt,
+                  canDelegate:
+                    !(requestContext.disabledMainTools ?? []).includes('run_subagents') &&
+                    (mergedTools ?? []).some((tool) => tool.function.name === 'run_subagents'),
                   // Measured only when the note would show it: it tokenises
                   // the whole history.
                   reclaimableTokens:

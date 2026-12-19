@@ -6,7 +6,9 @@
  * has used, or how many times its history has been compacted. The note states
  * those facts and nothing else: it is not an instruction, and it never asks
  * the model to be brief. It also states how much `manage_context` could free
- * (the owner's choice, as the prompt for the model to use that tool). It is advice-free information; the hard ceilings live
+ * (the owner's choice, as the prompt for the model to use that tool).
+ * The one suggestion it makes, also the owner's choice, is to consider
+ * `run_subagents` for work that could fill the remaining room. It is advice-free information; the hard ceilings live
  * elsewhere.
  *
  * HOW IT TRAVELS. The note is a LLM-only field (`ChatMessage.budgetNote`) on
@@ -44,7 +46,14 @@ export interface BudgetNoteInput {
   elapsedMs: number;
   /** Tokens `manage_context` could free, when the model has that tool. */
   reclaimableTokens?: number;
+  /** True when the model has `run_subagents` (never a sub-agent). */
+  canDelegate?: boolean;
 }
+
+/** The delegation hint appears from this share of the trigger. */
+export const BUDGET_NOTE_DELEGATE_FROM_RATIO = 0.4;
+export const BUDGET_NOTE_DELEGATE_HINT =
+  'if the work ahead could push you into compaction, consider giving it to run_subagents, which uses their context instead of yours';
 
 /** The reclaimable figure appears from this share of the trigger ... */
 export const BUDGET_NOTE_RECLAIM_FROM_RATIO = 0.4;
@@ -92,12 +101,20 @@ export function formatBudgetNote(input: BudgetNoteInput): string | null {
     `tool calls: ${Math.max(0, toolCalls)}`,
     `elapsed: ${formatElapsed(elapsedMs)}`,
   ];
-  const { reclaimableTokens = 0 } = input;
+  const { reclaimableTokens = 0, canDelegate = false } = input;
   if (
     reclaimableTokens >= BUDGET_NOTE_MIN_RECLAIM_TOKENS &&
     usedTokens >= triggerTokens * BUDGET_NOTE_RECLAIM_FROM_RATIO
   ) {
     parts.push(`removable with manage_context: ${formatApproxTokens(reclaimableTokens)}`);
+  }
+  // Not once compaction is due: it happens before anything could be delegated.
+  if (
+    canDelegate &&
+    remaining > 0 &&
+    usedTokens >= triggerTokens * BUDGET_NOTE_DELEGATE_FROM_RATIO
+  ) {
+    parts.push(BUDGET_NOTE_DELEGATE_HINT);
   }
   let note = `[Budget: ${parts.join(' · ')}`;
   if (remaining > 0 && remaining / triggerTokens <= BUDGET_NOTE_LOW_ROOM_RATIO) {

@@ -159,3 +159,24 @@ describe('compaction never reads the note', () => {
     expect(text).not.toContain('SECRETNOTE');
   });
 });
+
+describe('the delegation hint', () => {
+  const note = (usedTokens, canDelegate = true) =>
+    formatBudgetNote({
+      triggerTokens: 100_000,
+      usedTokens,
+      compactions: 0,
+      toolCalls: 1,
+      elapsedMs: 0,
+      canDelegate,
+    });
+
+  test.each([
+    ['appears from 40% of the trigger', 40_000, true, true],
+    ['is absent below that', 39_999, true, false],
+    ['is absent once compaction is due', 100_000, true, false],
+    ['is absent without run_subagents', 80_000, false, false],
+  ])('%s', (_name, used, canDelegate, shown) => {
+    expect(note(used, canDelegate).includes('run_subagents')).toBe(shown);
+  });
+});
