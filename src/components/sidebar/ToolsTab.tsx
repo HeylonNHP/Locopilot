@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { ToolApiItem } from '@/app/api/tools/route';
 
-import { SUBAGENT_RUNNER_TOOLS } from '@/tools/toolNames';
+import { MAIN_AGENT_ONLY_TOOLS } from '@/tools/toolNames';
 
 function formatToolName(name: string): string {
   return name.replaceAll('_', ' ').replaceAll(/\b\w/g, (c) => c.toUpperCase());
@@ -98,7 +98,7 @@ export default function ToolsTab() {
     [fetchTools]
   );
 
-  const subAgentTools = tools.filter((t) => !SUBAGENT_RUNNER_TOOLS.has(t.name));
+  const subAgentTools = tools.filter((t) => !MAIN_AGENT_ONLY_TOOLS.has(t.name));
 
   return (
     <>

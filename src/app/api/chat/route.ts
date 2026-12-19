@@ -190,7 +190,7 @@ import { maybeInjectPromptTimestamp } from '@/services/userMessageStamp';
 import { recordDiscoveredNonVision } from '@/services/visionCache';
 import { filterGrantedMCPTools, isAutoApprovedMCPTarget } from '@/tools/impl/mcpTool';
 import { enterRequestScope, withRunCommandRedactionState } from '@/tools/impl/runCommandTool';
-import { SUBAGENT_RUNNER_TOOLS } from '@/tools/toolNames';
+import { MAIN_AGENT_ONLY_TOOLS, SUBAGENT_RUNNER_TOOLS } from '@/tools/toolNames';
 import { type AgentLineOptions, canonicalSubagentId } from '@/tools/toolOutput';
 import {
   handleToolCall,
@@ -1083,7 +1083,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               reasoningEffort: turnReasoningEffort,
               tools: TOOLS.filter(
                 (tool) =>
-                  !SUBAGENT_RUNNER_TOOLS.has(tool.function.name) &&
+                  !MAIN_AGENT_ONLY_TOOLS.has(tool.function.name) &&
                   !disabledSubAgent.includes(tool.function.name)
               ),
               mcpApprovals: [...mcpApprovalsSet],
@@ -1558,7 +1558,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           ]);
           requestContext.subAgent.tools = mergedTools.filter(
             (tool) =>
-              !SUBAGENT_RUNNER_TOOLS.has(tool.function.name) &&
+              !MAIN_AGENT_ONLY_TOOLS.has(tool.function.name) &&
               tool.function.name !== 'search_mcp_tools' &&
               !disabled.has(tool.function.name)
           );

@@ -315,6 +315,10 @@ export interface ToolCallArguments {
   handle?: string;
   /** `resume_subagent`: new direction for the resumed agent. */
   instruction?: string;
+  /** `get_subagent_transcript`. */
+  last_n_turns?: number;
+  tools_only?: boolean;
+  max_chars?: number;
   command?: string;
   shell?: string;
   timeout_seconds?: number;
@@ -888,6 +892,20 @@ export const toolRegistry = new Map<string, IToolCommand>([
         const { SubAgentTool } = await import('./impl/subAgentTool');
         const tool = new SubAgentTool();
         return tool.execute(args, onProgress, output, context, signal);
+      },
+    },
+  ],
+  [
+    'get_subagent_transcript',
+    {
+      async execute(args, _onProgress, _output, context) {
+        const permErr = checkToolAllowed('get_subagent_transcript', context);
+        if (permErr) return { content: permErr };
+        const [{ executeGetSubagentTranscript }, { getSubagentRunStore }] = await Promise.all([
+          import('./impl/getSubagentTranscriptTool'),
+          import('@/services/history'),
+        ]);
+        return executeGetSubagentTranscript(args, context, async () => getSubagentRunStore());
       },
     },
   ],

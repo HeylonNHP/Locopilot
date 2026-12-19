@@ -69,7 +69,7 @@ beforeAll(async () => {
         { id: 'b', name: 'Provider B', provider: 'ollama', baseUrl: providerB.baseUrl },
       ],
       model: MAIN_MODEL,
-      numCtx: 8192,
+      numCtx: 32_768,
       chatTimeoutMs: 20_000,
       yolo: true,
       thinkingEnabled: false,

@@ -24,6 +24,7 @@ export type ToolName =
   | 'write_file'
   | 'run_subagents'
   | 'resume_subagent'
+  | 'get_subagent_transcript'
   | 'load_skill'
   | 'create_skill'
   | 'read_pdf'
@@ -44,6 +45,7 @@ export const TOOL_NAMES = [
   'write_file',
   'run_subagents',
   'resume_subagent',
+  'get_subagent_transcript',
   'load_skill',
   'create_skill',
   'read_pdf',
@@ -60,6 +62,15 @@ export const TOOL_NAMES = [
 export const SUBAGENT_RUNNER_TOOLS: ReadonlySet<string> = new Set([
   'run_subagents',
   'resume_subagent',
+]);
+
+/**
+ * Tools only the main model gets: the runners above, plus the one that reads a
+ * saved run (a sub-agent has no business reading a sibling's history).
+ */
+export const MAIN_AGENT_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  ...SUBAGENT_RUNNER_TOOLS,
+  'get_subagent_transcript',
 ]);
 
 /** Fast O(1) membership check for tool-name validation. */
