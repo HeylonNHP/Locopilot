@@ -1,14 +1,16 @@
+import { isUtf8 } from 'node:buffer';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 
 import type { ToolSchema } from '@/tools/tools';
 
+import { stopBeforeWriting } from '@/tools/stopBeforeWriting';
 import { noopToolOutputSink, type ToolOutputSink } from '@/tools/toolOutput';
 import { resolveAgentPath, type WorkingDirectoryScope } from '@/tools/workingDirectory';
 
 export const patchFileToolSchema: ToolSchema = {
   name: 'patch_file',
   description:
-    'Applies targeted replacements to an existing file. Each patch must provide an exact "old" string and a new string. The tool first tries an exact match, then tolerates line-ending, trailing-whitespace, and leading-whitespace (indentation) differences. Prefer this for small edits to an existing file; use write_file when creating a file or replacing the full contents.',
+    'Applies targeted replacements to an existing file. Each patch must provide an exact "old" string and a new string. The tool first tries an exact match, then tolerates line-ending, trailing-whitespace, and leading-whitespace (indentation) differences. Prefer this for small edits to an existing file (UTF-8 files only); use write_file when creating a file or replacing the full contents.',
   parameters: {
     type: 'object',
     properties: {
@@ -485,7 +487,13 @@ export class PatchFileTool {
       return errorMsg;
     }
 
-    const content = await readFile(absPath, { encoding: 'utf8', signal });
+    // Decoding replaces every invalid byte with U+FFFD, and the whole file is
+    // written back, so a file in another encoding is refused, not rewritten.
+    const bytes = await readFile(absPath, { signal });
+    if (!isUtf8(bytes)) {
+      return '[patch_file error: the file is not valid UTF-8 (for example Latin-1, cp1252 or UTF-16), and patching it would damage it. Nothing was changed.]';
+    }
+    const content = bytes.toString('utf8');
     const patchMatches: PatchMatch[] = [];
 
     for (const [index, patch] of args.patches.entries()) {
@@ -560,7 +568,8 @@ export class PatchFileTool {
     }
 
     if (updatedContent !== content) {
-      await writeFile(absPath, updatedContent, { encoding: 'utf8', signal });
+      stopBeforeWriting(signal);
+      await writeFile(absPath, updatedContent, { encoding: 'utf8' });
     }
 
     const result = [

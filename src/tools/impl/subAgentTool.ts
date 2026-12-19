@@ -69,7 +69,11 @@ export const subAgentToolSchema: ToolSchema = {
   },
 };
 
-import { MAX_COMPACTION_FAILURES_PER_TURN, TPS_STATUS_MIN_INTERVAL_MS } from '@/constants';
+import {
+  MAX_COMPACTION_FAILURES_PER_TURN,
+  MAX_IDENTICAL_FAILED_ATTEMPTS,
+  TPS_STATUS_MIN_INTERVAL_MS,
+} from '@/constants';
 import {
   attachBudgetNote,
   BUDGET_NOTE_RECLAIM_FROM_RATIO,
@@ -170,7 +174,8 @@ interface SubAgentSpec {
 
 interface SubAgentToolArgs extends ToolCallArguments {
   agents?: SubAgentSpec[];
-  share_summaries?: boolean;
+  /** As the model sent it: checked in `validateShareSummaries`. */
+  share_summaries?: unknown;
 }
 
 interface CompletedSubAgent {
@@ -823,6 +828,12 @@ async function autoCompactSubAgentIfNeeded(
   }
 }
 
+/** Refused, not guessed at: `"false"` read as true would unblind a review. */
+function validateShareSummaries(value: unknown): string | null {
+  if (value === undefined || typeof value === 'boolean') return null;
+  return `[Error: "share_summaries" must be true or false (got ${JSON.stringify(value)}). No agent was run.]`;
+}
+
 function validateAgentSpecs(agents: SubAgentSpec[] | undefined): string | null {
   if (!Array.isArray(agents) || agents.length === 0) {
     return '[Error: missing required argument "agents"]';
@@ -1115,7 +1126,7 @@ export async function executeNestedToolCall(
       });
       if (!decision.approved) {
         output.writeLine('Request denied by user.');
-        return { content: '[Command rejected by user]', isError: true };
+        return { content: '[Command rejected by user]', isError: true, rejected: true };
       }
       output.writeLine('Request approved.');
     } else {
@@ -1160,7 +1171,7 @@ export async function executeNestedToolCall(
         });
         if (!decision.approved) {
           output.writeLine('Request denied by user.');
-          return { content: '[MCP call rejected by user]', isError: true };
+          return { content: '[MCP call rejected by user]', isError: true, rejected: true };
         }
         output.writeLine('Request approved.');
         // Record the approved target so this sub-agent's loop can call
@@ -1399,6 +1410,10 @@ async function runSingleAgent(
     '[System: You have already called this exact tool with the same arguments, and nothing since could have changed the result. ' +
     'You appear to be stuck in a loop. Try a fundamentally different approach. ' +
     'If the task is genuinely blocked, summarize what you have discovered so far and return that as your final answer.]';
+  const REPEATED_FAILURE_NOTICE =
+    `[System: This exact call has already failed ${MAX_IDENTICAL_FAILED_ATTEMPTS} times, so it was not run again. ` +
+    'Change the arguments or try a different approach. ' +
+    'If the task is genuinely blocked, report the failure in your final answer.]';
 
   // Transient-retry allowance for the CURRENT turn. It lives OUTSIDE the
   // turn loop because a retry re-enters the loop (`continue`) — a counter
@@ -1947,7 +1962,13 @@ async function runSingleAgent(
           // The model is repeating an identical tool call. We must still emit a
           // tool response for this tool_call_id to keep the OpenAI message ordering
           // contract valid; use the circuit-breaker notice as the tool result.
-          toolResult = { content: CIRCUIT_BREAKER_NOTICE, isError: true };
+          const notice = repeatCalls.failedTooOften(
+            toolCall.function.name,
+            toolCall.function.arguments
+          )
+            ? REPEATED_FAILURE_NOTICE
+            : CIRCUIT_BREAKER_NOTICE;
+          toolResult = { content: notice, isError: true };
         } else {
           try {
             toolResult = await executeNestedToolCall(
@@ -1974,6 +1995,9 @@ async function runSingleAgent(
           } catch (err) {
             const errorContent = err instanceof Error ? err.message : String(err);
             toolResult = { content: `[Sub-agent tool error: ${errorContent}]`, isError: true };
+          }
+          if (toolResult.isError && !toolResult.rejected) {
+            repeatCalls.recordFailure(toolCall.function.name, toolCall.function.arguments);
           }
         }
 
@@ -2088,7 +2112,9 @@ export class SubAgentTool implements IToolCommand {
     signal?: AbortSignal
   ): Promise<ToolCallResult> {
     const subAgentArgs = args as SubAgentToolArgs;
-    const validationError = validateAgentSpecs(subAgentArgs.agents);
+    const validationError =
+      validateAgentSpecs(subAgentArgs.agents) ??
+      validateShareSummaries(subAgentArgs.share_summaries);
     if (validationError) {
       return { content: validationError };
     }

@@ -500,7 +500,9 @@ export async function runCommand(
   yoloMode: boolean = false,
   signal?: AbortSignal,
   sessionId?: number,
-  redactSecrets: boolean = true
+  redactSecrets: boolean = true,
+  /** Called when the command finished, within this call, as a failure. */
+  onFailure?: () => void
 ): Promise<string> {
   const resolvedShell = resolveShell(shell, defaultShell());
   if (!resolvedShell.ok) return resolvedShell.error;
@@ -664,6 +666,10 @@ export async function runCommand(
       entry.stderr.finish();
       entry.stdout.dispose();
       entry.stderr.dispose();
+      // A command still running when this call returned is reported by
+      // check_process_output, and an interrupted one did not fail.
+      const failed = code !== 0 || entry.terminatedBySignal || entry.spawnFailed;
+      if (failed && !returnedPartial && !entry.aborted) onFailure?.();
       const finalOutput = result || buildOutput(entry, true, null);
       resolve(finalOutput);
     };

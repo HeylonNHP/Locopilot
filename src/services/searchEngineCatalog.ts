@@ -47,9 +47,19 @@ export const SEARCH_ENGINES = [
     note: 'Uses the API key of your Ollama Cloud provider (ollama.com). Search queries are sent to Ollama’s servers, which may be outside Australia. Free accounts have limits Ollama does not publish.',
   },
   {
+    id: 'marginalia',
+    label: 'Marginalia',
+    note: 'Keyless with a shared “public” quota that is often saturated; a free personal non-commercial key is available by emailing contact@marginalia-search.com, then set MARGINALIA_API_KEY in the environment. Results are licensed CC-BY-NC-SA. Search queries are sent to Marginalia’s servers, which may be outside Australia.',
+  },
+  {
     id: 'mwmbl',
     label: 'Mwmbl',
     note: 'No key needed: 1,000 requests a month, anonymously and per network address. Small independent index, so thin on commercial and news queries. Set MWMBL_API_KEY in the environment for the 2,000-a-month free key. Search queries are sent to Mwmbl’s servers, which may be outside Australia.',
+  },
+  {
+    id: 'freeserp',
+    label: 'FreeSerp',
+    note: 'No key needed: queries go to a free third-party service of unknown longevity (a one-man operation) that may vanish without notice. Search queries are sent to its servers, which may be outside Australia.',
   },
 ] as const satisfies readonly SearchEngineInfo[];
 
@@ -58,12 +68,19 @@ export type SearchEngineId = (typeof SEARCH_ENGINES)[number]['id'];
 export const SEARCH_ENGINE_IDS: readonly SearchEngineId[] = SEARCH_ENGINES.map((e) => e.id);
 
 /** The order a config with no `engineOrder` gets. Every engine must be in it. */
+/**
+ * Quality first, thin-index last: Mwmbl and FreeSerp are both small or
+ * unproven indexes and keep the last two places; Marginalia goes before them
+ * (it is a real index, but the shared `public` quota is usually saturated).
+ */
 export const DEFAULT_ENGINE_ORDER: readonly SearchEngineId[] = [
   'duckduckgo',
   'tavily',
   'keenable',
   'ollama',
+  'marginalia',
   'mwmbl',
+  'freeserp',
 ];
 
 export function isSearchEngineId(value: unknown): value is SearchEngineId {

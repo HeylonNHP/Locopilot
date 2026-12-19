@@ -118,6 +118,7 @@ async function fetchLocalImage(filePath: string, signal?: AbortSignal): Promise<
 export interface FetchImageResult {
   content: string;
   images?: string[];
+  isError?: boolean;
 }
 
 export class FetchImageTool {
@@ -158,6 +159,7 @@ export class FetchImageTool {
       const reason = err instanceof Error ? err.message : String(err);
       return {
         content: `fetch_image_result:\nsource: ${source}\nerror: ${reason}`,
+        isError: true,
       };
     }
   }

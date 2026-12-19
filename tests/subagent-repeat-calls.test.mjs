@@ -12,6 +12,7 @@ import { enterScratchCwd, startFakeOllama } from './helpers/fakeOllama.mjs';
 const scratch = enterScratchCwd('locopilot-repeat-calls');
 const { RepeatCallGuard } = await import('../src/services/repeatCallGuard.ts');
 const { SubAgentTool } = await import('../src/tools/impl/subAgentTool.ts');
+const { enterRequestScope } = await import('../src/tools/impl/runCommandTool.ts');
 
 afterAll(() => scratch.leave());
 
@@ -51,6 +52,91 @@ describe('RepeatCallGuard', () => {
       expect(guard.refuses('check_process_output', { process_id: 1 })).toBe(false);
     }
     expect(guard.refuses(...read)).toBe(false);
+  });
+});
+
+describe('RepeatCallGuard and a failed call', () => {
+  // Each call asks to run; a refusal ends the run.
+  const runs = (guard, tool, args) => {
+    let count = 0;
+    while (count < 10 && !guard.refuses(tool, args)) {
+      guard.recordFailure(tool, args);
+      count += 1;
+    }
+    return count;
+  };
+
+  test.each(['web_search', 'run_command', 'patch_file'])(
+    'lets %s run three times in all, then refuses it',
+    (tool) => {
+      const guard = new RepeatCallGuard();
+      expect(runs(guard, tool, {})).toBe(3);
+      expect(guard.failedTooOften(tool, {})).toBe(true);
+    }
+  );
+
+  test('allows it again once something else has written', () => {
+    const guard = new RepeatCallGuard();
+    runs(guard, 'run_command', {});
+    guard.refuses('write_file', { path: 'a' });
+    expect(guard.refuses('run_command', {})).toBe(false);
+  });
+
+  test('refuses a retry that succeeded', () => {
+    const guard = new RepeatCallGuard();
+    guard.refuses('web_search', {});
+    guard.recordFailure('web_search', {});
+    expect(guard.refuses('web_search', {})).toBe(false);
+    expect(guard.refuses('web_search', {})).toBe(true);
+    expect(guard.failedTooOften('web_search', {})).toBe(false);
+  });
+});
+
+describe('a sub-agent whose command fails', () => {
+  let fake;
+  const call = (id) => ({
+    id,
+    function: { name: 'run_command', arguments: { command: 'exit 7' } },
+  });
+
+  beforeAll(async () => {
+    fake = await startFakeOllama(({ index }) =>
+      index <= 4 ? { toolCalls: [call(String(index))] } : { text: 'done' }
+    );
+  });
+
+  afterAll(() => fake.close());
+
+  test('may run it three times, and is then told why not', async () => {
+    enterRequestScope();
+    await new SubAgentTool().execute(
+      { agents: [{ id: 'a', prompt: 'go' }] },
+      undefined,
+      undefined,
+      {
+        yoloMode: true,
+        subAgent: {
+          provider: 'ollama',
+          baseUrl: fake.baseUrl,
+          model: 'fake',
+          numCtx: 32768,
+          compactionModel: 'fake',
+          tools: [
+            {
+              type: 'function',
+              function: {
+                name: 'run_command',
+                description: 'run',
+                parameters: { type: 'object', properties: {} },
+              },
+            },
+          ],
+        },
+      }
+    );
+    const results = fake.requests.at(-1).body.messages.filter((m) => m.role === 'tool');
+    expect(results.slice(0, 3).every((m) => m.content.includes('exit_code: 7'))).toBe(true);
+    expect(results[3].content).toContain('already failed 3 times');
   });
 });
 

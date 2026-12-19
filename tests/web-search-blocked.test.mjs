@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
 import axios from 'axios';
 
+import { SEARCH_ENGINE_IDS } from '../src/services/searchEngineCatalog.ts';
 import { WebSearchTool } from '../src/tools/impl/webSearchTool.ts';
 import { RequestPacer } from '../src/tools/web/requestPacer.ts';
 import { isSearchBlockedError, SearchBlockedError } from '../src/tools/web/searchBlockedError.ts';
@@ -23,7 +24,9 @@ const settings = {
   baseUrl: 'http://ollama.test',
   compactionModel: 'test-model',
   // These tests are about DuckDuckGo alone, so there is nowhere to fall back to.
-  disabledEngines: ['tavily', 'keenable', 'ollama', 'mwmbl'],
+  // Derived from the catalogue rather than hard-coded, so newly added engines
+  // (e.g. marginalia/freeserp) do not silently become a fall-back target here.
+  disabledEngines: SEARCH_ENGINE_IDS.filter((id) => id !== 'duckduckgo'),
 };
 
 const CAPTCHA_PAGE = '<html><body><form id="challenge-form"></form></body></html>';

@@ -16,8 +16,10 @@ import {
   type SearchEngineId,
   searchEngineLabel,
 } from '@/services/searchEngineCatalog';
+import { searchFreeSerp } from '@/tools/web/freeserpSearch';
 import { cleanText, fetchAndExtract } from '@/tools/web/htmlExtractor';
 import { searchKeenable } from '@/tools/web/keenableSearch';
+import { searchMarginalia } from '@/tools/web/marginaliaSearch';
 import { searchMwmbl } from '@/tools/web/mwmblSearch';
 import { type OllamaSearchTarget, searchOllama } from '@/tools/web/ollamaSearch';
 import { buildPageCacheKey, type PageCache, webSearchPageCache } from '@/tools/web/pageCache';
@@ -174,6 +176,14 @@ export interface WebSearchSettings {
    * the file as it finds it. Absent means the anonymous tier.
    */
   mwmblKey?: string;
+  /**
+   * Optional Marginalia API key, read on the SERVER from `MARGINALIA_API_KEY`
+   * for each request (via `marginaliaKeyFromEnv`, which falls back to the shared
+   * `public` key). Never written to `config.json` (C-048) and never sent to the
+   * page. Unlike a key-required engine, an absent value here is NOT an error:
+   * the engine is always tryable on the shared quota.
+   */
+  marginaliaKey?: string;
   output?: ToolOutputSink;
 }
 
@@ -686,6 +696,16 @@ export class WebSearchTool {
       }
       case 'mwmbl': {
         return searchMwmbl(this.settings.mwmblKey, query, limit, {
+          ...(signal ? { signal } : {}),
+        });
+      }
+      case 'marginalia': {
+        return searchMarginalia(this.settings.marginaliaKey, query, limit, {
+          ...(signal ? { signal } : {}),
+        });
+      }
+      case 'freeserp': {
+        return searchFreeSerp(query, limit, {
           ...(signal ? { signal } : {}),
         });
       }

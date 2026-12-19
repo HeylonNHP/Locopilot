@@ -38,6 +38,17 @@ describe('run_subagents delegation brief', () => {
   });
 });
 
+describe('share_summaries that is not true or false', () => {
+  test.each(['false', 'true', 0, 1, null])('fails the whole call (%j)', async (value) => {
+    const { content } = await new SubAgentTool().execute({
+      agents: [{ id: 'a', prompt: 'go' }],
+      share_summaries: value,
+    });
+    expect(content).toContain('"share_summaries" must be true or false');
+    expect(content).toContain('No agent was run');
+  });
+});
+
 describe('share_summaries on an individual agent', () => {
   test.each([false, true])('fails the whole call and says where it goes (%s)', async (value) => {
     const { content } = await new SubAgentTool().execute({

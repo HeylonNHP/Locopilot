@@ -382,6 +382,8 @@ export interface ToolCallResult {
    * sub-agent's tool card; the main chat does not read it.
    */
   isError?: boolean;
+  /** The user refused the call: an error, but never one to try again. */
+  rejected?: boolean;
 }
 
 // --- Command interface ---
@@ -485,7 +487,8 @@ async function runFetchUrl(
   model?: string,
   numCtx?: number,
   signal?: AbortSignal,
-  contextUsage?: () => ContextUsage | undefined
+  contextUsage?: () => ContextUsage | undefined,
+  onFailure?: () => void
 ): Promise<string> {
   const tool = new FetchUrlTool({
     settings: {
@@ -495,6 +498,7 @@ async function runFetchUrl(
     model,
     numCtx,
     contextUsage,
+    ...(onFailure ? { onFailure } : {}),
     onProgress: (message: string) => {
       output.writeLine(message);
       onProgress?.(message);
@@ -622,6 +626,7 @@ export const toolRegistry = new Map<string, IToolCommand>([
         if (args.cwd !== undefined && cwd === undefined) {
           return { content: '[Error: invalid argument "cwd" (expected a non-empty string)]' };
         }
+        let failed = false;
         const commandOutput = await runCommand(
           args.command,
           args.shell,
@@ -633,9 +638,15 @@ export const toolRegistry = new Map<string, IToolCommand>([
           context?.yoloMode ?? false,
           signal,
           context?.sessionId,
-          context?.redactSecrets ?? true
+          context?.redactSecrets ?? true,
+          () => {
+            failed = true;
+          }
         );
-        return { content: withUnknownArgumentNote(commandOutput, args, runCommandToolSchema) };
+        return {
+          content: withUnknownArgumentNote(commandOutput, args, runCommandToolSchema),
+          ...(failed ? { isError: true } : {}),
+        };
       },
     },
   ],
@@ -716,6 +727,7 @@ export const toolRegistry = new Map<string, IToolCommand>([
         if (typeof args.url !== 'string' || args.url.trim().length === 0) {
           return { content: '[Error: missing required argument "url"]' };
         }
+        let failed = false;
         const content = await runFetchUrl(
           {
             url: args.url,
@@ -730,9 +742,15 @@ export const toolRegistry = new Map<string, IToolCommand>([
           context?.model, // Use parent's Airia model, not the subagent's local model
           context?.numCtx,
           signal,
-          context?.contextUsage
+          context?.contextUsage,
+          () => {
+            failed = true;
+          }
         );
-        return { content: appendCitationReminder(content, context?.citeSources) };
+        return {
+          content: appendCitationReminder(content, context?.citeSources),
+          ...(failed ? { isError: true } : {}),
+        };
       },
     },
   ],

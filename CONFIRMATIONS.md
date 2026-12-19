@@ -17,6 +17,27 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-073 — messages with no database id may still be saved twice after a retry or `/compact`
+
+- **Claim (inferred from the code, 2026-12-19; not run):** `mergeClientMessages` (`src/services/clientMessageMerge.ts`) appends every id-less client message past the common prefix. A Retry replays a body holding the user message the failed attempt already saved (duplicated if a compaction rewrote the history in between), and the page's copy of a `/compact` summary has a temporary id until the next reload.
+- **To confirm:** through the real chat route, save a turn, compact the stored history, then post the original body again and count the copies of the prompt. Separately, run `/compact` in the page, send a message, and reload.
+
+### C-072 — Marginalia: the personal-key quota, and whether the shared `public` key ever answers
+
+- **Status:** Partly measured (2026-12-19); the quota questions are unconfirmed.
+- **Measured:** `GET https://api2.marginalia-search.com/search?query=…&count=…` with `API-Key: public` returned HTTP 429 with the plain-text body `QPM Limit Exceeded` on the only live probe of the 2026-12-19 full-suite run — the shared pool was saturated at that moment. The response shape (`{ query, license, results: [{ url, title, description, rank, … }] }`) is read from the docs, NOT from a live 2xx answer: a success path has not been observed from this machine.
+- **Not verified:** (1) the exact quota a free personal key gets (the docs do not publish one; `marginaliaSearch.ts` therefore never promises a number for keyed traffic); (2) whether the shared `public` key ever succeeds, and how often; (3) whether `retry-after` is ever sent on a 429 here (the parser tolerates it; no live 429 carried it); (4) whether a 2xx reply can ever be plain text — `parseResults` treats non-JSON on a success as an error, which would be wrong if not.
+- **How to confirm:** email `contact@marginalia-search.com` for a personal key, put it in `MARGINALIA_API_KEY`, and run one search: check 200 + JSON at a time the `public` key 429s, and watch the headers for `retry-after` and any quota announcement. Retry the `public` key at different hours to gauge the pool.
+- **Why it matters:** with the shared key dry most of the time, Marginalia is dead weight in the chain unless the owner has a key; the 429 hint exists to close that loop.
+
+### C-071 — FreeSerp: index size, longevity, and whether it honours what it documents
+
+- **Status:** Partly measured (2026-12-19); the rest is unconfirmed.
+- **Measured:** `GET https://freeserp.ai/api.php?index=web&q=test&size=3` returned `ok: true` with 3 results in ~5.8 s wall time (`took_ms: 5757` in the reply); the reply's own `total_note` says the index returns the top 100 candidates after de-duplication, with no exhaustive hit count, and `total: 30` for that query — so it is a thin index. `size` was honoured on that one call.
+- **Not verified:** (1) the index size and coverage beyond that one query; (2) the service's longevity and terms — it is described elsewhere as a free one-man operation with no uptime or funding commitment, and could vanish; (3) whether every documented parameter (`index` values, sort, filters) is honoured — only `index=web`, `q` and `size` are sent; (4) any quota: no rate-limit headers or documented limit was seen, so the 2-concurrent limiter and the 30 s timeout are precaution, not measured policy.
+- **How to confirm:** read freeserp.ai's docs/terms pages directly; run one query per documented parameter and check the reply; repeat the probe from a second egress to see whether a quota exists.
+- **Why it matters:** FreeSerp sits LAST in `DEFAULT_ENGINE_ORDER` precisely because of (2); if it dies, the catalogue entry and the note are the only place its status is recorded.
+
 ### C-070 — context pruning (`manage_context`): not run with a live model or in a browser
 
 - **Status:** Not verified (2026-12-19). Covered by tests with a scripted provider only.

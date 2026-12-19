@@ -70,9 +70,12 @@ describe('PUT /api/config saves the engine order', () => {
     expect(stored().webSearch.disabledEngines).toStrictEqual(['duckduckgo']);
   });
 
-  test.each([[['tavily', 'duckduckgo', 'ollama']], [['keenable', 'mwmbl', 'duckduckgo']]])(
-    'the newest engine ids are accepted by the same save path the Settings page uses: %j',
-    async (order) => {
+  test.each([
+    [['tavily', 'duckduckgo', 'ollama']],
+    [['keenable', 'mwmbl', 'duckduckgo']],
+    // The two newest engine ids (2026-12-19) take the same save path.
+    [['freeserp', 'marginalia', 'duckduckgo']],
+  ])('the newest engine ids are accepted by the same save path the Settings page uses: %j', async (order) => {
       const { status } = await put({ engineOrder: order, disabledEngines: [] });
       expect(status).toBe(200);
       expect(stored().webSearch.engineOrder).toStrictEqual(order);

@@ -61,6 +61,8 @@ export interface FetchUrlOptions {
    */
   contextUsage?: (() => ContextUsage | undefined) | undefined;
   onProgress?: (message: string) => void;
+  /** Called when the page could not be fetched. */
+  onFailure?: () => void;
 }
 
 type UsageReading =
@@ -119,6 +121,7 @@ export class FetchUrlTool {
   private readonly numCtx: number | undefined;
   private readonly contextUsage: (() => ContextUsage | undefined) | undefined;
   private readonly onProgress: ((message: string) => void) | undefined;
+  private readonly onFailure: (() => void) | undefined;
 
   constructor(options: FetchUrlOptions) {
     this.settings = options.settings;
@@ -126,6 +129,7 @@ export class FetchUrlTool {
     this.numCtx = options.numCtx;
     this.contextUsage = options.contextUsage;
     this.onProgress = options.onProgress;
+    this.onFailure = options.onFailure;
   }
 
   async run(args: FetchUrlToolArgs, signal?: AbortSignal): Promise<string> {
@@ -228,6 +232,7 @@ export class FetchUrlTool {
       const warning = buildContextWindowWarning(body, this.model, usage?.windowTokens, wholePage);
       return assemblePageResult({ ...parts, warning, linksBlock: chosenLinks });
     } catch (err) {
+      this.onFailure?.();
       const reason = err instanceof Error ? err.message : String(err);
       return ['fetch_url_result:', `url: ${url}`, `error: failed to fetch page: ${reason}`].join(
         '\n'

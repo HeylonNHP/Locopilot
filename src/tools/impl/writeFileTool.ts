@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { ToolSchema } from '@/tools/tools';
 
+import { stopBeforeWriting } from '@/tools/stopBeforeWriting';
 import { resolveAgentPath, type WorkingDirectoryScope } from '@/tools/workingDirectory';
 
 export const writeFileToolSchema: ToolSchema = {
@@ -97,21 +98,20 @@ export class WriteFileTool {
             'warning: file already exists. Use mode "overwrite" to replace it, or mode "append" to add to it.',
           ].join('\n');
         }
-        await writeFile(absPath, args.content, { encoding: 'utf8', flag: 'wx', signal });
+        stopBeforeWriting(signal);
+        await writeFile(absPath, args.content, { encoding: 'utf8', flag: 'wx' });
         return formatWriteResult(absPath, 'create', args.content);
       }
 
       if (mode === 'overwrite') {
-        await writeFile(absPath, args.content, { encoding: 'utf8', signal });
+        stopBeforeWriting(signal);
+        await writeFile(absPath, args.content, { encoding: 'utf8' });
         return formatWriteResult(absPath, 'overwrite', args.content);
       }
 
       // mode === 'append'
-      // `appendFile`'s options type in @types/node doesn't include `Abortable`,
-      // so we assign to a variable first — TypeScript skips excess-property
-      // checks on non-literals, while the runtime still receives `signal`.
-      const appendOpts = { encoding: 'utf8' as const, signal };
-      await appendFile(absPath, args.content, appendOpts);
+      stopBeforeWriting(signal);
+      await appendFile(absPath, args.content, { encoding: 'utf8' });
 
       return formatWriteResult(absPath, 'append', args.content);
     } catch (err) {

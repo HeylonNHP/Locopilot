@@ -73,6 +73,7 @@ import {
 import { recordDiscoveredCap } from '@/services/capResolver';
 import { isChatMessage } from '@/services/chatMessageGuard';
 import { createSystemPrompt } from '@/services/chatSession';
+import { mergeClientMessages } from '@/services/clientMessageMerge';
 import {
   compactHistory,
   computeCompactionTriggerTokens,
@@ -142,6 +143,7 @@ import {
   MermaidRecoveryTracker,
   validateMermaidFences,
 } from '@/services/mermaidRecovery';
+import { PendingSessionWrite } from '@/services/pendingSessionWrite';
 import { checkCompleteness } from '@/services/promptLoop';
 import {
   buildProviderRequestContext,
@@ -191,6 +193,7 @@ import {
   type ToolOutputSink,
   TOOLS,
 } from '@/tools/tools';
+import { marginaliaKeyFromEnv } from '@/tools/web/marginaliaSearch';
 import { mwmblKeyFromEnv } from '@/tools/web/mwmblSearch';
 import { findOllamaSearchTarget } from '@/tools/web/ollamaSearch';
 import { tavilyKeyFromEnv } from '@/tools/web/tavilySearch';
@@ -231,53 +234,6 @@ const KNOWN_SAMPLING_PARAMS = new Set<string>([
 
 function isKnownSamplingParam(name: string): boolean {
   return KNOWN_SAMPLING_PARAMS.has(name);
-}
-
-/** Compare two persisted messages for the initial-state merge. */
-function messagesEqual(a: ChatMessage, b: ChatMessage): boolean {
-  if (a.role !== b.role) return false;
-  if (a.content !== b.content) return false;
-  if (a.role === 'tool' || b.role === 'tool') {
-    // Tool messages are identified by tool_call_id. Content is already
-    // compared above, but we repeat the check here so this branch is
-    // self-contained and defensive against display-only client artifacts
-    // that may share a position but have a different payload.
-    const aTool = a as { role: 'tool'; tool_call_id?: string; content: string };
-    const bTool = b as { role: 'tool'; tool_call_id?: string; content: string };
-    if (aTool.tool_call_id !== bTool.tool_call_id) return false;
-    if (aTool.content !== bTool.content) return false;
-    return true;
-  }
-  const aMsg = a as ChatMessage;
-  const bMsg = b as ChatMessage;
-  if (aMsg.tool_calls || bMsg.tool_calls) {
-    return JSON.stringify(aMsg.tool_calls) === JSON.stringify(bMsg.tool_calls);
-  }
-  return true;
-}
-
-/**
- * Merge the client's view of the conversation into the freshly-loaded DB state.
- * Preserves any messages already persisted (e.g. from a concurrent tab) and
- * appends only the client messages that are new.
- */
-function mergeClientMessages(fresh: ChatMessage[], client: ChatMessage[]): ChatMessage[] {
-  let prefix = 0;
-  const maxPrefix = Math.min(fresh.length, client.length);
-  while (prefix < maxPrefix && messagesEqual(fresh[prefix]!, client[prefix]!)) {
-    prefix++;
-  }
-  return [
-    ...fresh,
-    ...client.slice(prefix).filter((message) => {
-      // Client-only messages have no durable identity yet and must be appended.
-      // A numeric ID that is absent from fresh was removed or replaced while
-      // this request was in flight; do not resurrect that stale row.
-      return (
-        typeof message.id !== 'number' || fresh.some((persisted) => persisted.id === message.id)
-      );
-    }),
-  ];
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
@@ -592,11 +548,9 @@ export async function POST(req: NextRequest): Promise<Response> {
       let contextPruningOffered = false;
       let compactionsThisRequest = 0;
       let turnEndRecorded = false;
-      // Server-generated messages that have not yet been persisted.
-      // flushSessionState appends these to the fresh DB message list.
-      // Compaction uses a full replacement instead.
-      const pendingAppends: ChatMessage[] = [];
-      let pendingReplace: ChatMessage[] | null = null;
+      // Server-generated messages that have not yet been persisted, or the
+      // compacted history that replaces what is saved.
+      const pendingWrite = new PendingSessionWrite();
       // What each `run_subagents` call's agents printed, per call. The page's
       // bubbles are live only (the end-of-turn reload reads the database), so
       // each call's traces are persisted on the tool message that answers it —
@@ -619,7 +573,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         for (const steer of clearSteerMessages(activeSessionId)) {
           const steerMessage: ChatMessage = { role: 'user', content: steer.text };
           currentMessages.push(steerMessage);
-          pendingAppends.push(steerMessage);
+          pendingWrite.append(steerMessage);
         }
       }
 
@@ -638,7 +592,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         // would otherwise drop sub-agent log bubbles forever. The
         // backoff is short (50ms x attempt) so the route does not
         // stall noticeably on a successful retry, and we keep
-        // `pendingReplace` / `pendingAppends` intact between attempts
+        // `pendingWrite` intact between attempts
         // so every retry persists the SAME content the caller queued.
         // Each retry re-enters `enqueueSessionWrite`, which refetches
         // `loadSessionMessages` inside the queue - that's fine because
@@ -677,38 +631,24 @@ export async function POST(req: NextRequest): Promise<Response> {
           return { ok: false, error: message };
         }
 
-        if (pendingReplace) {
-          const replacement = pendingReplace;
-          const result = await writeOnce('flushSessionState pendingReplace', () =>
-            enqueueSessionWrite(sessionId, () => replacement, {
-              promptEvalCount,
-              evalCount,
-              ...statsForFlush({ replacing: true, breakdown: turnContextBreakdown }),
-            })
-          );
-          if (!result.ok) {
-            return result;
-          }
-          pendingReplace = null;
-          pruneMarksDirty = false;
-        } else if (pendingAppends.length > 0 || pruneMarksDirty) {
-          const appends = [...pendingAppends];
-          const syncMarks = pruneMarksDirty;
-          const withAppends = (fresh: ChatMessage[]): ChatMessage[] => {
-            const next = [...fresh, ...appends];
+        if (!pendingWrite.isEmpty || pruneMarksDirty) {
+          const batch = pendingWrite.take();
+          const syncMarks = pruneMarksDirty && !batch.replacing;
+          const build = (fresh: ChatMessage[]): ChatMessage[] => {
+            const next = batch.build(fresh);
             return syncMarks ? syncPruneMarks(currentMessages, next) : next;
           };
-          const result = await writeOnce('flushSessionState pendingAppends', () =>
-            enqueueSessionWrite(sessionId, withAppends, {
+          const result = await writeOnce('flushSessionState', () =>
+            enqueueSessionWrite(sessionId, build, {
               promptEvalCount,
               evalCount,
-              ...statsForFlush({ replacing: false, breakdown: turnContextBreakdown }),
+              ...statsForFlush({ replacing: batch.replacing, breakdown: turnContextBreakdown }),
             })
           );
           if (!result.ok) {
             return result;
           }
-          pendingAppends.length = 0;
+          batch.commit();
           pruneMarksDirty = false;
         }
         return { ok: true };
@@ -817,7 +757,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               tool_call_id: toolId,
             };
             normalizedMessages.push(missingToolMessage);
-            pendingAppends.push(missingToolMessage);
+            pendingWrite.append(missingToolMessage);
             debugLog.toolMessage({
               layer: 'route',
               action: 'synthesize',
@@ -1065,6 +1005,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           // `config.json` (C-048) and never into the page.
           const tavilyKey = tavilyKeyFromEnv();
           const mwmblKey = mwmblKeyFromEnv();
+          const marginaliaKey = marginaliaKeyFromEnv();
           return {
             yoloMode: config?.yolo ?? false,
             citeSources: config?.citeSources ?? true,
@@ -1103,6 +1044,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               ...(ollamaSearchTarget === undefined ? {} : { ollamaSearch: ollamaSearchTarget }),
               ...(tavilyKey === undefined ? {} : { tavilyKey }),
               ...(mwmblKey === undefined ? {} : { mwmblKey }),
+              ...(marginaliaKey === undefined ? {} : { marginaliaKey }),
             },
             subAgent: {
               ...providerSettings,
@@ -1856,12 +1798,12 @@ export async function POST(req: NextRequest): Promise<Response> {
           // the latest user message verbatim" anchor (`isSyntheticNudge` /
           // split.ts) protects it automatically — it is genuine user
           // content, not a synthetic nudge, so it is persisted normally
-          // (pendingAppends) rather than following the ephemeral-nudge path.
+          // (`pendingWrite`) rather than following the ephemeral-nudge path.
           if (activeSessionId !== undefined) {
             for (const steer of drainSteerMessages(activeSessionId, 'main')) {
               const steerMessage: ChatMessage = { role: 'user', content: steer.text };
               currentMessages.push(steerMessage);
-              pendingAppends.push(steerMessage);
+              pendingWrite.append(steerMessage);
               sendEvent('status', {
                 phase: 'steer_applied',
                 steerId: steer.id,
@@ -2035,7 +1977,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 // turn, and that compaction gets a full budget of attempts.
                 compactionFailureStreak = 0;
                 // Persist compacted history so the frontend sees the reduced state.
-                pendingReplace = [...currentMessages];
+                pendingWrite.replaceWith(currentMessages);
                 // LLM-only nudge – not sent to the client and not persisted.
                 // Carries the cumulative compaction count and current usage so
                 // the model can recognise it is repeatedly hitting the context
@@ -3133,7 +3075,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
             currentMessages.push(assistantMessage, ...toolResults);
             inFlightBatch = undefined; // the batch is part of the history now
-            pendingAppends.push(assistantMessage, ...toolResults);
+            pendingWrite.append(assistantMessage, ...toolResults);
             // A tool-call turn is productive regardless of its text.
             emptyResponseRecovery.reset();
             debugLog.messageArraySummary(
@@ -3193,7 +3135,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           // parse errors back to the model instead of displaying it.
           //
           // This MUST stay above both pushes below. A no-tool-call final
-          // response is persisted only via `pendingAppends` (flushed by
+          // response is persisted only via `pendingWrite` (flushed by
           // `flushSessionState`), so not pushing it is what keeps the
           // rejected draft out of SQLite entirely — it exists only in the
           // in-memory `currentMessages` as context for the retry. Moving this
@@ -3223,7 +3165,7 @@ export async function POST(req: NextRequest): Promise<Response> {
               mermaidRecovery.recordAttempt();
               currentMessages.push(assistantMessage, buildMermaidRecoveryNudge(fenceErrors));
               // The fix-up nudge goes into `currentMessages` ONLY — never
-              // `pendingAppends` — so the LLM sees it on the next inference
+              // `pendingWrite` — so the LLM sees it on the next inference
               // without it being persisted and re-injected as a stale
               // directive on a later turn. The marker prefix keeps compaction
               // from anchoring on it.
@@ -3257,7 +3199,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           }
 
           currentMessages.push(assistantMessage);
-          pendingAppends.push(assistantMessage);
+          pendingWrite.append(assistantMessage);
 
           if (hasMeaningfulAssistantContent(assistantMessage)) {
             emptyResponseRecovery.reset();
@@ -3272,7 +3214,7 @@ export async function POST(req: NextRequest): Promise<Response> {
             );
             currentMessages.push(recoveryMessage);
             // Note: the recovery nudge is intentionally NOT pushed to
-            // `pendingAppends`. The post-compaction nudge (above) follows
+            // `pendingWrite`. The post-compaction nudge (above) follows
             // the same pattern - `currentMessages` only - so the in-memory
             // LLM context observes the nudge on the next inference without
             // it being persisted to the DB. Persisting it caused the row to

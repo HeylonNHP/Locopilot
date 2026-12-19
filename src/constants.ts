@@ -277,3 +277,6 @@ export const SSE_CONTENT_TYPE = 'text/event-stream';
 
 /** How long `run_command` waits for one `stat` of its working directory (a dead network mount can hang forever). */
 export const STAT_TIMEOUT_MS = 5000;
+
+/** How many times a sub-agent may run an identical call that keeps failing. */
+export const MAX_IDENTICAL_FAILED_ATTEMPTS = 3;

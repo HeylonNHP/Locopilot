@@ -301,7 +301,10 @@ export async function dispatchMCPToolCall(
       handle = await manager.connect(serverName, { interactive: false });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { content: `[MCP error: failed to connect to server "${serverName}": ${message}]` };
+      return {
+        content: `[MCP error: failed to connect to server "${serverName}": ${message}]`,
+        isError: true,
+      };
     }
   }
   if (!handle) {
@@ -384,6 +387,7 @@ export async function dispatchMCPToolCall(
   if (result.kind === 'timeout') {
     return {
       content: `[MCP error: call to "${serverName}/${toolName}" timed out after ${timeoutMs}ms]`,
+      isError: true,
     };
   }
 
@@ -536,6 +540,7 @@ function formatMCPResult(
   if (conventional.isError) {
     return {
       content: `[MCP "${serverName}/${toolName}" returned an error]\n${joined || '(no message)'}`,
+      isError: true,
     };
   }
   return {
