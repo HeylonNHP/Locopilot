@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { useClickOutsideEscape } from '@/app/hooks/useClickOutsideEscape';
 import { type LLmModel, useChat } from '@/app/lib/chatStore';
+import { fetchModelList } from '@/app/lib/modelsClient';
 import {
   saveDefaultsPatch,
   saveFailureMessage,
@@ -363,6 +364,23 @@ export default function ModelSelector({
   );
 
   const [search, setSearch] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  // Ask the server to forget what it knows about the providers' models and
+  // list them again. A failed fetch keeps the list on screen.
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    setRefreshError(null);
+    const list = await fetchModelList(true);
+    if (list) {
+      dispatch({ type: 'SET_MODELS', models: list.models });
+      if (list.errors.length > 0) setRefreshError(list.errors.join('\n'));
+    } else {
+      setRefreshError('Could not refresh the model list.');
+    }
+    setRefreshing(false);
+  }, [dispatch]);
   const [position, setPosition] = useState({ left: 0, bottom: 0, maxHeight: 420 });
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -654,7 +672,36 @@ export default function ModelSelector({
           className="model-selector-search"
           autoFocus
         />
+        <button
+          type="button"
+          className="model-selector-refresh"
+          onClick={() => void handleRefresh()}
+          disabled={refreshing}
+          title="Refresh the model list from every provider"
+          aria-label="Refresh models"
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            className={refreshing ? 'model-selector-refresh-spin' : undefined}
+          >
+            <path
+              d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
       </div>
+      {refreshError && (
+        <div className="model-selector-refresh-error" role="alert">
+          {refreshError}
+        </div>
+      )}
       <div className="model-selector-list">
         {mode === 'compaction' && (
           <button

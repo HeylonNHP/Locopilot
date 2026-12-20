@@ -451,6 +451,7 @@ describe('the form is wired into Settings', () => {
   test('the page loads models and the form refreshes them through the same function', () => {
     expect(read('src/app/hooks/useDataLoaders.ts')).toContain('await fetchModelList()');
     expect(read('src/app/lib/modelsClient.ts')).toContain("fetch('/api/models')");
+    expect(read('src/app/lib/modelsClient.ts')).toContain("fetch('/api/models?refresh=1')");
   });
 
   test('the config route validates providers with the shared module, not a copy', () => {

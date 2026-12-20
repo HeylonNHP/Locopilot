@@ -6,6 +6,7 @@ import { access, readFile } from 'node:fs/promises';
 import type { Config } from '@/types/chatConfig';
 
 import { openaiCompatibleAdapter } from '@/services/adapters/openaiCompatibleAdapter';
+import { invalidateCapCache } from '@/services/capResolver';
 import {
   buildLlmRequestContext,
   fetchLlmModelInfo,
@@ -14,10 +15,17 @@ import {
   type LlmModel,
   type LlmRequestContext,
 } from '@/services/llm';
-import { recordProviderListFailure, recordProviderModels } from '@/services/modelIndex';
+import {
+  invalidateModelIndex,
+  recordProviderListFailure,
+  recordProviderModels,
+} from '@/services/modelIndex';
 import { CONFIG_PATH } from '@/services/paths';
 import { getNormalizedProviders } from '@/services/providerResolver';
-import { discoverReasoningLevels } from '@/services/reasoningLevelsDiscovery';
+import {
+  clearReasoningLevelsCache,
+  discoverReasoningLevels,
+} from '@/services/reasoningLevelsDiscovery';
 
 async function loadConfig(): Promise<Config | null> {
   try {
@@ -35,8 +43,18 @@ interface ProviderModel extends LlmModel {
   provider: 'ollama' | 'openai-compatible';
 }
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request?: Request): Promise<NextResponse> {
   try {
+    // `?refresh=1` is the picker's Refresh button: forget what the server
+    // learned about the providers' models (the model index, context maxima
+    // and reasoning levels) so everything below is asked of them again.
+    // The vision and sampling caches are NOT cleared: they also hold what a
+    // provider's 400 taught us, which a refresh cannot rediscover.
+    if (request && new URL(request.url).searchParams.get('refresh') === '1') {
+      invalidateModelIndex();
+      invalidateCapCache();
+      clearReasoningLevelsCache();
+    }
     const config = await loadConfig();
     const providers = getNormalizedProviders(config);
     if (providers.length === 0) {

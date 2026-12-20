@@ -13,10 +13,13 @@ export interface ModelList {
  * `null` when the request fails or the server refuses (no provider yet, an
  * unreadable config). The caller keeps whatever list it already has: nothing
  * here throws, and nothing is written to the store.
+ *
+ * `refresh` makes the server drop its cached model facts first (the model
+ * picker's Refresh button).
  */
-export async function fetchModelList(): Promise<ModelList | null> {
+export async function fetchModelList(refresh = false): Promise<ModelList | null> {
   try {
-    const res = await fetch('/api/models');
+    const res = refresh ? await fetch('/api/models?refresh=1') : await fetch('/api/models');
     if (!res.ok) {
       return null;
     }
