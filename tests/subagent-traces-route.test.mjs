@@ -281,6 +281,17 @@ describe('a turn that calls run_subagents', () => {
     expect(tool.subagentTraces[0].steps).toStrictEqual(live);
   });
 
+  test('the saved trace carries the last context reading the live event sent', () => {
+    const callId = events.find(([event]) => event === 'tool_call')?.[1]?.toolCallId;
+    const readings = events.filter(
+      ([event, data]) => event === 'subagent_context' && data.toolCallId === callId
+    );
+    expect(readings.length).toBeGreaterThan(0);
+    const { usedTokens, windowTokens, compactAtTokens } = readings.at(-1)[1];
+    const trace = saved.find((message) => message.role === 'tool').subagentTraces[0];
+    expect(trace.contextUsage).toStrictEqual({ usedTokens, windowTokens, compactAtTokens });
+  });
+
   test('the saved trace marks the turn of the final report, as the live event did (Phase 3)', () => {
     const callId = events.find(([event]) => event === 'tool_call')?.[1]?.toolCallId;
     const finals = events.filter(([event]) => event === 'subagent_final');
