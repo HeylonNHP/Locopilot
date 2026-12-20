@@ -29,6 +29,9 @@ export default function SessionSidebar({
   onSearchSessions,
 }: Props) {
   const { state } = useChat();
+  const modelLabel = state.model
+    ? (state.models.find((m) => m.name === state.model)?.displayName ?? state.model)
+    : null;
   const [searchQuery, setSearchQuery] = useState('');
   const isFirstRender = useRef(true);
   // The query `onSearchSessions` was last called with, so a synchronous clear
@@ -196,13 +199,33 @@ export default function SessionSidebar({
           </>
         )}
       </div>
-      <div onClick={onSettings} className="sidebar-footer" title="Click to open settings">
-        {state.model && (
-          <div>
-            Model: {state.models.find((m) => m.name === state.model)?.displayName ?? state.model}
-          </div>
-        )}
-        {!state.model && <div>No model selected</div>}
+      <div className="sidebar-footer">
+        <button
+          type="button"
+          className="sidebar-footer-btn"
+          onClick={onSettings}
+          title="Open settings"
+          aria-label={modelLabel ? `Open settings. Current model: ${modelLabel}` : 'Open settings'}
+        >
+          <svg
+            className="sidebar-footer-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span className="sidebar-footer-label">Settings</span>
+          <span className="sidebar-footer-text" title={modelLabel ?? undefined}>
+            {modelLabel ?? 'No model selected'}
+          </span>
+        </button>
       </div>
     </div>
   );
