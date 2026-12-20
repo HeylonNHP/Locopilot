@@ -21,6 +21,8 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 **Added 2026-12-20** (see CHANGELOG: saved runs, `resume_subagent`, `get_subagent_transcript`, the "resumable" badge). Covered by tests against a fake Ollama server and in-memory databases only.
 
+**Verified 2026-12-20 in the running app (dev server, home llama.cpp `Qwen4-35B-A3B-UD-Q4_K_M`, one throwaway conversation, deleted afterwards):** a `run_subagents` agent running four `sleep 10; echo STEP-n` commands was stopped during step 3. The card said STOPPED, gave `Saved run: sa_…` and showed the "↻ resumable" badge once the turn ended. Sending "continue" made the model call `resume_subagent` with that handle; the agent skipped steps 1 and 2, re-ran step 3, finished step 4 and reported all four; the row ended `completed` (turn 6). Deleting the conversation removed the run (cascade). Items 1 and 2 below are therefore confirmed for that model only; still open: the badge after a page reload, a FAILED (not stopped) run, a second model, and items 3 to 7.
+
 **Not verified, each with how to confirm (use a scratch directory or a throwaway conversation; never record keys here):**
 
 1. **A real model resumes well.** Start a `run_subagents` call that makes several tool calls, press Stop, then send "continue". **Confirm:** the result shows `Saved run: sa_…`; the model calls `resume_subagent` instead of redoing the work; the resumed agent does not repeat finished steps and finishes. Repeat with a failure (disconnect the provider mid-run).
