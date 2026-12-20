@@ -14,11 +14,24 @@ import {
 import { fetchRequestedWindow } from '@/app/lib/numCtxClient';
 import { patchProviderNumCtx } from '@/app/lib/providersClient';
 import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelectionClient';
+import {
+  ADVANCED_SUMMARY,
+  contextSummary,
+  modelsSummary,
+  promptSummary,
+  providersSummary,
+  safetySummary,
+  webSearchSummary,
+} from '@/app/lib/settingsSummaries';
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
 import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
-import { normaliseEngineOrder, type SearchEngineId } from '@/services/searchEngineCatalog';
+import {
+  activeSearchEngines,
+  normaliseEngineOrder,
+  type SearchEngineId,
+} from '@/services/searchEngineCatalog';
 import {
   compactionSelectionEquals,
   compactionSelectionForModel,
@@ -28,7 +41,9 @@ import {
 import { type ReasoningEffort } from '@/types/chatConfig';
 
 import ProviderSection from './ProviderSection';
+import { revealSettingsField } from './revealField';
 import SearchEngineOrder from './SearchEngineOrder';
+import SettingsSection from './SettingsSection';
 
 import './SettingsModal.scss';
 
@@ -323,6 +338,7 @@ export default function SettingsModal({ onClose }: Props) {
     const numCtxInput = interpretNumCtxInput(numCtx, windowInForce.value);
     if (numCtxInput.kind === 'invalid') {
       setSaveError('Context size must be a whole number greater than 0.');
+      revealSettingsField('context', 'settings-context-size');
       return;
     }
 
@@ -338,6 +354,7 @@ export default function SettingsModal({ onClose }: Props) {
       setSaveError(
         'That compaction model does not name a provider. Pick a model of a configured provider.'
       );
+      revealSettingsField('models', 'settings-compaction-model');
       setIsSaving(false);
       return;
     }
@@ -634,6 +651,29 @@ export default function SettingsModal({ onClose }: Props) {
     }
   };
 
+  const modelLabelFor = (name: string | null, providerId: string | null) => {
+    if (!name) return null;
+    const found =
+      state.models?.find((m) => m.name === name && m.providerId === providerId) ??
+      state.models?.find((m) => m.name === name);
+    return found?.displayName ?? name;
+  };
+  const summaries = {
+    providers: providersSummary(state.providers?.length ?? 0),
+    models: modelsSummary({
+      modelLabel: modelLabelFor(model, mainProviderId),
+      compactionModel,
+      compactionLabel: modelLabelFor(compactionModel, compactionProviderId),
+    }),
+    context: contextSummary(numCtx),
+    safety: safetySummary({ yolo, redactSecrets }),
+    web: webSearchSummary({
+      enabledEngines: activeSearchEngines(engineOrder, disabledEngines).length,
+      citeSources,
+    }),
+    prompt: promptSummary(promptTimestamps),
+  };
+
   if (!isMounted) return null;
 
   return createPortal(
@@ -656,110 +696,53 @@ export default function SettingsModal({ onClose }: Props) {
             Settings
           </h3>
 
-          <ProviderSection onProviderAdded={handleProviderAdded} />
-
-          <div className="settings-grid">
-            <div className="settings-row">
-              <label className="settings-label" htmlFor="settings-model">
-                Model
-              </label>
-              <select
-                id="settings-model"
-                ref={firstFieldRef}
-                value={selectedMainValue}
-                onChange={(e) => handleMainModelChange(e.target.value)}
-                className="settings-input"
-              >
-                <option value="">Select a model...</option>
-                {renderModelOptions()}
-              </select>
+          {saveError && (
+            <div className="settings-error" role="alert">
+              {saveError}
             </div>
+          )}
 
-            <div className="settings-row">
-              <label className="settings-label" htmlFor="settings-compaction-model">
-                Compaction Model
-              </label>
-              <select
-                id="settings-compaction-model"
-                value={selectedCompactionValue}
-                onChange={(e) => handleCompactionModelChange(e.target.value)}
-                className="settings-input"
-              >
-                <option value={INHERIT_COMPACTION_VALUE}>Use the default</option>
-                <option value="">Same as main model</option>
-                {renderModelOptions()}
-              </select>
-            </div>
-          </div>
+          <SettingsSection
+            id="providers"
+            title="Providers"
+            summary={summaries.providers}
+            defaultOpen
+          >
+            <ProviderSection onProviderAdded={handleProviderAdded} />
+          </SettingsSection>
 
-          <div className="settings-grid">
-            <div className="settings-row">
-              <label className="settings-label" htmlFor="settings-context-size">
-                Context Size
-              </label>
-              <input
-                id="settings-context-size"
-                type="number"
-                value={numCtx}
-                onChange={(e) => {
-                  setNumCtxEdited(true);
-                  setNumCtx(e.target.value);
-                }}
-                placeholder={state.requestedNumCtx === null ? 'Loading…' : undefined}
-                aria-describedby={numCtxOverrideNote ? 'settings-context-size-note' : undefined}
-                className="settings-input"
-              />
-              {numCtxOverrideNote && (
-                <span
-                  id="settings-context-size-note"
-                  className="text-secondary"
-                  style={{ fontSize: '0.8em', marginTop: 4 }}
-                >
-                  {numCtxOverrideNote}
-                </span>
-              )}
-            </div>
-
-            {(() => {
-              // What the SERVER reports for the selected model: the window it
-              // will use, and whether the model's maximum limits it. The row
-              // is shown when the maximum is the limit, or when the server
-              // does not know the maximum; before it has answered the user
-              // sees only their own setting. Nothing is worked out here.
-              const { limit, cappedAt, maxUnknown } = describeContextWindow({
-                effective: state.effectiveNumCtx,
-                modelMax: state.modelMaxNumCtx,
-              });
-              if (limit === null || (cappedAt === null && !maxUnknown)) return <div />;
-              return (
-                <div className="settings-row">
-                  <span className="settings-label">Effective Context Size</span>
-                  <span
-                    className="settings-input text-secondary"
-                    style={{ display: 'inline-flex', alignItems: 'center' }}
-                  >
-                    {cappedAt === null
-                      ? `${limit.toLocaleString()} (model max unknown)`
-                      : `${cappedAt.toLocaleString()} (capped by model limit)`}
-                  </span>
-                </div>
-              );
-            })()}
-          </div>
-
-          <div className="settings-grid">
-            <div className="settings-row">
-              <span className="settings-label">Execution Mode</span>
-              <div className="flex items-center gap-12">
-                <input
-                  id="yolo-toggle"
-                  type="checkbox"
-                  checked={yolo}
-                  onChange={(e) => setYolo(e.target.checked)}
-                />
-                <label htmlFor="yolo-toggle" className="font-14 text-primary">
-                  {yolo ? 'YOLO (Automatic execution)' : 'Standard (Confirm commands)'}
+          <SettingsSection id="models" title="Models" summary={summaries.models} defaultOpen>
+            <div className="settings-grid">
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="settings-model">
+                  Model (this chat and new chats)
                 </label>
+                <select
+                  id="settings-model"
+                  ref={firstFieldRef}
+                  value={selectedMainValue}
+                  onChange={(e) => handleMainModelChange(e.target.value)}
+                  className="settings-input"
+                >
+                  <option value="">Select a model...</option>
+                  {renderModelOptions()}
+                </select>
+              </div>
+
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="settings-compaction-model">
+                  Compaction Model (this chat and new chats)
+                </label>
+                <select
+                  id="settings-compaction-model"
+                  value={selectedCompactionValue}
+                  onChange={(e) => handleCompactionModelChange(e.target.value)}
+                  className="settings-input"
+                >
+                  <option value={INHERIT_COMPACTION_VALUE}>Use the default</option>
+                  <option value="">Same as main model</option>
+                  {renderModelOptions()}
+                </select>
               </div>
             </div>
 
@@ -785,199 +768,223 @@ export default function SettingsModal({ onClose }: Props) {
                 </select>
               </div>
             )}
-          </div>
+          </SettingsSection>
 
-          <div className="settings-row">
-            <span className="settings-label">Prompt Timestamps</span>
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center gap-12">
-                <input
-                  id="prompt-timestamps-toggle"
-                  type="checkbox"
-                  checked={promptTimestamps}
-                  onChange={(e) => setPromptTimestamps(e.target.checked)}
-                />
-                <label htmlFor="prompt-timestamps-toggle" className="font-14 text-primary">
-                  {promptTimestamps ? 'Sent to the model' : 'Hidden from the model'}
+          <SettingsSection id="context" title="Context" summary={summaries.context}>
+            <div className="settings-grid">
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="settings-context-size">
+                  Context Size
                 </label>
-              </div>
-              <span className="font-12 text-secondary">
-                Adds a [Sent YYYY-MM-DD HH:MM] header to each prompt the LLM sees. The wall-clock
-                time of every message is always recorded, so toggling this back on later reveals the
-                date for past messages.
-              </span>
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <span className="settings-label">Cite Web Sources</span>
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center gap-12">
                 <input
-                  id="cite-sources-toggle"
-                  type="checkbox"
-                  checked={citeSources}
-                  onChange={(e) => setCiteSources(e.target.checked)}
+                  id="settings-context-size"
+                  type="number"
+                  value={numCtx}
+                  onChange={(e) => {
+                    setNumCtxEdited(true);
+                    setNumCtx(e.target.value);
+                  }}
+                  placeholder={state.requestedNumCtx === null ? 'Loading…' : undefined}
+                  aria-describedby={numCtxOverrideNote ? 'settings-context-size-note' : undefined}
+                  className="settings-input"
                 />
-                <label htmlFor="cite-sources-toggle" className="font-14 text-primary">
-                  {citeSources ? 'On' : 'Off'}
-                </label>
+                {numCtxOverrideNote && (
+                  <span
+                    id="settings-context-size-note"
+                    className="text-secondary"
+                    style={{ fontSize: '0.8em', marginTop: 4 }}
+                  >
+                    {numCtxOverrideNote}
+                  </span>
+                )}
               </div>
-              <span className="font-12 text-secondary">
-                After web research (web_search / fetch_url), the model must cite its sources as
-                numbered links with a Sources list at the end of its answer. The numbered source
-                list is always shown to the model; this toggle controls whether it is instructed to
-                cite them.
-              </span>
-            </div>
-          </div>
 
-          <div className="settings-row">
-            <span className="settings-label">Redact Secrets in Command Output</span>
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center gap-12">
-                <input
-                  id="redact-secrets-toggle"
-                  type="checkbox"
-                  checked={redactSecrets}
-                  onChange={(e) => setRedactSecrets(e.target.checked)}
-                />
-                <label htmlFor="redact-secrets-toggle" className="font-14 text-primary">
-                  {redactSecrets ? 'On (redacted)' : 'Off (raw output)'}
-                </label>
-              </div>
-              <span className="font-12 text-secondary">
-                Command output is scanned for tokens, keys and passwords and replaced with
-                [REDACTED] before the model, the transcript or the browser see it. Turn this off for
-                verbatim output, with local models or when a false positive mangles what you need.
-                The text is also saved in this conversation's history. Terminal escape codes are
-                always stripped.
-              </span>
+              {(() => {
+                // What the SERVER reports for the selected model: the window it
+                // will use, and whether the model's maximum limits it. The row
+                // is shown when the maximum is the limit, or when the server
+                // does not know the maximum; before it has answered the user
+                // sees only their own setting. Nothing is worked out here.
+                const { limit, cappedAt, maxUnknown } = describeContextWindow({
+                  effective: state.effectiveNumCtx,
+                  modelMax: state.modelMaxNumCtx,
+                });
+                if (limit === null || (cappedAt === null && !maxUnknown)) return <div />;
+                return (
+                  <div className="settings-row">
+                    <span className="settings-label">Effective Context Size</span>
+                    <span
+                      className="settings-input text-secondary"
+                      style={{ display: 'inline-flex', alignItems: 'center' }}
+                    >
+                      {cappedAt === null
+                        ? `${limit.toLocaleString()} (model max unknown)`
+                        : `${cappedAt.toLocaleString()} (capped by model limit)`}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
-          </div>
+          </SettingsSection>
 
-          <div className="settings-row">
-            <label className="settings-label" htmlFor="strip-special-tokens-select">
-              Strip Special Model Tokens
-            </label>
-            <div className="flex flex-col gap-4">
-              <select
-                id="strip-special-tokens-select"
-                value={stripSpecialTokens ? 'enabled' : 'disabled'}
-                onChange={(e) => setStripSpecialTokens(e.target.value === 'enabled')}
-                className="settings-input"
-              >
-                <option value="enabled">Enabled (stripped)</option>
-                <option value="disabled">Disabled (kept as the model wrote them)</option>
-              </select>
-              <span className="font-12 text-secondary">
-                Removes control codes such as &lt;|endoftext|&gt; and &lt;|channel|&gt; from replies,
-                reasoning, tool results and tool-call arguments, live and as saved. Disabled keeps
-                them, so you can see what a model really sends; they are then also sent back to the
-                model in later turns. Applies from the next model call. The token count always
-                ignores them, whatever this says.
-              </span>
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <span className="settings-label">Chat Timeout</span>
-            <div className="flex items-center gap-12">
-              <input
-                type="number"
-                min="0"
-                aria-label="Timeout hours"
-                value={chatTimeoutHours}
-                onChange={(e) => setChatTimeoutHours(e.target.value)}
-                className="settings-input"
-                style={{ width: '80px' }}
-              />
-              <span className="font-14 text-primary">hours</span>
-              <input
-                type="number"
-                min="0"
-                max="59"
-                aria-label="Timeout minutes"
-                value={chatTimeoutMinutes}
-                onChange={(e) => setChatTimeoutMinutes(e.target.value)}
-                className="settings-input"
-                style={{ width: '80px' }}
-              />
-              <span className="font-14 text-primary">minutes</span>
-              <input
-                type="number"
-                min="0"
-                max="59"
-                aria-label="Timeout seconds"
-                value={chatTimeoutSeconds}
-                onChange={(e) => setChatTimeoutSeconds(e.target.value)}
-                className="settings-input"
-                style={{ width: '80px' }}
-              />
-              <span className="font-14 text-primary">seconds</span>
-            </div>
-          </div>
-
-          <div className="settings-grid">
+          <SettingsSection id="safety" title="Safety &amp; execution" summary={summaries.safety}>
             <div className="settings-row">
-              <label className="settings-label" htmlFor="settings-web-max-queries">
-                Web Search: Max Queries
-              </label>
-              <input
-                id="settings-web-max-queries"
-                type="number"
-                value={webMaxQueries}
-                onChange={(e) => setWebMaxQueries(e.target.value)}
-                className="settings-input"
-              />
+              <span className="settings-label">Execution Mode</span>
+              <div className="flex items-center gap-12">
+                <input
+                  id="yolo-toggle"
+                  type="checkbox"
+                  checked={yolo}
+                  onChange={(e) => setYolo(e.target.checked)}
+                />
+                <label htmlFor="yolo-toggle" className="font-14 text-primary">
+                  {yolo ? 'YOLO (Automatic execution)' : 'Standard (Confirm commands)'}
+                </label>
+              </div>
             </div>
 
             <div className="settings-row">
-              <label className="settings-label" htmlFor="settings-web-results-per-query">
-                Web Search: Results Per Query
-              </label>
-              <input
-                id="settings-web-results-per-query"
-                type="number"
-                value={webResultsPerQuery}
-                onChange={(e) => setWebResultsPerQuery(e.target.value)}
-                className="settings-input"
-              />
+              <span className="settings-label">Redact Secrets in Command Output</span>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-12">
+                  <input
+                    id="redact-secrets-toggle"
+                    type="checkbox"
+                    checked={redactSecrets}
+                    onChange={(e) => setRedactSecrets(e.target.checked)}
+                  />
+                  <label htmlFor="redact-secrets-toggle" className="font-14 text-primary">
+                    {redactSecrets ? 'On (redacted)' : 'Off (raw output)'}
+                  </label>
+                </div>
+                <span className="font-12 text-secondary">
+                  Tokens, keys and passwords in command output are replaced with [REDACTED] before
+                  the model, the transcript or the browser see them. Turn this off for verbatim
+                  output, e.g. when a false positive mangles what you need. Terminal escape codes
+                  are always stripped.
+                </span>
+              </div>
             </div>
-          </div>
+          </SettingsSection>
 
-          <div className="settings-row">
-            <label className="settings-label" htmlFor="settings-web-page-char-limit">
-              Web Search: Page Char Limit (0 = unlimited)
-            </label>
-            <input
-              id="settings-web-page-char-limit"
-              type="number"
-              value={webPerPageCharLimit}
-              onChange={(e) => setWebPerPageCharLimit(e.target.value)}
-              className="settings-input"
+          <SettingsSection id="web-search" title="Web search" summary={summaries.web}>
+            <SearchEngineOrder
+              order={engineOrder}
+              disabled={disabledEngines}
+              providers={state.providers ?? []}
+              onChange={({ order, disabled }) => {
+                setEngineOrder(order);
+                setDisabledEngines(disabled);
+              }}
             />
-          </div>
 
-          <SearchEngineOrder
-            order={engineOrder}
-            disabled={disabledEngines}
-            providers={state.providers ?? []}
-            onChange={({ order, disabled }) => {
-              setEngineOrder(order);
-              setDisabledEngines(disabled);
-            }}
-          />
+            <div className="settings-grid">
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="settings-web-max-queries">
+                  Web Search: Max Queries
+                </label>
+                <input
+                  id="settings-web-max-queries"
+                  type="number"
+                  value={webMaxQueries}
+                  onChange={(e) => setWebMaxQueries(e.target.value)}
+                  className="settings-input"
+                />
+              </div>
 
-          <div className="settings-row">
-            <label className="settings-label">Web Search: Compaction Timeout</label>
-            <div className="flex flex-col gap-4">
+              <div className="settings-row">
+                <label className="settings-label" htmlFor="settings-web-results-per-query">
+                  Web Search: Results Per Query
+                </label>
+                <input
+                  id="settings-web-results-per-query"
+                  type="number"
+                  value={webResultsPerQuery}
+                  onChange={(e) => setWebResultsPerQuery(e.target.value)}
+                  className="settings-input"
+                />
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <span className="settings-label">Cite Web Sources</span>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-12">
+                  <input
+                    id="cite-sources-toggle"
+                    type="checkbox"
+                    checked={citeSources}
+                    onChange={(e) => setCiteSources(e.target.checked)}
+                  />
+                  <label htmlFor="cite-sources-toggle" className="font-14 text-primary">
+                    {citeSources ? 'On' : 'Off'}
+                  </label>
+                </div>
+                <span className="font-12 text-secondary">
+                  After web research, the model cites its sources as numbered links with a Sources
+                  list at the end of its answer. The list is always shown to the model; this only
+                  controls whether it is told to cite it.
+                </span>
+              </div>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection id="prompt" title="Prompt" summary={summaries.prompt}>
+            <div className="settings-row">
+              <span className="settings-label">Prompt Timestamps</span>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-12">
+                  <input
+                    id="prompt-timestamps-toggle"
+                    type="checkbox"
+                    checked={promptTimestamps}
+                    onChange={(e) => setPromptTimestamps(e.target.checked)}
+                  />
+                  <label htmlFor="prompt-timestamps-toggle" className="font-14 text-primary">
+                    {promptTimestamps ? 'Sent to the model' : 'Hidden from the model'}
+                  </label>
+                </div>
+                <span className="font-12 text-secondary">
+                  Adds a [Sent YYYY-MM-DD HH:MM] header to each prompt the model sees. Message times
+                  are always recorded, so turning this back on shows dates for past messages too.
+                </span>
+              </div>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection id="advanced" title="Advanced" summary={ADVANCED_SUMMARY}>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="strip-special-tokens-select">
+                Strip Special Model Tokens
+              </label>
+              <div className="flex flex-col gap-4">
+                <select
+                  id="strip-special-tokens-select"
+                  value={stripSpecialTokens ? 'enabled' : 'disabled'}
+                  onChange={(e) => setStripSpecialTokens(e.target.value === 'enabled')}
+                  className="settings-input"
+                >
+                  <option value="enabled">Enabled (stripped)</option>
+                  <option value="disabled">Disabled (kept as the model wrote them)</option>
+                </select>
+                <span className="font-12 text-secondary">
+                  Removes control codes such as &lt;|endoftext|&gt; and &lt;|channel|&gt; from
+                  replies, reasoning and tool output, live and as saved. Disabled keeps them, so you
+                  can see what a model really sends; they are then sent back to it in later turns.
+                  Applies from the next model call.
+                </span>
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <span className="settings-label">Chat Timeout</span>
               <div className="flex items-center gap-12">
                 <input
                   type="number"
                   min="0"
-                  value={webTimeoutHours}
-                  onChange={(e) => setWebTimeoutHours(e.target.value)}
+                  aria-label="Timeout hours"
+                  value={chatTimeoutHours}
+                  onChange={(e) => setChatTimeoutHours(e.target.value)}
                   className="settings-input"
                   style={{ width: '80px' }}
                 />
@@ -986,8 +993,9 @@ export default function SettingsModal({ onClose }: Props) {
                   type="number"
                   min="0"
                   max="59"
-                  value={webTimeoutMinutes}
-                  onChange={(e) => setWebTimeoutMinutes(e.target.value)}
+                  aria-label="Timeout minutes"
+                  value={chatTimeoutMinutes}
+                  onChange={(e) => setChatTimeoutMinutes(e.target.value)}
                   className="settings-input"
                   style={{ width: '80px' }}
                 />
@@ -996,25 +1004,70 @@ export default function SettingsModal({ onClose }: Props) {
                   type="number"
                   min="0"
                   max="59"
-                  value={webTimeoutSeconds}
-                  onChange={(e) => setWebTimeoutSeconds(e.target.value)}
+                  aria-label="Timeout seconds"
+                  value={chatTimeoutSeconds}
+                  onChange={(e) => setChatTimeoutSeconds(e.target.value)}
                   className="settings-input"
                   style={{ width: '80px' }}
                 />
                 <span className="font-14 text-primary">seconds</span>
               </div>
-              <span className="font-12 text-secondary">
-                Maximum time allowed for each LLM call that compacts a fetched web page to the page
-                char limit. Defaults to 60 seconds. Increase it if slow compaction models time out
-                on large pages.
-              </span>
             </div>
-          </div>
-          {saveError && (
-            <div className="settings-error" role="alert">
-              {saveError}
+
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="settings-web-page-char-limit">
+                Web Search: Page Char Limit (0 = unlimited)
+              </label>
+              <input
+                id="settings-web-page-char-limit"
+                type="number"
+                value={webPerPageCharLimit}
+                onChange={(e) => setWebPerPageCharLimit(e.target.value)}
+                className="settings-input"
+              />
             </div>
-          )}
+
+            <div className="settings-row">
+              <label className="settings-label">Web Search: Compaction Timeout</label>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-12">
+                  <input
+                    type="number"
+                    min="0"
+                    value={webTimeoutHours}
+                    onChange={(e) => setWebTimeoutHours(e.target.value)}
+                    className="settings-input"
+                    style={{ width: '80px' }}
+                  />
+                  <span className="font-14 text-primary">hours</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="59"
+                    value={webTimeoutMinutes}
+                    onChange={(e) => setWebTimeoutMinutes(e.target.value)}
+                    className="settings-input"
+                    style={{ width: '80px' }}
+                  />
+                  <span className="font-14 text-primary">minutes</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="59"
+                    value={webTimeoutSeconds}
+                    onChange={(e) => setWebTimeoutSeconds(e.target.value)}
+                    className="settings-input"
+                    style={{ width: '80px' }}
+                  />
+                  <span className="font-14 text-primary">seconds</span>
+                </div>
+                <span className="font-12 text-secondary">
+                  Longest each LLM call may take to compact a fetched page to the page char limit.
+                  Defaults to 60 seconds; raise it if a slow model times out on large pages.
+                </span>
+              </div>
+            </div>
+          </SettingsSection>
 
           <div className="settings-actions">
             <button onClick={onClose} disabled={isSaving} className="settings-btn-cancel">

@@ -37,8 +37,6 @@ export default function ProviderSection({ onProviderAdded }: Props) {
 
   return (
     <div className="settings-providers">
-      <div className="settings-label">Providers</div>
-
       <ProviderList
         providers={providers}
         emptyText="No provider yet. Add one, then choose a model to start chatting."

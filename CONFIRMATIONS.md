@@ -17,6 +17,10 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-078 — Settings: "Page Char Limit (0 = unlimited)" cannot be saved as 0
+
+**Added 2026-12-21**, found by reading the code during the Settings regrouping; not changed and not run. `handleSave` in `src/components/SettingsModal/SettingsModal.tsx` computes `Number.parseInt(webPerPageCharLimit) || 5000`, and `0 || 5000` is 5000, while the label says 0 means unlimited and `PUT /api/config` accepts any non-negative integer for `webSearch.perPageCharLimit` (`src/app/api/config/route.ts`, about line 322). **Confirm:** enter 0 in Settings > Advanced > Web Search: Page Char Limit, Save, reopen; if it shows 5000 the bug is real. **Fix:** treat only a blank or non-numeric field as "use the default" (keep 0), and check what the compactor does with 0 first (`src/tools/impl/contentCompactor.ts`).
+
 ### C-077 — resumable sub-agents: not run with a live model or in a browser
 
 **Added 2026-12-20** (see CHANGELOG: saved runs, `resume_subagent`, `get_subagent_transcript`, the "resumable" badge). Covered by tests against a fake Ollama server and in-memory databases only.

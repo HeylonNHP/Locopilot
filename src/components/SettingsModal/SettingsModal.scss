@@ -58,6 +58,11 @@
     font-size: 13px;
     line-height: 1.5;
     backdrop-filter: blur(var(--blur-chip));
+    // Under the heading and stuck to the top, so it stays in view while the
+    // user scrolls to the field it names, without covering that field.
+    position: sticky;
+    top: 0;
+    z-index: 1;
   }
 
   &-row {
@@ -68,6 +73,11 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0 24px;
+
+    // One column when the window is too narrow for two fields side by side.
+    @media (max-width: 560px) {
+      grid-template-columns: 1fr;
+    }
   }
 
   &-label {
@@ -260,4 +270,73 @@ select.settings-input {
 
 .search-engine-warning {
   color: var(--status-warning);
+}
+
+// ── Collapsible section (SettingsSection) ────────────────────
+.settings-section {
+  margin-bottom: 12px;
+  border: 1px solid var(--glass-border-soft);
+  border-radius: 12px;
+  background: var(--glass-light);
+}
+
+.settings-section-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 12px;
+  transition: background 0.15s ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(var(--rgb-accent), 0.25);
+  }
+}
+
+.settings-section-chevron {
+  flex: none;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.settings-section-header[aria-expanded='false'] .settings-section-chevron {
+  transform: rotate(-90deg);
+}
+
+.settings-section-title {
+  flex: none;
+}
+
+.settings-section-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.settings-section-body {
+  padding: 4px 14px 2px;
+
+  &[hidden] {
+    display: none;
+  }
 }
