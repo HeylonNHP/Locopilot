@@ -9,7 +9,12 @@
 import type { ChatMessage, SubagentTrace, ToolCall } from './adapters/llmAdapter';
 
 import { normalisePruneMark } from './pruneMark';
-import { mapStepText, normaliseSavedRun, normaliseSubagentSteps } from './subagentSteps';
+import {
+  mapStepText,
+  normaliseContextUsage,
+  normaliseSavedRun,
+  normaliseSubagentSteps,
+} from './subagentSteps';
 
 const SPECIAL_LLM_TOKENS = [
   '<|fim_prefix|>',
@@ -130,6 +135,8 @@ export function sanitizeChatMessage(
       }
       const savedRun = normaliseSavedRun(trace.savedRun);
       if (savedRun) out.savedRun = savedRun;
+      const contextUsage = normaliseContextUsage(trace.contextUsage);
+      if (contextUsage) out.contextUsage = contextUsage;
       return out;
     });
   }

@@ -89,7 +89,7 @@ holds full structure in memory:
   - `subagent_output { toolCallId, agentId, message }`: one line, sanitised, blank lines skipped;
   - `subagent_chunk { toolCallId, agentId, type, text }`;
   - `clear_subagent { toolCallId, agentId, content }`: the remaining text after a drop;
-  - `subagent_context { … }`: live-only.
+  - `subagent_context { … }`: live; the last reading is also saved on the trace (2026-12-20).
 - Server copy: `SubagentTraceBook` keyed by (tool call id, agent id) → one string.
   - `appendLine` adds a newline;
   - `appendChunk` is raw;
@@ -181,7 +181,7 @@ export interface SubagentTrace {
   content: string; // legacy flat text — see 3.4
   steps?: SubagentStep[]; // new; absent on legacy rows
   finalTurn?: number; // the turn whose text is the final report
-  contextUsage?: SubagentContextUsage; // live-only (unchanged)
+  contextUsage?: SubagentContextUsage; // last reading saved (2026-12-20)
 }
 ```
 

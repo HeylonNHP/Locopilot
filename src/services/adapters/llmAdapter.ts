@@ -195,8 +195,8 @@ export interface SubagentTrace {
    */
   savedRun?: SubagentSavedRun;
   /**
-   * The agent's context usage as last reported while it ran (live-only: never
-   * saved, so it is gone after the end-of-turn reload). Shown in the trace's
+   * The agent's context usage as last reported while it ran (saved with the
+   * trace, so it stays after the end-of-turn reload). Shown in the trace's
    * header so the user can see how close the agent is to compacting.
    */
   contextUsage?: SubagentContextUsage;

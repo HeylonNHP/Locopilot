@@ -2907,8 +2907,9 @@ export async function POST(req: NextRequest): Promise<Response> {
                   sendEvent('status', { phase: 'subagent', tps });
                 },
                 reportAgentContext(agentId: string, usage: SubagentContextUsage): void {
-                  // Live-only: shown in the agent's trace header, not kept
-                  // in the trace book, so it is not saved.
+                  // Shown live in the agent's trace header, and kept in the
+                  // trace book so the last reading is saved with the trace.
+                  subagentTraces.reportContext(tc.id, traceAgentId(agentId), usage);
                   sendEvent('subagent_context', {
                     toolCallId: tc.id,
                     agentId: traceAgentId(agentId),

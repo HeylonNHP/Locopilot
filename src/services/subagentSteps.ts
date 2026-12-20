@@ -35,6 +35,7 @@
  */
 
 import type {
+  SubagentContextUsage,
   SubagentNoticeTone,
   SubagentSavedRun,
   SubagentStep,
@@ -331,6 +332,15 @@ export function normaliseSavedRun(value: unknown): SubagentSavedRun | undefined 
   return { handle, status };
 }
 
+/** A context-usage reading from untrusted input, or `undefined` when it is not one. */
+export function normaliseContextUsage(value: unknown): SubagentContextUsage | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { usedTokens, windowTokens, compactAtTokens } = value as Record<string, unknown>;
+  const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (!ok(usedTokens) || !ok(windowTokens) || !ok(compactAtTokens)) return undefined;
+  return { usedTokens, windowTokens, compactAtTokens };
+}
+
 /**
  * A trace from untrusted input, or `null` when it is not one. A trace needs an
  * agent id and either steps or the legacy flat `content`.
@@ -348,5 +358,7 @@ export function normaliseSubagentTrace(value: unknown): SubagentTrace | null {
   if (isTurn(trace.finalTurn)) out.finalTurn = trace.finalTurn;
   const savedRun = normaliseSavedRun(trace.savedRun);
   if (savedRun) out.savedRun = savedRun;
+  const contextUsage = normaliseContextUsage(trace.contextUsage);
+  if (contextUsage) out.contextUsage = contextUsage;
   return out;
 }

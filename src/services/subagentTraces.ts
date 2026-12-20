@@ -20,6 +20,7 @@
  */
 
 import type {
+  SubagentContextUsage,
   SubagentNoticeTone,
   SubagentStep,
   SubagentToolResult,
@@ -37,6 +38,8 @@ export class SubagentTraceBook {
   private readonly calls = new Map<string, Map<string, SubagentStep[]>>();
   /** call id → agent id → the turn of the agent's final report (Phase 3). */
   private readonly finals = new Map<string, Map<string, number>>();
+  /** call id → agent id → the agent's latest context usage. */
+  private readonly contexts = new Map<string, Map<string, SubagentContextUsage>>();
 
   /**
    * One logical line of an agent's own output: a notice, or a progress line of
@@ -162,6 +165,16 @@ export class SubagentTraceBook {
     return true;
   }
 
+  /** The agent's latest context usage; saved with its trace. */
+  reportContext(callId: string, agentId: string, usage: SubagentContextUsage): void {
+    let agents = this.contexts.get(callId);
+    if (!agents) {
+      agents = new Map();
+      this.contexts.set(callId, agents);
+    }
+    agents.set(agentId, { ...usage });
+  }
+
   /** The latest turn an agent has written in, or 0. */
   latestTurn(callId: string, agentId: string): number {
     return lastTurnOf(this.calls.get(callId)?.get(agentId) ?? []);
@@ -173,10 +186,18 @@ export class SubagentTraceBook {
     const finals = this.finals.get(callId);
     this.calls.delete(callId);
     this.finals.delete(callId);
+    const contexts = this.contexts.get(callId);
+    this.contexts.delete(callId);
     if (!agents) return [];
     return [...agents].map(([agentId, steps]) => {
       const finalTurn = finals?.get(agentId);
-      return finalTurn === undefined ? { agentId, steps } : { agentId, steps, finalTurn };
+      const contextUsage = contexts?.get(agentId);
+      return {
+        agentId,
+        steps,
+        ...(finalTurn === undefined ? {} : { finalTurn }),
+        ...(contextUsage ? { contextUsage } : {}),
+      };
     });
   }
 

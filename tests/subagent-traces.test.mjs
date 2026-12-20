@@ -125,6 +125,34 @@ describe('SubagentTraceBook: the final report’s turn (Phase 3)', () => {
   });
 });
 
+describe('SubagentTraceBook: the context usage is saved with the trace', () => {
+  const usage = { usedTokens: 25050, windowTokens: 500224, compactAtTokens: 450000 };
+
+  test('the latest reading rides on the agent’s trace; other agents and calls get none', () => {
+    const book = new SubagentTraceBook();
+    book.appendChunk('c', 'a', 'content', 'X', 1);
+    book.appendChunk('c', 'b', 'content', 'Y', 1);
+    book.reportContext('c', 'a', { usedTokens: 1, windowTokens: 2, compactAtTokens: 2 });
+    book.reportContext('c', 'a', usage);
+    const traces = book.take('c');
+    expect(traces[0].contextUsage).toStrictEqual(usage);
+    expect(traces[1]).not.toHaveProperty('contextUsage');
+    book.appendChunk('c', 'a', 'content', 'Z', 1);
+    expect(book.take('c')[0]).not.toHaveProperty('contextUsage');
+  });
+
+  test('it survives the save and load whitelists, and junk is dropped', async () => {
+    const { sanitizeChatMessage } = await import('../src/services/textUtils.ts');
+    const { normaliseSubagentTrace } = await import('../src/services/subagentSteps.ts');
+    const trace = { agentId: 'a', steps: [], contextUsage: usage };
+    const saved = sanitizeChatMessage({ role: 'tool', content: 'r', subagentTraces: [trace] });
+    expect(saved.subagentTraces[0].contextUsage).toStrictEqual(usage);
+    expect(normaliseSubagentTrace(trace).contextUsage).toStrictEqual(usage);
+    const bad = { agentId: 'a', steps: [], contextUsage: { usedTokens: -1, windowTokens: 'x' } };
+    expect(normaliseSubagentTrace(bad)).not.toHaveProperty('contextUsage');
+  });
+});
+
 describe('SubagentTraceBook: the server’s copy, per call', () => {
   test('an agent id reused in another call is a trace of its own', () => {
     const book = new SubagentTraceBook();
