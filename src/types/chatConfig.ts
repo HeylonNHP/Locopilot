@@ -259,6 +259,11 @@ export interface Config {
    * `src/services/specialTokenSetting.ts`.
    */
   stripSpecialTokens?: boolean;
+  /**
+   * How many days of daily debug-log files are kept, today included. `0` keeps
+   * them forever; absent means `DEFAULT_LOG_RETENTION_DAYS`.
+   */
+  logRetentionDays?: number;
   webSearch?: {
     maxQueries: number;
     resultsPerQuery: number;

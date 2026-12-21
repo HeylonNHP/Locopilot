@@ -862,30 +862,8 @@ function insertMessageRows(
   for (const message of messages) {
     if (!isPersistableMessage(message)) continue;
     const row = toMessageRow(sessionId, message, stripTokens);
-    const role = row[1];
-    const content = row[2];
     const toolCallId = row[8];
-    const isToolMessage = role === 'tool';
-    debugLog.toolMessage({
-      layer: 'history',
-      action: 'persist',
-      messageIndex: persisted,
-      role,
-      hasToolCallId: toolCallId !== '',
-      tool_call_id: toolCallId || null,
-      contentPreview: content,
-      sessionId,
-      isToolMessage,
-      ...(isToolMessage
-        ? {
-            toolCallIdWritten: toolCallId !== '',
-            note:
-              toolCallId === ''
-                ? 'EMPTY tool_call_id being written for tool message'
-                : 'tool_call_id present',
-          }
-        : {}),
-    });
+    const isToolMessage = row[1] === 'tool';
     insert(row);
     persisted++;
     if (isToolMessage) {
@@ -1050,37 +1028,11 @@ export function loadSessionMessages(sessionId: number): ChatMessage[] {
   let loadToolEmptyCallIdCount = 0;
   const stripTokens = isSpecialTokenStrippingEnabled();
 
-  const loaded = rows.map((row, index) => {
+  const loaded = rows.map((row) => {
     const rowId = row.id as number;
-    const role = row.role;
-    const dbToolCallId = row.tool_call_id;
-    const isToolMessage = role === 'tool';
-    const hasToolCallId = isToolMessage && dbToolCallId !== '';
-
-    debugLog.toolMessage({
-      layer: 'history',
-      action: 'load',
-      messageIndex: index,
-      rowId,
-      role,
-      hasToolCallId,
-      tool_call_id: dbToolCallId || null,
-      contentPreview: row.content,
-      sessionId,
-      isToolMessage,
-      ...(isToolMessage
-        ? {
-            dbToolCallIdValue: dbToolCallId,
-            note:
-              dbToolCallId === ''
-                ? 'tool message loaded with EMPTY/missing tool_call_id'
-                : 'tool message loaded with tool_call_id present',
-          }
-        : {}),
-    });
-    if (isToolMessage) {
+    if (row.role === 'tool') {
       loadToolCount++;
-      if (dbToolCallId === '') loadToolEmptyCallIdCount++;
+      if (row.tool_call_id === '') loadToolEmptyCallIdCount++;
     }
 
     let toolCalls: ChatMessage['tool_calls'] | undefined;

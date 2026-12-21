@@ -16,6 +16,8 @@ import {
   type WebSearchSettingsShape,
 } from '@/services/configDefaults';
 import { buildFreshConfig, readConfig, saveConfig } from '@/services/configManager';
+import { purgeExpiredLogs } from '@/services/logFiles';
+import { isLogRetentionDays, MAX_LOG_RETENTION_DAYS } from '@/services/logRetention';
 import { invalidateModelIndex } from '@/services/modelIndex';
 import { getNormalizedProviders, resolveProvider } from '@/services/providerResolver';
 import { isFiniteInteger, isPlainObject, validateProvider } from '@/services/providerValidation';
@@ -53,6 +55,7 @@ const KNOWN_TOP_KEYS: Set<string> = new Set([
   'citeSources',
   'redactSecrets',
   'stripSpecialTokens',
+  'logRetentionDays',
   'webSearch',
   'skills',
   'tools',
@@ -248,6 +251,15 @@ function validateConfig(
       return { ok: false, error: "Invalid config: 'stripSpecialTokens' must be a boolean" };
     }
     out.stripSpecialTokens = input.stripSpecialTokens;
+  }
+  if ('logRetentionDays' in input) {
+    if (!isLogRetentionDays(input.logRetentionDays)) {
+      return {
+        ok: false,
+        error: `Invalid config: 'logRetentionDays' must be a whole number from 0 to ${MAX_LOG_RETENTION_DAYS}`,
+      };
+    }
+    out.logRetentionDays = input.logRetentionDays;
   }
 
   if ('mcpToolSearch' in input) {
@@ -666,6 +678,8 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
     // The setting is read synchronously with a short cache; a change applies
     // from the next model call, not a couple of seconds later.
     clearSpecialTokenSettingCache();
+    // A shorter retention applies now, not at the next midnight.
+    if (body.logRetentionDays !== undefined) purgeExpiredLogs();
     return NextResponse.json({ config: updatedConfig });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';

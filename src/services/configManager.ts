@@ -10,6 +10,7 @@ import {
   DEFAULT_WEB_SEARCH_SETTINGS,
   FRESH_CONFIG_NUM_CTX,
 } from '@/services/configDefaults';
+import { DEFAULT_LOG_RETENTION_DAYS } from '@/services/logRetention';
 import { CONFIG_PATH, CONFIG_TMP_PATH } from '@/services/paths';
 
 let configWriteQueue: Promise<void> = Promise.resolve();
@@ -45,6 +46,7 @@ export function buildFreshConfig(): Config {
     citeSources: true,
     redactSecrets: true,
     stripSpecialTokens: true,
+    logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
     webSearch: { ...DEFAULT_WEB_SEARCH_SETTINGS },
     completionMode: 'normal',
     maxPromptLoopIterations: DEFAULT_MAX_PROMPT_LOOP_ITERATIONS,

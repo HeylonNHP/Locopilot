@@ -39,6 +39,7 @@ import {
   DEFAULT_PROVIDER,
   DEFAULT_WEB_SEARCH_SETTINGS,
 } from '@/services/configDefaults';
+import { DEFAULT_LOG_RETENTION_DAYS } from '@/services/logRetention';
 import {
   type CompactionSelection,
   inheritDefaultCompactionSelection,
@@ -394,6 +395,8 @@ export interface ChatState {
   redactSecrets: boolean;
   /** `Config.stripSpecialTokens` for the persisted counterpart. */
   stripSpecialTokens: boolean;
+  /** `Config.logRetentionDays` for the persisted counterpart. */
+  logRetentionDays: number;
   /**
    * The conversation on screen's own compaction selection — ONE value, so it
    * cannot be a compaction model without the provider that serves it.
@@ -2336,6 +2339,7 @@ export const initialState: ChatState = {
   citeSources: true,
   redactSecrets: true,
   stripSpecialTokens: true,
+  logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
   compaction: inheritDefaultCompactionSelection(),
   chatTimeoutMs: DEFAULT_OLLAMA_CHAT_TIMEOUT_MS,
   webSearch: { ...DEFAULT_WEB_SEARCH_SETTINGS },

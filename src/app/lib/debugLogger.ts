@@ -1,22 +1,22 @@
 /**
  * Debug logger for tracing OpenAI 400 root cause.
- * Writes structured JSON lines to ./logs/locopilot-debug.log via Pino.
+ * Writes structured JSON lines via Pino to one file per local day,
+ * ./logs/locopilot-debug-YYYY-MM-DD.log (see `src/services/logFiles.ts`).
  *
  * Usage:
  *   import { debugLog } from '@/app/lib/debugLogger';
  *   debugLog.toolMessage({ layer: 'adapter', action: 'convert', messageIndex: 8, ... });
  *
  * Query with jq:
- *   jq 'select(.tool_call_id == null or .tool_call_id == "")' logs/locopilot-debug.log
- *   jq 'select(.action == "convert")' logs/locopilot-debug.log
- *   jq 'select(.hasToolCallId == false and .role == "tool")' logs/locopilot-debug.log
+ *   jq 'select(.tool_call_id == null or .tool_call_id == "")' logs/locopilot-debug-*.log
+ *   jq 'select(.action == "convert")' logs/locopilot-debug-*.log
+ *   jq 'select(.hasToolCallId == false and .role == "tool")' logs/locopilot-debug-*.log
  */
 
 import fs from 'node:fs';
-import path from 'node:path';
 import pino from 'pino';
 
-const logDir = path.join(process.cwd(), 'logs');
+import { createDailyLogStream, LOG_DIR } from '@/services/logFiles';
 
 let pinoLogger: pino.Logger | undefined;
 
@@ -40,15 +40,15 @@ let pinoLogger: pino.Logger | undefined;
 function getLogger(): pino.Logger {
   if (pinoLogger !== undefined) return pinoLogger;
   try {
-    if (!fs.existsSync(logDir)) {
-      fs.mkdirSync(logDir, { recursive: true });
+    if (!fs.existsSync(LOG_DIR)) {
+      fs.mkdirSync(LOG_DIR, { recursive: true });
     }
     pinoLogger = pino(
       {
         level: 'debug',
         timestamp: pino.stdTimeFunctions.isoTime,
       },
-      pino.destination(path.join(logDir, 'locopilot-debug.log'))
+      createDailyLogStream({ open: (file) => pino.destination(file) })
     );
   } catch (err) {
     console.error(

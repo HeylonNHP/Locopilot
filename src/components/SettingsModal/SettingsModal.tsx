@@ -26,6 +26,7 @@ import {
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
+import { MAX_LOG_RETENTION_DAYS, parseLogRetentionInput } from '@/services/logRetention';
 import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
 import {
   activeSearchEngines,
@@ -83,6 +84,13 @@ export default function SettingsModal({ onClose }: Props) {
   const [citeSources, setCiteSources] = useState(state.citeSources ?? true);
   const [redactSecrets, setRedactSecrets] = useState(state.redactSecrets ?? true);
   const [stripSpecialTokens, setStripSpecialTokens] = useState(state.stripSpecialTokens ?? true);
+  // Sent only when edited: saving an untouched, possibly not yet loaded, value
+  // could delete log files the user meant to keep.
+  const [logRetention, setLogRetention] = useState(String(state.logRetentionDays));
+  const [logRetentionEdited, setLogRetentionEdited] = useState(false);
+  useEffect(() => {
+    if (!logRetentionEdited) setLogRetention(String(state.logRetentionDays));
+  }, [logRetentionEdited, state.logRetentionDays]);
   // The conversation's own compaction selection — ONE value. The two local
   // fields below are its loose projection (a model name and a provider id),
   // because the dropdown needs both; what is WRITTEN is the union, so the
@@ -342,6 +350,13 @@ export default function SettingsModal({ onClose }: Props) {
       return;
     }
 
+    const logRetentionDays = logRetentionEdited ? parseLogRetentionInput(logRetention) : undefined;
+    if (logRetentionDays === null) {
+      setSaveError(`Log retention must be a whole number from 0 to ${MAX_LOG_RETENTION_DAYS}.`);
+      revealSettingsField('advanced', 'settings-log-retention-days');
+      return;
+    }
+
     setIsSaving(true);
     // The conversation's own compaction selection, as ONE value. A named
     // model with no provider of its own cannot be pinned — the model says
@@ -385,6 +400,7 @@ export default function SettingsModal({ onClose }: Props) {
       citeSources,
       redactSecrets,
       stripSpecialTokens,
+      ...(logRetentionDays === undefined ? {} : { logRetentionDays }),
       chatTimeoutMs: parsedChatTimeoutMs,
       webSearch: {
         maxQueries: parsedWebMaxQueries,
@@ -518,6 +534,7 @@ export default function SettingsModal({ onClose }: Props) {
           citeSources,
           redactSecrets,
           stripSpecialTokens,
+          ...(logRetentionDays === undefined ? {} : { logRetentionDays }),
           chatTimeoutMs: parsedChatTimeoutMs,
           webSearch: {
             maxQueries: parsedWebMaxQueries,
@@ -972,6 +989,30 @@ export default function SettingsModal({ onClose }: Props) {
                   replies, reasoning and tool output, live and as saved. Disabled keeps them, so you
                   can see what a model really sends; they are then sent back to it in later turns.
                   Applies from the next model call.
+                </span>
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="settings-log-retention-days">
+                Keep Debug Logs (days)
+              </label>
+              <div className="flex flex-col gap-4">
+                <input
+                  id="settings-log-retention-days"
+                  type="number"
+                  min="0"
+                  max={MAX_LOG_RETENTION_DAYS}
+                  value={logRetention}
+                  onChange={(e) => {
+                    setLogRetentionEdited(true);
+                    setLogRetention(e.target.value);
+                  }}
+                  className="settings-input"
+                />
+                <span className="font-12 text-secondary">
+                  One log file is written per day, in the logs folder. Older files are deleted when
+                  you change this and at the start of each day. 0 keeps them forever.
                 </span>
               </div>
             </div>

@@ -727,7 +727,7 @@ class MCPClientManager {
       // D4: leave an on-disk breadcrumb for the underlying cause. The
       // MCP/OAuth path previously logged only via `console.*`, so a field
       // failure like a rejected client registration left NO trace in
-      // `logs/locopilot-debug.log`.
+      // the debug log (`logs/locopilot-debug-*.log`).
       debugLog.diagnostic({
         layer: 'mcp',
         phase: 'oauth_error',

@@ -71,7 +71,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1508,9 +1508,13 @@ describe('the sub-agent transient-failure retry', () => {
       // it a moment to land before the log is read.
       await new Promise((resolve) => setTimeout(resolve, 300));
 
-      const logPath = path.join(scratch, 'logs', 'locopilot-debug.log');
-
-      log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
+      const logDir = path.join(scratch, 'logs');
+      log = existsSync(logDir)
+        ? readdirSync(logDir)
+            .filter((name) => name.endsWith('.log'))
+            .map((name) => readFileSync(path.join(logDir, name), 'utf8'))
+            .join('')
+        : '';
     });
 
     test('the agent still finished (the sink just cannot clear)', () => {
