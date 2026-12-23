@@ -7,8 +7,10 @@ import type {
   FunctionTool,
   Response,
   ResponseCreateParamsBase,
+  ResponseFunctionCallOutputItemList,
   ResponseFunctionToolCall,
   ResponseInputItem,
+  ResponseInputTextContent,
   ResponseOutputItem,
   ResponseOutputMessage,
   ResponseReasoningItem,
@@ -39,6 +41,10 @@ import {
   type SamplingParamName,
   type SamplingParamSupportMap,
 } from '@/services/samplingParamsCache';
+import {
+  recordDiscoveredNoToolMedia,
+  resolveToolMediaSupport,
+} from '@/services/toolMediaCache';
 
 import type {
   ChatApiResponse,
@@ -256,6 +262,83 @@ function buildUserContent(
 }
 
 /**
+ * Build the `output` of a `function_call_output` item: the tool result's
+ * text, plus any media the tool returned.
+ *
+ * WHY the media rides in the output and not in a separate message: the
+ * Responses API's `function_call_output.output` may be a LIST of
+ * `input_text` / `input_image` parts instead of a plain string, and that
+ * is the only way a model can see an image a tool produced. The Chat
+ * Completions `role: "tool"` message cannot carry one, and a plain string
+ * cannot either — which is why an image attached to a tool result used
+ * to be dropped on this provider and the model was told the image was
+ * attached while it never saw it.
+ *
+ * The parts are `input_text` first, then one `input_image` per image, in
+ * the order the tool returned them. `detail` is left out: it is optional
+ * and defaults to `auto`, and the documented example omits it.
+ *
+ * `includeToolMedia` false sends the text alone — the shape every
+ * provider accepts, used when an endpoint has rejected the multimodal
+ * form (see `services/toolMediaCache.ts`).
+ */
+function buildToolOutput(
+  message: ChatMessage,
+  includeToolMedia: boolean
+): ResponseInputItem.FunctionCallOutput['output'] {
+  const text = message.content || '';
+  if (!includeToolMedia || !message.images || message.images.length === 0) {
+    return text;
+  }
+  const parts: ResponseFunctionCallOutputItemList = [{ type: 'input_text', text }];
+  for (const imageBase64 of message.images) {
+    const mimeType = detectImageMimeTypeFromBase64(imageBase64);
+    parts.push({
+      type: 'input_image',
+      image_url: `data:${mimeType};base64,${imageBase64}`,
+    });
+  }
+  return parts;
+}
+
+/**
+ * The same request with the media every tool result carried removed: each
+ * `function_call_output` whose output is a content list goes back to
+ * being the plain text it wrapped.
+ *
+ * Returns null when the request carried no tool media, so the caller can
+ * tell "nothing to strip" from "stripped".
+ */
+function stripToolMediaFromPayload(
+  payload: ResponseCreateParamsBase
+): ResponseCreateParamsBase | null {
+  const input = payload.input;
+  if (!Array.isArray(input)) {
+    return null;
+  }
+  let changed = false;
+  const nextInput: ResponseInputItem[] = input.map((item) => {
+    if (item.type !== 'function_call_output') {
+      return item;
+    }
+    const output = item.output;
+    if (!Array.isArray(output)) {
+      return item;
+    }
+    changed = true;
+    const text = output
+      .filter((part): part is ResponseInputTextContent => part.type === 'input_text')
+      .map((part) => part.text)
+      .join('\n');
+    return { ...item, output: text };
+  });
+  if (!changed) {
+    return null;
+  }
+  return { ...payload, input: nextInput };
+}
+
+/**
  * Synthetic fallback identifier used when the upstream model does not
  * supply a real `id` on a tool_call or a real `tool_call_id` on its
  * matching tool result. The two endpoints of a tool-call round trip
@@ -316,9 +399,16 @@ function findOriginatingAssistant(
  * Tool calls from the assistant become ResponseFunctionToolCall items.
  * Tool results become FunctionCallOutput items.
  *
+ * `includeToolMedia` says whether a tool result may carry its media
+ * (images) in the output. It is false for an endpoint that has rejected
+ * that shape — see `services/toolMediaCache.ts`.
+ *
  * Exported for unit tests in tests/tool-call-fallback-ids.test.mjs.
  */
-export function toResponseInputItems(messages: ChatMessage[]): {
+export function toResponseInputItems(
+  messages: ChatMessage[],
+  includeToolMedia = true
+): {
   instructions: string | null;
   input: ResponseInputItem[];
 } {
@@ -444,7 +534,7 @@ export function toResponseInputItems(messages: ChatMessage[]): {
       }
       const toolOutput: ResponseInputItem.FunctionCallOutput = {
         call_id: callId,
-        output: msg.content || '',
+        output: buildToolOutput(msg, includeToolMedia),
         type: 'function_call_output',
       };
       input.push(toolOutput);
@@ -1193,6 +1283,108 @@ export interface SamplingRetryResult<T> {
   result: T;
 }
 
+/** What a re-issue without the tool media produced. */
+export interface ToolMediaRetryResult<T> {
+  result: T;
+}
+
+/**
+ * The payload without the sampling parameters the provider may reject
+ * (`temperature`, `top_p`), or null when it carries none.
+ */
+function withoutSamplingParams(payload: ResponseCreateParamsBase): ResponseCreateParamsBase | null {
+  const sent = payload as Record<string, unknown>;
+  const present = RESPONSES_SAMPLING_PARAMS.filter((param) => sent[param] !== undefined);
+  if (present.length === 0) {
+    return null;
+  }
+  const stripped: Record<string, unknown> = { ...sent };
+  for (const param of present) {
+    delete stripped[param];
+  }
+  return stripped as ResponseCreateParamsBase;
+}
+
+/**
+ * Whether a tool result's media may be sent to this endpoint in the
+ * multimodal `function_call_output` form.
+ *
+ * Optimistic by default: the media is sent, and a 400 teaches the cache
+ * that this endpoint does not take it (see `services/toolMediaCache.ts`).
+ */
+function toolMediaAllowed(ctx: LlmRequestContext, model: string): boolean {
+  return (
+    resolveToolMediaSupport(ctx.baseUrl, model, ctx.provider ?? 'openai-compatible') === 'supported'
+  );
+}
+
+/**
+ * Re-issue a request that the provider answered with HTTP 400, WITHOUT the
+ * media a tool result carried, and learn from the outcome.
+ *
+ * WHY: not every OpenAI-compatible endpoint accepts the multimodal
+ * `function_call_output` form. Some answer HTTP 400 to it (SGLang's
+ * Responses API does, on a build that validates the output parts), and
+ * some drop the parts silently. The request is therefore re-issued once
+ * with the tool result as its text alone — which every provider accepts.
+ *
+ * The sampling parameters go with it: this runs only after the
+ * sampling-only retry has already failed, so keeping them would just
+ * re-trigger that same failure.
+ *
+ * It acts only when the request actually carried tool media, the failure
+ * is a 400, and the message is not a context-limit one (re-sending a very
+ * large request that is over the window would just double the cost). It
+ * sends ONE retry. If the retry also fails, nothing is learned and the
+ * caller throws the ORIGINAL error.
+ *
+ * @returns the retry's result, or `null` when no retry applied or it failed.
+ */
+async function retryWithoutToolMedia<T>(
+  ctx: LlmRequestContext,
+  model: string,
+  payload: ResponseCreateParamsBase,
+  err: unknown,
+  signal: AbortSignal | undefined,
+  send: (payload: ResponseCreateParamsBase) => Promise<T>
+): Promise<ToolMediaRetryResult<T> | null> {
+  if (!(err instanceof OpenAI.APIError) || err.status !== 400 || signal?.aborted) {
+    return null;
+  }
+  const base = withoutSamplingParams(payload) ?? payload;
+  const stripped = stripToolMediaFromPayload(base);
+  if (!stripped) {
+    // The request carried no tool media, so the media cannot be the cause.
+    return null;
+  }
+  const upstream = pickUpstreamError(err);
+  const message = upstream.upstreamMessage ?? err.message ?? '';
+  if (classifyContextLimitError(message).kind !== 'none') {
+    return null;
+  }
+
+  let result: T;
+  try {
+    result = await send(stripped);
+  } catch {
+    return null;
+  }
+
+  // The re-issue without the media worked, so the media was what the
+  // provider rejected. Remember it: the next request leaves the media out
+  // from the start and does not pay the 400 again.
+  recordDiscoveredNoToolMedia(ctx.baseUrl, model, ctx.provider ?? 'openai-compatible');
+  debugLog.diagnostic({
+    layer: 'adapter',
+    phase: 'tool_media_retry',
+    requestId: ctx.requestId,
+    model,
+    baseUrl: ctx.baseUrl,
+    result: 'media_omitted',
+  });
+  return { result };
+}
+
 /**
  * Re-issue a request that the provider answered with HTTP 400, WITHOUT its
  * sampling parameters (`temperature`, `top_p`), and learn from the outcome.
@@ -1239,13 +1431,13 @@ async function retryWithoutSamplingParams<T>(
     return null;
   }
 
-  const stripped: Record<string, unknown> = { ...sent };
-  for (const param of present) {
-    delete stripped[param];
+  const stripped = withoutSamplingParams(payload);
+  if (!stripped) {
+    return null;
   }
   let result: T;
   try {
-    result = await send(stripped as ResponseCreateParamsBase);
+    result = await send(stripped);
   } catch {
     return null;
   }
@@ -1279,15 +1471,36 @@ async function retryWithoutSamplingParams<T>(
   return { result };
 }
 
+/**
+ * What a caller may say about the request beyond the canonical params.
+ */
+export interface ResponseBuildOptions {
+  /**
+   * Whether a tool result may carry its media (images) in the output.
+   *
+   * False for an endpoint that has answered HTTP 400 to the multimodal
+   * `function_call_output` form — see `services/toolMediaCache.ts`. The
+   * tool result then travels as its text alone, which every provider
+   * accepts; only the image is lost.
+   *
+   * Undefined means the default (media included).
+   */
+  includeToolMedia?: boolean;
+}
+
 export function buildResponseParams(
   params: ChatParams,
   stream: boolean,
-  diagnostic?: ToolCallDiagnosticContext
+  diagnostic?: ToolCallDiagnosticContext,
+  options?: ResponseBuildOptions
 ): ResponseCreateParamsBase {
   const effectiveMessages =
     params.visionSupported === false ? stripImagesFromMessages(params.messages) : params.messages;
 
-  const { instructions, input } = toResponseInputItems(effectiveMessages);
+  const { instructions, input } = toResponseInputItems(
+    effectiveMessages,
+    options?.includeToolMedia !== false
+  );
 
   const payload: ResponseCreateParamsBase = {
     model: params.model,
@@ -1426,11 +1639,16 @@ async function sendOpenAICompatibleChat(
     ...params,
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
-  const payload = buildResponseParams(effectiveParams, false, {
-    requestId: ctx.requestId,
-    provider: ctx.provider ?? 'openai-compatible',
-    model: effectiveParams.model,
-  });
+  const payload = buildResponseParams(
+    effectiveParams,
+    false,
+    {
+      requestId: ctx.requestId,
+      provider: ctx.provider ?? 'openai-compatible',
+      model: effectiveParams.model,
+    },
+    { includeToolMedia: toolMediaAllowed(ctx, effectiveParams.model) }
+  );
   const requestOptions: Record<string, unknown> = {};
   if (timeoutMs !== undefined) requestOptions.timeout = timeoutMs;
   if (signal) requestOptions.signal = signal;
@@ -1467,6 +1685,19 @@ async function sendOpenAICompatibleChat(
     if (retried) {
       return toChatApiResponse(retried.result as Response);
     }
+    // A provider that rejects the multimodal tool-result form is answered
+    // with the same request minus the media (see the helper).
+    const mediaRetried = await retryWithoutToolMedia(
+      ctx,
+      params.model,
+      payload,
+      err,
+      signal,
+      sendOnce
+    );
+    if (mediaRetried) {
+      return toChatApiResponse(mediaRetried.result as Response);
+    }
     // Final-failure debug dump only — retry already logged each attempt.
     await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
     throw err;
@@ -1482,11 +1713,16 @@ async function* sendOpenAICompatibleChatStream(
     ...params,
     samplingParamSupport: resolveEffectiveSamplingParamSupport(ctx, params),
   };
-  const payload = buildResponseParams(effectiveParams, true, {
-    requestId: ctx.requestId,
-    provider: ctx.provider ?? 'openai-compatible',
-    model: effectiveParams.model,
-  });
+  const payload = buildResponseParams(
+    effectiveParams,
+    true,
+    {
+      requestId: ctx.requestId,
+      provider: ctx.provider ?? 'openai-compatible',
+      model: effectiveParams.model,
+    },
+    { includeToolMedia: toolMediaAllowed(ctx, effectiveParams.model) }
+  );
 
   let stream: Stream<ResponseStreamEvent>;
   try {
@@ -1534,12 +1770,27 @@ async function* sendOpenAICompatibleChatStream(
       params.signal,
       sendOnce
     );
-    if (!retried) {
-      // Final-failure debug dump only — retry already logged each attempt.
-      await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
-      throw err;
+    if (retried) {
+      stream = retried.result as Stream<ResponseStreamEvent>;
+    } else {
+      // A provider that rejects the multimodal tool-result form is answered
+      // with the same request minus the media (see the helper). This still
+      // happens before the stream opens, so it is safe to re-issue.
+      const mediaRetried = await retryWithoutToolMedia(
+        ctx,
+        params.model,
+        payload,
+        err,
+        params.signal,
+        sendOnce
+      );
+      if (!mediaRetried) {
+        // Final-failure debug dump only — retry already logged each attempt.
+        await logAdapter400(ctx.baseUrl, params.model, payload, err, ctx.requestId);
+        throw err;
+      }
+      stream = mediaRetried.result as Stream<ResponseStreamEvent>;
     }
-    stream = retried.result as Stream<ResponseStreamEvent>;
   }
 
   yield* streamResponseEvents(stream, {

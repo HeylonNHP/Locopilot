@@ -22,6 +22,7 @@ import { invalidateModelIndex } from '@/services/modelIndex';
 import { getNormalizedProviders, resolveProvider } from '@/services/providerResolver';
 import { isFiniteInteger, isPlainObject, validateProvider } from '@/services/providerValidation';
 import { invalidateSamplingParamCache } from '@/services/samplingParamsCache';
+import { invalidateToolMediaCache } from '@/services/toolMediaCache';
 import { engineListProblem } from '@/services/searchEngineCatalog';
 import { clearSpecialTokenSettingCache } from '@/services/specialTokenSetting';
 import { invalidateVisionCache } from '@/services/visionCache';
@@ -639,11 +640,13 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
         invalidateCapCache(next.baseUrl, next.model);
         invalidateVisionCache(next.baseUrl, next.model, next.provider);
         invalidateSamplingParamCache(next.baseUrl, next.model, next.provider);
+        invalidateToolMediaCache(next.baseUrl, next.model, next.provider);
       }
       if (current?.baseUrl && current?.model) {
         invalidateCapCache(current.baseUrl, current.model);
         invalidateVisionCache(current.baseUrl, current.model, current.provider);
         invalidateSamplingParamCache(current.baseUrl, current.model, current.provider);
+        invalidateToolMediaCache(current.baseUrl, current.model, current.provider);
       }
       // The provider's live model list may have changed with its address or
       // its kind, so what the index knows about it is no longer trustworthy.
@@ -667,11 +670,17 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
         currentActive.model,
         currentActive.provider
       );
+      invalidateToolMediaCache(
+        currentActive.baseUrl,
+        currentActive.model,
+        currentActive.provider
+      );
     }
     if (nextActive?.baseUrl && nextActive?.model) {
       invalidateCapCache(nextActive.baseUrl, nextActive.model);
       invalidateVisionCache(nextActive.baseUrl, nextActive.model, nextActive.provider);
       invalidateSamplingParamCache(nextActive.baseUrl, nextActive.model, nextActive.provider);
+      invalidateToolMediaCache(nextActive.baseUrl, nextActive.model, nextActive.provider);
     }
 
     await saveConfig(updatedConfig);
