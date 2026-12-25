@@ -22,9 +22,9 @@ import { invalidateModelIndex } from '@/services/modelIndex';
 import { getNormalizedProviders, resolveProvider } from '@/services/providerResolver';
 import { isFiniteInteger, isPlainObject, validateProvider } from '@/services/providerValidation';
 import { invalidateSamplingParamCache } from '@/services/samplingParamsCache';
-import { invalidateToolMediaCache } from '@/services/toolMediaCache';
 import { engineListProblem } from '@/services/searchEngineCatalog';
 import { clearSpecialTokenSettingCache } from '@/services/specialTokenSetting';
+import { invalidateToolMediaCache } from '@/services/toolMediaCache';
 import { invalidateVisionCache } from '@/services/visionCache';
 import {
   type CompletionMode,
