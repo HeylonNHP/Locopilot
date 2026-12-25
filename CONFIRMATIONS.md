@@ -17,6 +17,17 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 ## Open confirmations
 
+### C-079 — speech input plan: nothing run yet
+
+**Added 2026-12-22** (`docs/SPEECH_INPUT_PLAN.md`). Based on source code, documentation and web research; no audio was recorded and no model downloaded.
+
+**Not verified, each with how to confirm:**
+
+1. **Qwen3-ASR on `llama-server` works and is accurate enough.** Run the four commands in "Try the engine first" on a machine with `llama-cpp` and `ggml-cuda`. **Confirm:** the reply's `text` matches what was said, in your own accent, including project words; repeat without `prompt` to see whether the vocabulary helps; note VRAM with `nvidia-smi` and the time taken; try a recording of over a minute.
+2. **Alternatives.** Whether the Arch `whisper-cpp` package uses CUDA, and whether `--inference-path /v1/audio/transcriptions` accepts the OpenAI SDK's request. **Confirm:** run `whisper-server` with that flag and send the same WAV.
+3. **Browser capture.** WebM-to-WAV conversion and on-device Web Speech (`processLocally`) in the browser actually used. **Confirm:** call `SpeechRecognition.available({ langs: ['en-AU'], processLocally: true })` in its console, and record and convert a clip.
+4. **Desktop dictation apps on KDE Wayland** (`handy-bin`, `hyprwhspr`, `voxtype-bin`). **Confirm:** install one and dictate into the composer.
+
 ### C-078 — Settings: "Page Char Limit (0 = unlimited)" cannot be saved as 0
 
 **Added 2026-12-21**, found by reading the code during the Settings regrouping; not changed and not run. `handleSave` in `src/components/SettingsModal/SettingsModal.tsx` computes `Number.parseInt(webPerPageCharLimit) || 5000`, and `0 || 5000` is 5000, while the label says 0 means unlimited and `PUT /api/config` accepts any non-negative integer for `webSearch.perPageCharLimit` (`src/app/api/config/route.ts`, about line 322). **Confirm:** enter 0 in Settings > Advanced > Web Search: Page Char Limit, Save, reopen; if it shows 5000 the bug is real. **Fix:** treat only a blank or non-numeric field as "use the default" (keep 0), and check what the compactor does with 0 first (`src/tools/impl/contentCompactor.ts`).
