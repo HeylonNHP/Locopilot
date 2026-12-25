@@ -171,26 +171,13 @@ function detectImageMimeTypeFromBase64(base64: string): string {
 }
 
 /**
- * Recursively strip `description` fields from a tool parameter schema object.
- * Some providers (e.g. Airia) reject description fields inside nested
- * items.properties, even though they are valid JSON Schema.
+ * Recursively strip `description` from a tool parameter schema. Some providers
+ * (e.g. Airia) reject `description` inside nested `items.properties`.
  *
- * The walker is context-aware: it tracks whether the current object is the
- * value of a `properties` key (in which case its children are property
- * *names*, not schema keywords) or just a property declaration (in which
- * case its `description` child is an annotation that should be stripped).
- *
- * Without this distinction, a tool whose schema declares a property named
- * `description` (e.g. `create_skill`, which has `required: ["name",
- * "description", "body"]`) loses that property entry while the `required`
- * array still references it, producing an invalid schema and a 400 from
- * strict providers like OpenRouter/Azure.
- *
- * Property-name containers in JSON Schema are: `properties`,
- * `patternProperties`, `dependentSchemas`, `definitions`,
- * `$defs`, `oneOf`, `anyOf`, `allOf`, and the element type of `prefixItems`
- * / `items` (when items is an array of schemas — uncommon, treated the
- * same as the object form).
+ * The walker tracks whether an object is a property-name map, whose children are
+ * property names rather than schema keywords. Without that, a property literally
+ * named `description` would be stripped while `required` still references it,
+ * which is an invalid schema for strict providers.
  */
 const PROPERTY_NAME_CONTAINERS = new Set([
   'properties',
@@ -1386,26 +1373,18 @@ async function retryWithoutToolMedia<T>(
 }
 
 /**
- * Re-issue a request that the provider answered with HTTP 400, WITHOUT its
+ * Re-issue a request that the provider answered with HTTP 400 WITHOUT its
  * sampling parameters (`temperature`, `top_p`), and learn from the outcome.
  *
- * WHY: `recordUnsupportedParamIfDiscovered` only learns when the 400 NAMES the
- * parameter. Airia's `gpt-6-luna` answers a request with `temperature: 0` with
- * the generic "The upstream provider rejected the request as invalid.", and the
- * same request without it succeeds (checked live, 2026-12-04, CONFIRMATIONS
- * C-046). Nothing was ever learned, so EVERY compaction call (distil, summarise,
- * measure: all send `temperature: 0`) failed, for the main loop and for
- * sub-agents alike. And even when the message does name the parameter, learning
- * only helped the NEXT call; the failed one was lost.
+ * `recordUnsupportedParamIfDiscovered` learns only when the 400 names the
+ * parameter. Some providers return a generic 400 that does not, so every
+ * compaction call would fail (CONFIRMATIONS C-046).
  *
- * It acts only when the request carried a sampling parameter, the failure is a
- * 400, and the message is not a context-limit one (re-sending a very large
- * request that is over the window would just double the cost). It sends ONE
- * retry. If the retry also fails, nothing is learned and the caller throws the
- * ORIGINAL error. If it succeeds, the parameter is recorded unsupported: the
- * named one when the message names one, else the only one that was sent (with
- * two sent there is no way to tell which one it was, so nothing is recorded and
- * only this call benefits).
+ * Acts only when a sampling parameter was sent, the status is 400 and the
+ * message is not a context-limit one. It sends one retry. If that fails, nothing
+ * is learned and the caller throws the original error. If it succeeds, the named
+ * parameter is recorded, or the only one sent; with two sent there is no way to
+ * tell which one it was.
  *
  * @returns the retry's result, or `null` when no retry applied or it failed.
  */

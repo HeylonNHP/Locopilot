@@ -1,43 +1,18 @@
 /**
  * Keenable's public search endpoint (`POST https://api.keenable.ai/v1/search/public`).
  *
- * What is known, and from where (docs.keenable.ai and agentapilist.com, read
- * 2026-12-13):
- *   - no account, no key: the `public` endpoint is the keyless one, and the
- *     only credential is `X-Keenable-Title`, which just names the calling app;
- *   - request body `{ query, mode, max_results }`; `mode` MUST be `pro` or
- *     `realtime` (anything else is a 400 `invalid_parameter`), and the
- *     parameter list is closed — an unknown name is rejected with
- *     `unknown_parameter` and a list of the accepted ones (`snippet_max_length`,
- *     `published_after`, `site`, `exclude_domains`, …);
- *   - response `{ query, mode, results: [{ title, url, description, snippet, … }] }`,
- *     where `description` was empty in every call and `snippet` holds the text;
- *   - every response carries `x-ratelimit-limit: 1000`, `x-ratelimit-remaining`
- *     and `x-ratelimit-reset`, so the allowance is announced rather than
- *     guessed. 1,000 requests an hour, at most 10 a second, per network address;
- *   - TERMS: the vendor's terms were reported (agentapilist.com, unverified
- *     here) as allowing personal use but not "commercial exploitation unless
- *     expressly authorized", and prohibiting scraping and data-mining. Check
- *     them before running this for anything commercial: CONFIRMATIONS C-053.
+ * Keyless: the only header is `X-Keenable-Title`, which names the calling app.
+ * The body is `{ query, mode, max_results }`; `mode` must be `pro` or `realtime`,
+ * and the parameter list is closed. The endpoint announces its budget in
+ * `x-ratelimit-*` headers (1,000 requests an hour), so the cap is known rather
+ * than guessed. Results carry the page text in `snippet`, which the parser prefers.
  *
- * MEASURED 2026-12-13 (keyless, from this machine):
- *   - `mode: "realtime"` returned real results in ~1 s; `max_results` 3 and 50
- *     both honoured exactly (50 returned 50), and the header trio above was
- *     present on every call with `remaining` counting down;
- *   - `mode: "web"` was rejected (400 `invalid_parameter`), and an unknown
- *     `limit` parameter was rejected (400 `unknown_parameter`);
- *   - a successful result row carries `snippet` with page text in it, and
- *     `description` empty, which is why the parser prefers `snippet`.
- * So, unlike Tavily, this engine ANNOUNCES its budget and has no per-second
- * problem at our volume; the cap is 1,000 an hour. Concurrency is capped at 4
- * only to keep one `run()` from opening a dozen sockets.
+ * The vendor's terms restrict commercial use and scraping. Check them before any
+ * commercial use (CONFIRMATIONS C-053).
  *
  * SECRETS. Every failure leaves this module as a fresh `Error` built from the
- * status code and the server's own message. An axios error is never passed
- * on: it carries the request headers, and `WebSearchTool` keeps the error it
- * catches (`cause`) and may rethrow it into a tool result, a log or a debug
- * dump. There is no key here to leak, but the rule is the house rule and the
- * caller's headers would still be exposed.
+ * status and the server's message. An axios error carries the request headers,
+ * and `WebSearchTool` keeps the caught error as `cause`, so it must not escape.
  */
 
 import axios from 'axios';

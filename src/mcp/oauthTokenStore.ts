@@ -1,50 +1,18 @@
 /**
- * On-disk persistence for OAuth 2.1 tokens, PKCE verifiers, and
- * dynamically-registered client information used by the MCP OAuth
- * flow.
+ * On-disk persistence for MCP OAuth tokens, PKCE verifiers and dynamically
+ * registered client information.
  *
- * Why this is its own file (not folded into `configLoader.ts`):
- * - Tokens and code verifiers are secrets; we keep them out of
- *   `mcp.json` so the user's edited config file stays free of
- *   `access_token: "ya29..."`-style noise. The split also makes it
- *   easy to gitignore the token file in the future.
- * - Writes are independent of the `mcp.json` write queue. A token
- *   save from the SDK doesn't have to be serialised with config
- *   edits; the queue in `configLoader.ts` is for one specific
- *   shape.
- * - The store is keyed by server name, NOT by transport URL, so
- *   re-pointing a server to a different host (e.g. moving from a
- *   staging URL to a production URL with the same name) wipes
- *   stale tokens. That is the safe default.
- *
- * Atomic-write pattern: every save goes through `tmp + rename`
- * using the same convention as `mcp/configLoader.ts` and
- * `services/configManager.ts`. A crash mid-write can never leave
- * a half-written tokens file.
- *
- * Two readers, deliberately (F19):
- * - `loadOAuthTokenStore()` is the tolerant READ path used when
- *   loading state for a connect. A corrupt file must not break MCP
- *   startup, so it logs and returns an empty store.
- * - `loadOAuthTokenStoreStrict()` throws on any failure other than
- *   ENOENT and is what the SAVE path must use. The save is a
- *   read-modify-write; if the read silently degraded to "empty
- *   store", the write would persist a store containing ONLY the
- *   server being saved and destroy every other server's
- *   tokens/client-info/verifiers. This is the same reasoning as
- *   `configLoader.saveMCPServerDisabled`, which reads the raw file
- *   directly for exactly this reason.
- *
- * File locking / cross-process coordination: not implemented.
- * Locopilot is a single-user dev tool; two concurrent
- * `next dev` instances writing to the same `~/.locopilot/`
- * directory is not a supported scenario. If that ever becomes a
- * concern, the existing `configWriteQueue` in `configLoader.ts`
- * can be mirrored here.
- *
- * The on-disk JSON is always written with explicit `'utf8'`
- * encoding and without a BOM, mirroring the policy used by
- * `mcp/configLoader.ts`.
+ * - Kept out of `mcp.json`, because these are secrets.
+ * - Keyed by server name, not transport URL, so re-pointing a server wipes stale
+ *   tokens.
+ * - Every save is tmp + rename, so a crash cannot leave a half-written file.
+ * - Two read paths. `loadOAuthTokenStore()` is tolerant and returns an empty
+ *   store on a corrupt file, so startup survives. `loadOAuthTokenStoreStrict()`
+ *   throws on anything except ENOENT and is what saves use: a save that read an
+ *   empty store would persist only the server being saved and delete everyone
+ *   else's entries.
+ * - No file locking; Locopilot is a single-user tool.
+ * - Written as UTF-8 without a BOM, like `mcp/configLoader.ts`.
  */
 
 import { promises as fsp } from 'node:fs';

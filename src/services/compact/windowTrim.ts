@@ -1,50 +1,27 @@
 /**
  * windowTrim.ts
  *
- * Makes room when a compaction does not get under the acceptance budget by
- * DROPPING the oldest messages of the preserved recent window.
+ * Makes room when a compaction result is still over the acceptance budget, by
+ * dropping the oldest messages of the preserved recent window.
  *
- * WHY this exists: the pipeline used to respond to a result that was still too
- * big by recursively compacting the ALREADY-compacted array — a summary of a
- * summary. That is the worst quality leak in the pipeline: the second pass has
- * no dialogue left to read, only the first summary, so every fact the first
- * pass compressed further is now one paraphrase away from being wrong. The
- * preserved recent window, by contrast, is just older recent turns: dropping
- * its head costs CONTEXT but not FIDELITY, and it costs no model call at all.
+ * Dropping recent turns costs context but not fidelity, and needs no model call.
+ * The alternative, recompacting an already-compacted array, is a summary of a
+ * summary.
  *
- * The planner is PURE: it returns the messages to keep plus what it dropped,
- * and never touches the history. `orchestrate.ts` owns the rebuild and the
- * notice it appends to the summary.
+ * The planner is pure: it returns the messages to keep and what it dropped.
+ * `orchestrate.ts` owns the rebuild and the notice.
  *
- * INVARIANTS (all covered by tests/compact-trim.test.mjs):
- *
- * 1. SUBSEQUENCE. `messages` is a subsequence of `preserved` — EXCEPT that the
- *    latest real user message may be hoisted to index 0 (see rule 3 below), in
- *    which case it appears exactly once, never twice.
- * 2. THE ANCHOR SURVIVES. The latest real (non-synthetic) user message is
- *    always present. It is the request the model is working on; a window that
- *    lost it is a window the model cannot act on. When the window holds no
- *    real user message, the LAST user-role row (a synthetic nudge, if that is
- *    all there is) is the anchor instead — otherwise a nudge-only window lost
- *    every user-role row it had.
- * 3. NO ORPHAN HEAD. After a non-zero drop, `messages[0].role !== 'tool'` and
- *    `messages.length >= 1`. A tool result whose assistant call was dropped is
- *    not context, it is a fragment the model cannot even attribute.
- * 4. THE LAST MESSAGE IS NEVER DROPPED ("never" = a hard limit on the cut,
- *    `preserved.length - MIN_TRAILING_WINDOW_MESSAGES`). It is the turn in
- *    flight — usually the user's prompt or the tool result the model is about
- *    to read.
- * 5. `droppedCount === 0` ⟺ the stop reason is `already-fits` or
- *    `nothing-droppable`. A plan that says it trimmed but dropped nothing
- *    would make the caller append a notice that describes nothing.
- * 6. TERMINATION. The cut is monotonically advanced and is bounded by the hard
- *    limit, so the exact-recount loop runs at most `preserved.length` times
- *    and always returns.
- * 7. THE KEPT INDEXES. `keptIndices[position]` is the index of
- *    `messages[position]` in the INPUT window, so a caller can always map a
- *    kept row back to where it came from — which the extra distillation pass
- *    needs, because it has to recognise the rows an earlier pass already
- *    digested.
+ * Invariants (tests/compact-trim.test.mjs):
+ * 1. Subsequence: kept messages are a subsequence of the window. The latest real
+ *    user message may be hoisted to index 0, and it appears once.
+ * 2. Anchor survives: the latest real user message is always kept. With none, the
+ *    last user-role row is the anchor.
+ * 3. No orphan head: after a drop, the first message is never a tool result.
+ * 4. The last message is never dropped.
+ * 5. `droppedCount === 0` exactly when nothing was trimmed.
+ * 6. Termination: the cut only advances, bounded by the last-message limit.
+ * 7. `keptIndices[i]` is the index in the input window of `messages[i]`, so the
+ *    distillation pass can recognise rows it already digested.
  */
 
 import type { ChatMessage } from '@/services/llm';

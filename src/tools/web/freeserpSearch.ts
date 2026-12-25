@@ -1,39 +1,17 @@
 /**
  * FreeSerp's search API (`GET https://freeserp.ai/api.php`).
  *
- * What is known, and from where (freeserp.ai, read 2026-12-19, one live call
- * from this machine):
- *   - no key, no sign-up: `index=web` and `q=<urlencoded query>` are the whole
- *     request; `size` asks for a result count and is honoured (measured:
- *     `size=3` returned 3 rows);
- *   - the response is `{ ok, index, query, total, total_note, count, from,
- *     size, sort, ranking, filters, took_ms, engine_ms, cached, results:
- *     [{ url, domain, title, snippet, language, crawled_at, score, site, … }] }`
- *     with `snippet` holding a short text excerpt, so it maps straight to the
- *     house `{ title, url, snippet }`;
- *   - `ok` says whether the query itself succeeded: `ok: true` with an empty or
- *     missing `results` is a valid "nothing found", while `ok: false` carries
- *     the failure and is rebuilt as a plain error here;
- *   - the index is a free third-party service of unknown longevity — described
- *     elsewhere as a one-man operation — and the reply itself says the index
- *     returns the top 100 candidates after de-duplication, with no exhaustive
- *     hit count (`total_note`, measured 2026-12-19). It can vanish without
- *     notice; that is why it sits LAST in `DEFAULT_ENGINE_ORDER`, next to
- *     Mwmbl, as part of the thin-index pair.
+ * Keyless: `index=web`, `q=<query>`, and `size` for the result count. `ok: true`
+ * with no results is a valid "nothing found"; `ok: false` is a failure and is
+ * rebuilt as a plain error. `snippet` maps straight to the house
+ * `{ title, url, snippet }`.
  *
- * MEASURED 2026-12-19 (from this machine):
- *   - `GET /api.php?index=web&q=test&size=3` returned `ok: true` with 3 results
- *     in ~5.8 s wall time (the reply reports `took_ms: 5757`), so the 30 s
- *     timeout has room but the engine is slow;
- *   - `title` and `snippet` are plain text; snippets carry `…` highlight marks.
- * The index size, its terms, and whether it honours every documented parameter
- * are NOT verified: CONFIRMATIONS C-071.
+ * It is a free third-party index of unknown longevity, which is why it sits last
+ * in `DEFAULT_ENGINE_ORDER`. Its size and parameters are not verified
+ * (CONFIRMATIONS C-071).
  *
- * SECRETS. Every failure leaves this module as a fresh `Error` built from the
- * status code and the server's own message. An axios error is never passed on:
- * `WebSearchTool` keeps the error it catches (`cause`) and may rethrow it into a
- * tool result, a log or a debug dump. There is no key here to leak, but the
- * rule is the house rule and the caller's headers would still be exposed.
+ * SECRETS. As in the other engines, every failure is rebuilt as a fresh `Error`,
+ * so an axios error carrying request headers never escapes.
  */
 
 import axios from 'axios';

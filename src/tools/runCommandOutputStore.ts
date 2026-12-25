@@ -1,43 +1,24 @@
 /**
  * Owner of the on-disk artifacts that back a spilled `run_command` stream.
  *
- * WHY this module exists: the spool (`src/tools/outputSpool.ts`) writes every
- * raw byte of a command's output to a side file so the model can recover
- * what the bounded preview dropped. Those files need an owner — somebody has
- * to decide when they go stale, who may delete them, and where the model is
- * told to look. Without that, the artifacts accumulate until the disk
- * fills and a deleted session leaves its output behind forever.
+ * The spool (`src/tools/outputSpool.ts`) writes a command's full output to a side
+ * file so the model can recover what the preview dropped. This module decides
+ * when those files go stale, who may delete them, and where the model is told to
+ * look.
  *
- * The layout is
+ * Layout: `<root>/session-<id>/run-<id>/<name>` and `<root>/unscoped/run-<id>/<name>`,
+ * so a session's artifacts can be removed as a unit.
  *
- *   <root>/session-<id>/run-<id>/<name>
- *   <root>/unscoped/run-<id>/<name>
+ * - Privacy: the output may hold source, logs and unredacted secrets. Directories
+ *   are mode 0700 and files 0600, re-applied on every sweep.
+ * - Bounded disk: retention and size budgets have env overrides for small tmpfs.
+ * - Visible housekeeping: failed or removing sweeps go to the diagnostic log.
  *
- * so that a session's artifacts can be removed as a unit and two runs of
- * the same session can never collide.
+ * Server-side only; it touches the filesystem and `process.env`.
  *
- * Three properties this module owns, each of them a bug once:
- *
- * - PRIVACY. The artifacts are the output of the user's commands: source
- *   code, proprietary logs, and secrets the redactor did not recognise.
- *   They live under a shared temporary directory, so the directories are
- *   created with mode 0700 and the files with mode 0600, and both are
- *   re-applied defensively on every sweep.
- * - BOUNDED DISK. The retention window and the size budgets have env
- *   overrides, because a small tmpfs can fill before the sweeper runs and
- *   an operator has to be able to tighten the caps without a rebuild.
- * - VISIBLE HOUSEKEEPING. A sweep that fails, or that removes something,
- *   is written to the diagnostic log: a store that is quietly broken is
- *   worse than one that says so.
- *
- * Server-side only: the module touches the filesystem and reads
- * `process.env`, so it must never be pulled into the client bundle.
- *
- * NOTE the redaction does not live here. The capture
- * (`src/tools/outputSpool.ts`) redacts the stream once, before the bytes
- * are split into the artifact and the preview: two writers that redacted
- * separately would eventually disagree about what a secret looks like, and
- * the disagreement would show up as a raw secret in one of them.
+ * Redaction does not live here. The capture (`src/tools/outputSpool.ts`) redacts
+ * once, before the bytes are split, so two writers cannot disagree about what a
+ * secret looks like.
  */
 import {
   chmodSync,

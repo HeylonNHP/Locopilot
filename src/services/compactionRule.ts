@@ -1,51 +1,23 @@
 /**
- * Which model and which provider the COMPACTION calls run on — the rule
- * itself, with no dependencies.
+ * Which model and which provider the COMPACTION calls run on: the rule itself,
+ * with no dependencies.
  *
- * WHY this file exists: compaction used to be resolved in four places (the
- * chat route's preflight, the chat route's runtime, the compact route and the
- * title route) and the four did not agree. Two of them resolved the
- * compaction provider by ID *and* by model name, so a provider id that no
- * longer existed silently became "whatever provider owns that model name" —
- * with that provider's API key. The other two resolved by ID only, so the
- * same stale id silently became "the main chat provider". Both wrong
- * answers were invisible: the compaction call went somewhere the model does
- * not exist and came back 404, and the caller carried on.
+ * The rule is resolved in order:
+ *   1. The conversation's own selection, one value with three states
+ *      (`CompactionSelection`), so a model is never pinned without its provider.
+ *   2. Otherwise the global default: the global compaction model and provider.
+ *   3. Otherwise the conversation's main model, on the main provider.
  *
- * The rule now lives here, once:
+ * The provider follows the model's source. `same-as-main` runs on the main
+ * provider; an explicit selection runs on the provider it names; an inherited
+ * global model runs on the global provider, or on the main one when none is set.
  *
- *   1. The conversation's own selection wins — and it is ONE value with
- *      THREE states (`CompactionSelection`), so a model can never be pinned
- *      without the provider that serves it.
- *   2. Otherwise the global default applies: the global compaction model
- *      with the global compaction provider.
- *   3. Otherwise the conversation's own main model, on the MAIN provider.
+ * The invariant: a model is never handed to a provider pinned for a different
+ * model. That combination comes back as an unexplained 404.
  *
- * The PROVIDER follows the MODEL's source:
- *   - "the conversation's own main model" (`same-as-main`) runs on the main
- *     provider — the same model AND the same provider as the chat;
- *   - an EXPLICIT selection runs on the provider it names;
- *   - a conversation that inherits the global model runs on the global
- *     provider, or on the main provider when no global provider is set.
- *
- * The one rule this never breaks: a model is never handed to a provider that
- * was pinned for a DIFFERENT model. A global compaction model served by
- * provider A must not become "model A at provider B" (a 404), which is how
- * the compaction calls ended up at NVIDIA in the first place. The
- * conversation's own selection cannot break it either, because its model and
- * its provider are one value.
- *
- * WHY this file has (almost) no imports: the rule is needed in two places
- * with incompatible module graphs. The server needs it with the saved config
- * and the provider list (`src/services/compactionSelection.ts`); the browser
- * needs it to show which model and provider a conversation will actually
- * compact with (`ModelSelector`, `ReasoningEffortSelector`, `StatusBar`).
- * The server-side composer imports the provider resolver, which pulls in the
- * LLM adapters and their HTTP client — far too heavy for a browser bundle.
- * So the RULE lives here, runtime-dependency-free, and both sides call it.
- * There is still exactly one copy of the rule; only the config lookup around
- * it is server-side. The ONE import is a TYPE (`import type`), which the
- * compiler erases, so it costs the browser bundle nothing.
+ * No runtime imports, so the browser can use the same rule. The server-side
+ * composer (`src/services/compactionSelection.ts`) needs the LLM adapters, which
+ * are far too heavy for a browser bundle. The only import here is a type.
  */
 
 import type { CompactionSelection } from './sessionSelection';

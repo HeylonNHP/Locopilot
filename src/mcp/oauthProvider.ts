@@ -675,52 +675,20 @@ class LocopilotOAuthProvider implements OAuthClientProvider {
   }
 
   /**
-   * The SDK calls this when it has built the full authorization
-   * URL and wants the user to visit it. We:
+   * The SDK calls this when it has built the authorization URL. We print and
+   * stash the URL so the UI can show a clickable link, emit `auth-required`, and
+   * auto-launch the browser.
    *
-   *   1) Print the URL to stderr and stash it (F9) so the client
-   *      manager / chat UI can surface a clickable link.
-   *   2) Emit an `auth-required` event carrying the URL.
-   *   3) Auto-launch the user's default browser.
-   *   4) If we have a loopback port, start the listener in the
-   *      BACKGROUND and return immediately (F9).
+   * With a loopback port, the listener starts in the background and this returns
+   * at once, so the SDK throws `UnauthorizedError` and the outcome is reported
+   * through `OAuthFlowHooks`. The captured code is stashed by server name and
+   * `state`; the host then calls `transport.finishAuth`. The `state` check fails
+   * closed, the wait is capped at 5 minutes, and an `AbortSignal` can cancel it.
    *
-   * Bugs fixed in this revision:
-   *   - #1 / F17: validate the `state` query param against the value
-   *     returned by `state()`, failing CLOSED (a missing `state` is a
-   *     mismatch). See `startCallbackServer`.
-   *   - #2: hard 5-minute timeout inside `startCallbackServer`.
-   *   - #3: optional `AbortSignal` (now supplied via `flow.signal`).
-   *   - #6 / F9: the in-memory `currentState` is cleared in
-   *     `runCallbackFlow`'s `finally`, while `flowState` is kept so a
-   *     pending token exchange can still resolve its verifier. The
-   *     on-disk verifier is only cleared when NO code was captured.
-   *   - #7: auto-launch the browser after printing the URL.
-   *
-   * F9 (non-blocking): this method used to `await startCallbackServer`
-   * and thus block the HTTP request for up to 5 minutes, with the
-   * browser auto-launch happening inside the request. It now returns
-   * immediately after kicking off `runCallbackFlow`; the SDK then
-   * throws `UnauthorizedError`, `openConnection` flips the handle to
-   * `auth_required` (another engineer keeps the transport alive for
-   * the exchange), and the outcome is reported through `OAuthFlowHooks`.
-   *
-   * On success, the captured `code` is stashed on a process-global
-   * keyed by server name + `state`. The host is then expected to call
-   * `transport.finishAuth(code)` (via the manager's `reauthenticate`
-   * flow) to trigger the actual token exchange.
-   *
-   * Non-interactive guard: this is also reachable from a
-   * background/eager connect (e.g. a cached token that turned out
-   * to be expired and failed to refresh). We never want an
-   * unattended connect to pop a browser window or start a 5-minute
-   * loopback wait — only a connect the user explicitly triggered
-   * (the "Authenticate" button, or the code-paste fallback) sets
-   * `interactive: true`. When it's not set, we log a hint and
-   * return immediately; the SDK treats that the same as "user
-   * hasn't completed the flow yet" and surfaces `UnauthorizedError`
-   * back to the caller, which `clientManager` maps to the
-   * `auth_required` status the UI already renders a button for.
+   * Non-interactive guard: a background or eager connect must never pop a browser
+   * or start a loopback wait. Only a connect the user triggered (`interactive:
+   * true`) proceeds. Otherwise this logs a hint and returns, and the caller maps
+   * the resulting `UnauthorizedError` to `auth_required`.
    */
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
     if (!this.interactive) {

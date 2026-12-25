@@ -233,20 +233,10 @@ export const COMPACT_RESERVE_MAX_TOKENS = 13000;
 /**
  * The reply budget at the reference window, and the reference window itself.
  *
- * WHY a reference window instead of a flat reserve: the reserve is the room
- * the model needs to FINISH its answer once compaction has fired, and a
- * FLAT reserve cannot serve both ends of the range. 13 000 tokens is a
- * quarter of a 32k window (generous) but 1.2 % of a 1M window (nothing) —
- * so at 256k and 1M the trigger used to sit at 95 % and 97 % of the window
- * and a long reply overflowed mid-generation, which kills the turn.
- *
- * WHY √ growth and not linear: the reply budget is not the window. A bigger
- * window does not make the ANSWER bigger, it makes the QUESTION bigger, and
- * the answer grows far more slowly than the window does. √ is the shape that
- * gives the 256k window twice the reply room of the 64k one without
- * reserving a quarter of a million tokens at 1M — and it leaves every window
- * at or below ~82 500 exactly as it was, so the tuned 8k/32k cases do not
- * move.
+ * A flat reserve cannot serve both ends of the range: 13 000 tokens is a quarter
+ * of a 32k window but about 1% of a 1M one. The reserve grows with √(window),
+ * because a bigger window makes the question bigger, not the answer. Windows at
+ * or below ~82 500 tokens keep their tuned values.
  */
 export const COMPACT_REPLY_RESERVE_TOKENS = 8192;
 export const COMPACT_REPLY_RESERVE_BASE_WINDOW = 32768;
@@ -483,29 +473,12 @@ export const TOOL_DISTILL_MIN_CALLS = 2;
 export const TOOL_DISTILL_CALLS_PER_WINDOW = 1 / 16384;
 
 /**
- * The most EXTRA distillation calls one compaction may spend on the PRESERVED
- * WINDOW once the window trim has proved not to be enough.
+ * The most EXTRA distillation calls one compaction may spend on the preserved
+ * window after a window trim has proved not to be enough.
  *
- * WHY an extra allowance exists at all: the call cap ({@link TOOL_DISTILL_MAX_CALLS})
- * saturates at 8, but the prefill budget ({@link TOOL_DISTILL_PREFILL_BUDGET_WINDOW_RATIO})
- * is ONE WINDOW. At a 262 144-token window the two bind together — eight
- * calls at ~32 000 prefill tokens each is the whole budget — but at a
- * 1 048 576-token window the cap binds FIRST: eight calls spend ~258 000 of
- * 1 048 576 tokens, so ~790 000 tokens of the budget go UNSPENT while the
- * oversized tool outputs that were not digested stay VERBATIM in the
- * preserved window. A verbatim tool output in the result is what decides
- * whether the compaction fits, so the leftover budget was worth more spent
- * than idle.
- *
- * WHY 32: the ceiling is a LATENCY guard, not a budget. Every extra call is a
- * real prompt evaluation with a real timeout, and the spend is only worth it
- * when the trim was not enough — so the number of calls has to stay bounded
- * even when the budget would allow more. 32 extra calls is four times the
- * normal cap and roughly the number a 1M-token window's leftover budget can
- * actually pay for (a 112 000-character call costs ~32 256 prefill tokens, so
- * 24 of them fit in the ~790 000 tokens a 1M window leaves over) — which means
- * the ceiling and the budget bind at about the same place, and neither is
- * decorative.
+ * This is a latency guard, not a budget: each extra call is a real prompt
+ * evaluation with its own timeout. The prefill budget is the real limit, and at
+ * a 1M-token window this ceiling binds at about the same place.
  */
 export const TOOL_DISTILL_EXTRA_CALLS_MAX = 32;
 

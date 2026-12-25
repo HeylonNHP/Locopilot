@@ -1,120 +1,32 @@
 /**
  * tokenCalibration.ts
  *
- * An IN-MEMORY correction factor between the token count Locopilot ESTIMATES
- * and the token count the PROVIDER reports for the same request.
+ * An in-memory correction factor: the provider's prompt token count divided by
+ * our own estimate for the same request, keyed by provider, model and request
+ * class.
  *
- * WHY THIS EXISTS
+ * tiktoken falls back to cl100k_base for models it does not know, and that
+ * undercounts denser tokenizers. The factor lets budgets use the provider's own
+ * count.
  *
- * Locopilot counts tokens with tiktoken (`src/services/tokenizer.ts`).
- * `encoding_for_model(model)` THROWS for a model name tiktoken does not know
- * (verified for `llama3` and `qwen3:8b`), and the tokenizer then falls back to
- * `cl100k_base`. That fallback measures roughly 4.5 characters per token on
- * English prose, while the Llama and Qwen tokenizers are denser (roughly
- * 3–3.5 characters per token) — so the SAME TEXT is worth 10–20 % MORE tokens
- * to the model than the estimate says. At a 1M-token context window that is a
- * 100 000–200 000-token blind spot in the compaction trigger, the acceptance
- * check, the overflow warning, the receipt and the chunker: the app believes it
- * has room it does not have, and the request 400s (or the reply overflows)
- * exactly where the window is supposed to be safe.
+ * The factor is never below 1. A factor under 1 would make the app believe it
+ * has more room than it does, which is the direction that causes overflows, so
+ * samples below 1 are rejected and the factor is clamped to [1, 3]. Over-counting
+ * only makes compaction fire early.
  *
- * WHAT THE FACTOR IS — AND WHAT IT IS NOT
+ * The key is provider|model|class: the vocabulary belongs to the model, but the
+ * per-message framing depends on the provider's chat template and on the shape
+ * of the request (many short messages versus one large blob).
  *
- * The factor is an EMPIRICAL REQUEST-SIZE RATIO: "how many tokens did the
- * provider count for the request we sent, divided by how many tokens we
- * counted for it". It is NOT a tokenizer ratio and NOT a vocabulary ratio: the
- * provider counts the system prompt, the tool schemas, its own chat-template
- * framing and its per-message framing, and the ratio absorbs all of that
- * because that is exactly what the app needs to know — how big the request
- * will actually be.
+ * In memory only, with a cold start of 1, so counts are exactly the tokenizer's
+ * until a real request has been measured.
  *
- * THE FACTOR IS NEVER ALLOWED BELOW 1, AND THAT IS THE WHOLE POINT.
+ * While a model is pinned, samples are queued and applied on unpin. A
+ * before/after compaction comparison therefore cannot be changed by a request
+ * that finishes in between.
  *
- * A factor below 1 says "the request was CHEAPER than we counted", which
- * makes the app believe it has MORE room than it has — the one direction that
- * turns a mis-estimate into an overflow, a 400, or a silent loss of the
- * compaction. So the floor is 1, not something below it:
- *
- *   - a sample whose ratio is below 1 is REJECTED outright (we only ever
- *     learn "we under-counted");
- *   - the factor itself is clamped to `[1, 3]`, so no sequence of samples
- *     can push it below 1 either.
- *
- * Over-counting is the safe direction: Locopilot may think the window is
- * fuller than it is (it compacts early, it warns early), but it will never
- * think it has room it does not have.
- *
- * WHY THE TOOL SCHEMAS ARE NOT SUBTRACTED FROM THE PROVIDER'S COUNT
- *
- * The provider's prompt count INCLUDES the tool schemas; our count of the
- * messages does not. Subtracting OUR cl100k estimate of the schemas from the
- * provider's number used to make the ratio a "like for like" comparison — but
- * our estimate of the schemas is a guess (the provider may count them
- * differently, or not count them at all), and a guess that is too large
- * shrinks the numerator until the ratio falls below 1 — the dangerous
- * direction, through the back door. So the subtraction is GONE: the tool
- * schemas inflate the numerator instead, the ratio is ≥ 1 by construction, and
- * the learned factor is CONSERVATIVE (it over-states the cost of a
- * conversation, because it also carries the cost of the tool list).
- *
- * WHY THE CACHE IS KEYED BY PROVIDER + MODEL + REQUEST CLASS
- *
- * The vocabulary belongs to the MODEL: two providers that serve the same model
- * run the same tokenizer. But the FRAMING does not: a request's cost is its
- * text PLUS its per-message framing, and the framing is a function of the
- * request's SHAPE. Our own per-message charge is 4 tokens plus the role name;
- * the provider's chat template charges roughly 8–10 per message. A chatty
- * request (many short messages) therefore has a much bigger framing share
- * than a request that is one big blob (the summariser's input, the
- * distiller's input), and a single per-model factor drifts between ≈1.2 and
- * ≈1.6 depending on which shape was sampled last. One number cannot be right
- * for both.
- *
- * So the key is `providerId|model|class`:
- *
- *   - the PROVIDER, because Ollama's Modelfile and llama.cpp's template put
- *     different framing around the same model, and both report prompt counts;
- *   - the MODEL, because the vocabulary is the model's;
- *   - the CLASS, because the framing belongs to the request's shape.
- *
- * The user's requirement — a per-model cache — is satisfied and sharpened:
- * the vocabulary is per model, the framing is per request class. A chat
- * sample and a summarise sample for the same model teach two different
- * numbers, and neither can contaminate the other.
- *
- * WHEN THE PROVIDER CHANGES
- *
- * A factor measured against one provider's chat template says nothing about
- * another's. So the (model, class) slot keeps ONE live provider at a time: a
- * sample from a different provider DROPS the previous provider's entry instead
- * of blending the two, and the new provider's factor is learned from scratch.
- *
- * WHY IN MEMORY
- *
- * The cache is IN MEMORY and never persisted: a calibration is only
- * meaningful for the running process (a provider's accounting can change
- * under a deployment), and a persisted factor would outlive the model it was
- * measured against.
- *
- * COLD START IS BIT-IDENTICAL TO BEFORE
- *
- * With no samples the factor is 1, so every count is exactly what the
- * tokenizer said. The calibration can only ever move a count once a real
- * request has been measured, and a hostile or unrepresentative sample can
- * never move it more than the clamp allows — and never below 1.
- *
- * PINNING
- *
- * While a model is pinned, {@link recordTokenCalibrationSample} QUEUES its
- * samples instead of applying them, and the factor does not move.
- * {@link unpinTokenCalibration} applies the queued samples in order. This is
- * what makes "did the history shrink?" reproducible: the compaction compares a
- * BEFORE count with an AFTER count, and a second tab that happened to finish a
- * request in between must not be able to change the factor between them.
- *
- * THIS MODULE DOES NOT IMPORT THE TOKENIZER. The dependency is one-way
- * (`tokenizer.ts` imports this module) so that the sampler can ask for the RAW
- * count of exactly what was sent without a cycle.
+ * This module does not import the tokenizer. The dependency is one-way, so the
+ * sampler can ask for the raw count without a cycle.
  */
 
 /**
