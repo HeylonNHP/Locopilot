@@ -28,7 +28,10 @@ export async function findWhisperProblem(): Promise<string | null> {
     return 'The microphone needs localhost or HTTPS.';
   }
   if (!nav.gpu || !(await nav.gpu.requestAdapter())) {
-    return 'Whisper in the browser needs WebGPU, which this browser does not offer on this computer.';
+    const hint = nav.userAgent?.includes('Firefox')
+      ? ' In Firefox, open about:config, set dom.webgpu.enabled to true and restart Firefox.'
+      : '';
+    return `Whisper in the browser needs WebGPU, which this browser does not offer on this computer.${hint}`;
   }
   const setup = await fetch('/api/speech-assets/runtime/setup.json', { cache: 'no-store' });
   if (!setup.ok) return 'The speech model is not installed. Run "npm run speech:setup" first.';

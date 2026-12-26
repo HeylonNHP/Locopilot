@@ -1,3 +1,6 @@
+- 2026-12-27: Whisper dictation in Firefox
+  - On Linux, Firefox needs `dom.webgpu.enabled` set to `true` in `about:config`; the "needs WebGPU" message now says so.
+  - The speech worker works around Firefox bug 1870699 (finished GPU reads noticed only every 100 ms), which made Whisper about five times slower. Rerun `npm run speech:setup` to get it.
 - 2026-12-26: Whisper dictation in the browser (`browser-whisper` engine)
   - Whisper large-v3-turbo (q4f16) on the GPU through Transformers.js, in a Web Worker, with Silero voice detection cutting the audio at pauses. Run `npm run speech:setup` once (about 0.56 GB, kept in `models/speech/`, served by `/api/speech-assets/`), then choose it in Settings > Dictation. No audio or model request leaves the machine at run time.
   - New settings `dictation.vocabulary` (words to expect) and `dictation.unloadMinutes` (default 10, 0 keeps the model loaded).

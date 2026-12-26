@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createBrowserWhisperProvider } from '../src/services/dictation/browserWhisperProvider.ts';
+import { installPollKick } from '../src/services/dictation/whisper/pollKick.ts';
 import { createWhisperEngine } from '../src/services/dictation/whisper/whisperEngine.ts';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -225,6 +226,29 @@ describe('Whisper engine', () => {
     await tick();
     workers[1].reply({ text: 'ok' });
     await expect(second).resolves.toBe('ok');
+  });
+});
+
+describe('Firefox poll workaround', () => {
+  test('submits nothing to the device only while a read is pending', async () => {
+    const submit = jest.fn();
+    const read = deferred();
+    const adapter = { requestDevice: async () => ({ queue: { submit } }) };
+    const buffer = { mapAsync: () => read.promise };
+    const scheduled = [];
+    installPollKick({ adapter, buffer }, (fn) => scheduled.push(fn));
+    await adapter.requestDevice();
+
+    const result = buffer.mapAsync();
+    scheduled.shift()();
+    scheduled.shift()();
+    expect(submit).toHaveBeenCalledTimes(2);
+
+    read.resolve('mapped');
+    await expect(result).resolves.toBe('mapped');
+    scheduled.shift()();
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(scheduled).toHaveLength(0);
   });
 });
 

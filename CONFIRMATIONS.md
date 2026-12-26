@@ -344,6 +344,14 @@ Entry format: `C-nnn` for open confirmations, `A-nnn` for pending actions. Use t
 
 **Confirm:** dictate real prompts for 1; watch `nvidia-smi` after the unload time for 2; delete `models/` and run the setup for 3.
 
+### C-081 — Whisper dictation in Firefox: open items
+
+**Added 2026-12-27.** The workaround for Mozilla bug 1870699 is in `whisper/pollKick.ts`. The whole app ran in Firefox 162.0.2 on Linux (NVIDIA, `dom.webgpu.enabled` = true) with recordings as the microphone: both sentences word for word, about 1 s each to transcribe.
+
+**Not verified:** (1) a real microphone in Firefox (with a fake stream that stops sending samples, the end of speech was noticed about 50 s late; a real microphone keeps sending, so this is expected not to happen); (2) Firefox on Windows or macOS; (3) Firefox on Linux turning WebGPU on by default (secondary sources say not yet).
+
+**Confirm:** dictate two sentences with a pause in Firefox with a real microphone; each should appear within about 2 s of stopping.
+
 ## Pending actions
 
 ### A-001 — Log the response body for 400 errors on the Ollama path

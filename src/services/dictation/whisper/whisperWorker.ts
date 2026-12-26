@@ -14,6 +14,8 @@ import {
 
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
+import { installPollKick, type PollKickTargets } from './pollKick';
+
 const ASSETS = '/api/speech-assets/';
 const MODEL = 'onnx-community/whisper-large-v3-turbo';
 /** The decoder has 448 positions; the prompt and the reply share them. */
@@ -26,6 +28,14 @@ env.localModelPath = ASSETS;
 // The files are already on this machine; a browser cache would duplicate them.
 env.useBrowserCache = false;
 if (env.backends.onnx.wasm) env.backends.onnx.wasm.wasmPaths = `${ASSETS}runtime/ort/`;
+
+const gpu = globalThis as unknown as {
+  GPUAdapter?: { prototype: PollKickTargets['adapter'] };
+  GPUBuffer?: { prototype: PollKickTargets['buffer'] };
+};
+if (navigator.userAgent.includes('Firefox') && gpu.GPUAdapter && gpu.GPUBuffer) {
+  installPollKick({ adapter: gpu.GPUAdapter.prototype, buffer: gpu.GPUBuffer.prototype });
+}
 
 interface Loaded {
   processor: Awaited<ReturnType<typeof AutoProcessor.from_pretrained>>;

@@ -52,8 +52,9 @@ addresses must be unbracketed.
 ### Voice dictation with Whisper (optional)
 
 For more accurate dictation on a computer with a WebGPU graphics card (tested in
-Chrome on Linux with an NVIDIA card), run this once, then pick **Whisper** in
-Settings > Dictation:
+Chrome and Firefox on Linux with an NVIDIA card), run this once, then pick **Whisper** in
+Settings > Dictation. In Firefox on Linux, first set `dom.webgpu.enabled` to
+`true` in `about:config` and restart it:
 
 ```bash
 npm run speech:setup
