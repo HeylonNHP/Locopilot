@@ -6,6 +6,7 @@ import { logger } from '@/app/lib/logger';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS } from '@/constants';
 import {
   DEFAULT_ADAPTER_RETRY,
+  DEFAULT_DICTATION_CONFIG,
   DEFAULT_MAX_PROMPT_LOOP_ITERATIONS,
   DEFAULT_WEB_SEARCH_SETTINGS,
   FRESH_CONFIG_NUM_CTX,
@@ -51,6 +52,7 @@ export function buildFreshConfig(): Config {
     completionMode: 'normal',
     maxPromptLoopIterations: DEFAULT_MAX_PROMPT_LOOP_ITERATIONS,
     retry: { ...DEFAULT_ADAPTER_RETRY },
+    dictation: { ...DEFAULT_DICTATION_CONFIG },
   };
 }
 

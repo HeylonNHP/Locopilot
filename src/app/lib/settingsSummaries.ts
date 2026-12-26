@@ -45,6 +45,11 @@ export function promptSummary(promptTimestamps: boolean): string {
   return promptTimestamps ? 'timestamps sent' : 'timestamps hidden';
 }
 
+export function dictationSummary(args: { enabled: boolean; provider: string }): string {
+  if (!args.enabled || args.provider === 'none') return 'off';
+  return args.provider === 'web-speech-local' ? 'on-device Web Speech' : args.provider;
+}
+
 export function providersSummary(count: number): string {
   if (count === 0) return 'none yet';
   return `${count} provider${count === 1 ? '' : 's'}`;

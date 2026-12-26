@@ -1,3 +1,5 @@
+import type { DictationConfig } from '@/types/dictation';
+
 export type CompletionMode = 'normal' | 'prompt-loop';
 export type LlmProvider = 'ollama' | 'openai-compatible';
 
@@ -298,6 +300,11 @@ export interface Config {
    * survive restarts.
    */
   retry?: AdapterRetryConfig;
+  /**
+   * Voice dictation settings (browser Web Speech on-device by default).
+   * Swappable via the dictation provider registry.
+   */
+  dictation?: DictationConfig;
   /**
    * Phase 3 (MCP Tool Search). When true, the chat route surfaces
    * MCP tools to the LLM as stubs (name + truncated description

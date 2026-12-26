@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { VisionSupportState } from '@/services/visionCache';
 import type { LlmProvider } from '@/types/chatConfig';
 
+import { useDictation } from '@/app/hooks/useDictation';
 import { useInputHistory } from '@/app/hooks/useInputHistory';
 import { type SendHandler } from '@/app/hooks/useSendHandler';
 import { useChat } from '@/app/lib/chatStore';
@@ -246,6 +247,45 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
   const [isDragging, setIsDragging] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Insert text at the caret with surrounding spaces, preserving the rest of
+  // the draft and leaving the cursor right after the inserted text. Shared by
+  // drag-and-drop paths and dictated speech.
+  const insertAtCaret = useCallback(
+    (text: string) => {
+      const textarea = textareaRef.current;
+      if (!textarea || !text) return;
+      const start = textarea.selectionStart ?? 0;
+      const end = textarea.selectionEnd ?? 0;
+      const before = input.slice(0, start);
+      const after = input.slice(end);
+
+      let insert = text;
+      if (before.length > 0 && !/\s$/.test(before)) {
+        insert = ` ${insert}`;
+      }
+      if (after.length > 0 && !/^\s/.test(after)) {
+        insert = `${insert} `;
+      }
+
+      setInput(before + insert + after);
+      requestAnimationFrame(() => {
+        textarea.focus();
+        const newCursor = start + insert.length;
+        textarea.setSelectionRange(newCursor, newCursor);
+      });
+    },
+    [input]
+  );
+
+  const dictationConfig = state.dictation;
+  const dictationEnabled =
+    (dictationConfig?.enabled ?? false) && dictationConfig?.provider !== 'none' && !disabled;
+  const dictation = useDictation({
+    providerId: dictationConfig?.provider ?? 'web-speech-local',
+    language: dictationConfig?.language ?? 'en-US',
+    onFinal: insertAtCaret,
+  });
 
   const inputHistory = useInputHistory();
 
@@ -549,6 +589,15 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
       return;
     }
 
+    if (
+      e.key === 'Escape' &&
+      (dictation.status === 'listening' || dictation.status === 'processing')
+    ) {
+      e.preventDefault();
+      dictation.abort();
+      return;
+    }
+
     if (e.key === 'Escape' && inputHistory.isBrowsingHistory) {
       e.preventDefault();
       const draft = inputHistory.goForward(input);
@@ -595,34 +644,7 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
       return;
     }
 
-    const joined = paths.join('\n');
-    const textarea = textareaRef.current;
-    if (!textarea) {
-      return;
-    }
-
-    const start = textarea.selectionStart ?? 0;
-    const end = textarea.selectionEnd ?? 0;
-    const before = input.slice(0, start);
-    const after = input.slice(end);
-
-    let insert = joined;
-    if (before.length > 0 && !/\s$/.test(before)) {
-      insert = ` ${insert}`;
-    }
-    if (after.length > 0 && !/^\s/.test(after)) {
-      insert = `${insert} `;
-    }
-
-    const newValue = before + insert + after;
-    setInput(newValue);
-
-    // Focus and place cursor after the inserted text.
-    requestAnimationFrame(() => {
-      textarea.focus();
-      const newCursor = start + insert.length;
-      textarea.setSelectionRange(newCursor, newCursor);
-    });
+    insertAtCaret(paths.join('\n'));
   };
 
   return (
@@ -800,6 +822,17 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
             </div>
           )}
 
+        {(dictation.status === 'listening' ||
+          dictation.status === 'downloading' ||
+          dictation.status === 'error' ||
+          dictation.status === 'unsupported') && (
+          <div className="chat-input-dictation-status" role="status" aria-live="polite">
+            {dictation.status === 'listening'
+              ? `🎙 Listening…${dictation.interimText ? ` ${dictation.interimText}` : ' (Esc to cancel)'}`
+              : (dictation.error ?? 'Dictation unavailable.')}
+          </div>
+        )}
+
         <div className="chat-input-textarea-wrap">
           <textarea
             ref={textareaRef}
@@ -815,6 +848,37 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
             rows={1}
             disabled={disabled}
           />
+          {dictationEnabled && (
+            <button
+              type="button"
+              className={`chat-input-dictation-btn${dictation.status === 'listening' ? ' chat-input-dictation-btn-active' : ''}`}
+              onClick={dictation.toggle}
+              disabled={disabled}
+              title={
+                dictation.status === 'listening' ? 'Stop dictation' : 'Dictate with microphone'
+              }
+              aria-label={
+                dictation.status === 'listening' ? 'Stop dictation' : 'Dictate with microphone'
+              }
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+                <line x1="8" y1="23" x2="16" y2="23" />
+              </svg>
+            </button>
+          )}
           {/* Paperclip button — inside the textarea, bottom-left */}
           <button
             type="button"

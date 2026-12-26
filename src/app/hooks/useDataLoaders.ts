@@ -9,9 +9,11 @@ import { createLatestGate } from '@/app/lib/latestGate';
 import { fetchModelList } from '@/app/lib/modelsClient';
 import { saveSessionPatch } from '@/app/lib/sessionSelectionClient';
 import {
+  DEFAULT_DICTATION_CONFIG,
   DEFAULT_WEB_SEARCH_SETTINGS,
   resolveWebSearchRequestTimeoutMs,
 } from '@/services/configDefaults';
+import { resolveDictationConfig } from '@/services/dictation/defaults';
 import {
   compactionSelectionEquals,
   compactionSelectionFromLoosePair,
@@ -531,6 +533,11 @@ export function useDataLoaders(refs: StableRefs) {
             completionMode: config.completionMode ?? state.completionMode,
             maxPromptLoopIterations:
               config.maxPromptLoopIterations ?? state.maxPromptLoopIterations,
+            // Hand-edited config.json is never validated on read, so resolve
+            // every field against the defaults.
+            dictation: config.dictation
+              ? resolveDictationConfig(config.dictation)
+              : { ...DEFAULT_DICTATION_CONFIG },
           },
         });
       }

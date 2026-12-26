@@ -16,6 +16,11 @@ import {
   type WebSearchSettingsShape,
 } from '@/services/configDefaults';
 import { buildFreshConfig, readConfig, saveConfig } from '@/services/configManager';
+import {
+  DEFAULT_DICTATION_CONFIG,
+  DICTATION_PROVIDER_IDS,
+  isDictationProviderId,
+} from '@/services/dictation/defaults';
 import { purgeExpiredLogs } from '@/services/logFiles';
 import { isLogRetentionDays, MAX_LOG_RETENTION_DAYS } from '@/services/logRetention';
 import { invalidateModelIndex } from '@/services/modelIndex';
@@ -66,6 +71,7 @@ const KNOWN_TOP_KEYS: Set<string> = new Set([
   'completionMode',
   'maxPromptLoopIterations',
   'retry',
+  'dictation',
 ]);
 
 const KNOWN_WEB_SEARCH_KEYS: Set<string> = new Set([
@@ -88,6 +94,8 @@ const KNOWN_RETRY_KEYS: Set<string> = new Set([
   'maxDelayMs',
   'retryableStatuses',
 ]);
+
+const KNOWN_DICTATION_KEYS: Set<string> = new Set(['provider', 'language', 'enabled']);
 
 const DEFAULT_RETRY_CONFIG: NonNullable<Config['retry']> = DEFAULT_ADAPTER_RETRY;
 
@@ -512,6 +520,47 @@ function validateConfig(
     out.retry = retry;
   }
 
+  if ('dictation' in input) {
+    if (!isPlainObject(input.dictation)) {
+      return { ok: false, error: "Invalid config: 'dictation' must be an object" };
+    }
+    const dictationUnknown = Object.keys(input.dictation).filter(
+      (k) => !KNOWN_DICTATION_KEYS.has(k)
+    );
+    if (dictationUnknown.length > 0) {
+      return {
+        ok: false,
+        error: `Unknown config keys (dictation): ${dictationUnknown.join(', ')}`,
+      };
+    }
+    const dictation: NonNullable<Config['dictation']> = { ...DEFAULT_DICTATION_CONFIG };
+    if ('provider' in input.dictation) {
+      if (!isDictationProviderId(input.dictation.provider)) {
+        return {
+          ok: false,
+          error: `Invalid config: 'dictation.provider' must be one of ${DICTATION_PROVIDER_IDS.join(', ')}`,
+        };
+      }
+      dictation.provider = input.dictation.provider;
+    }
+    if ('enabled' in input.dictation) {
+      if (typeof input.dictation.enabled !== 'boolean') {
+        return { ok: false, error: "Invalid config: 'dictation.enabled' must be a boolean" };
+      }
+      dictation.enabled = input.dictation.enabled;
+    }
+    if ('language' in input.dictation) {
+      if (typeof input.dictation.language !== 'string' || !input.dictation.language.trim()) {
+        return {
+          ok: false,
+          error: "Invalid config: 'dictation.language' must be a non-empty string",
+        };
+      }
+      dictation.language = input.dictation.language.trim();
+    }
+    out.dictation = dictation;
+  }
+
   return { ok: true, config: out };
 }
 
@@ -579,11 +628,16 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
       ? { ...DEFAULT_RETRY_CONFIG, ...base.retry, ...body.retry }
       : { ...DEFAULT_RETRY_CONFIG, ...base.retry };
 
+    const updatedDictation = body.dictation
+      ? { ...DEFAULT_DICTATION_CONFIG, ...base.dictation, ...body.dictation }
+      : { ...DEFAULT_DICTATION_CONFIG, ...base.dictation };
+
     const updatedConfig: Config = {
       ...base,
       ...body,
       webSearch: updatedWebSearch,
       retry: updatedRetry,
+      dictation: updatedDictation,
     };
 
     // Scrub empty per-provider API keys.
@@ -670,11 +724,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
         currentActive.model,
         currentActive.provider
       );
-      invalidateToolMediaCache(
-        currentActive.baseUrl,
-        currentActive.model,
-        currentActive.provider
-      );
+      invalidateToolMediaCache(currentActive.baseUrl, currentActive.model, currentActive.provider);
     }
     if (nextActive?.baseUrl && nextActive?.model) {
       invalidateCapCache(nextActive.baseUrl, nextActive.model);

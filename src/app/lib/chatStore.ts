@@ -27,6 +27,7 @@ import type {
 } from '@/types/chatConfig';
 import type { ContextBreakdown } from '@/types/contextBreakdown';
 import type { PruneMark } from '@/types/contextPruning';
+import type { DictationConfig } from '@/types/dictation';
 
 import { positiveInteger, withProviderNumCtx } from '@/app/lib/contextWindow';
 import { randomId } from '@/app/lib/randomId';
@@ -34,6 +35,7 @@ import { NEW_SESSION_KEY } from '@/app/lib/streamKey';
 import { createBatchedDispatcher } from '@/app/lib/updateBatcher';
 import { BACKGROUND_UPDATE_INTERVAL_MS, DEFAULT_OLLAMA_CHAT_TIMEOUT_MS } from '@/constants';
 import {
+  DEFAULT_DICTATION_CONFIG,
   DEFAULT_MAX_PROMPT_LOOP_ITERATIONS,
   DEFAULT_OLLAMA_BASE_URL,
   DEFAULT_PROVIDER,
@@ -409,6 +411,8 @@ export interface ChatState {
   compaction: CompactionSelection;
   chatTimeoutMs: number;
   webSearch: WebSearchConfig;
+  /** Voice dictation settings (swappable provider, language, enabled). */
+  dictation: DictationConfig;
   /** Completion mode: 'normal' (default) or 'prompt-loop' (auto-continue). */
   completionMode: CompletionMode;
   /** Max prompt-loop iterations; 0 = unlimited. */
@@ -2343,6 +2347,7 @@ export const initialState: ChatState = {
   compaction: inheritDefaultCompactionSelection(),
   chatTimeoutMs: DEFAULT_OLLAMA_CHAT_TIMEOUT_MS,
   webSearch: { ...DEFAULT_WEB_SEARCH_SETTINGS },
+  dictation: { ...DEFAULT_DICTATION_CONFIG },
   completionMode: 'normal',
   maxPromptLoopIterations: DEFAULT_MAX_PROMPT_LOOP_ITERATIONS,
   tokenStats: null,

@@ -8,6 +8,7 @@
  */
 
 import type { AdapterRetryConfig, CompletionMode, Config, LlmProvider } from '@/types/chatConfig';
+import type { DictationConfig } from '@/types/dictation';
 
 import {
   DEFAULT_WEB_SEARCH_MAX_QUERIES,
@@ -38,7 +39,12 @@ export const DEFAULT_PROVIDER: LlmProvider = 'ollama';
  */
 export const FRESH_CONFIG_NUM_CTX = 131_072;
 
-export { PROVIDER_OLLAMA, PROVIDER_OPENAI_COMPATIBLE } from '@/services/providerConstants';
+/**
+ * Canonical `dictation` defaults, shared by the config validator, the fresh
+ * config builder, and the client store. Kept in `services/dictation/defaults.ts`
+ * as an import-free copy used by browser code.
+ */
+export { DEFAULT_DICTATION_CONFIG } from '@/services/dictation/defaults';
 
 // ── Retry defaults (adapter + config validator share these) ────────────────
 
@@ -76,6 +82,13 @@ export const DEFAULT_ADAPTER_RETRY: Required<AdapterRetryConfig> = {
   maxDelayMs: DEFAULT_RETRY_MAX_DELAY_MS,
   retryableStatuses: [...DEFAULT_RETRYABLE_STATUSES],
 };
+
+// ── Dictation defaults ────────────────────────────────────────────────────
+
+export { PROVIDER_OLLAMA, PROVIDER_OPENAI_COMPATIBLE } from '@/services/providerConstants';
+
+/** Convenience typed alias for callers building a dictation config. */
+export type DefaultDictationConfig = Required<DictationConfig>;
 
 // ── Prompt-loop completion defaults ───────────────────────────────────────
 

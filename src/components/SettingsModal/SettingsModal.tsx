@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import type { DictationProviderId } from '@/types/dictation';
+
 import { useModalOverlay } from '@/app/hooks/useModalOverlay';
 import { useChat } from '@/app/lib/chatStore';
 import {
@@ -17,6 +19,7 @@ import { saveFailureMessage, saveSessionPatch } from '@/app/lib/sessionSelection
 import {
   ADVANCED_SUMMARY,
   contextSummary,
+  dictationSummary,
   modelsSummary,
   promptSummary,
   providersSummary,
@@ -26,6 +29,7 @@ import {
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
+import { DEFAULT_DICTATION_CONFIG, DICTATION_PROVIDER_IDS } from '@/services/dictation/defaults';
 import { MAX_LOG_RETENTION_DAYS, parseLogRetentionInput } from '@/services/logRetention';
 import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
 import {
@@ -144,6 +148,15 @@ export default function SettingsModal({ onClose }: Props) {
     String(Math.floor((webRequestTimeoutSeconds % 3600) / 60))
   );
   const [webTimeoutSeconds, setWebTimeoutSeconds] = useState(String(webRequestTimeoutSeconds % 60));
+  const [dictationEnabled, setDictationEnabled] = useState(
+    state.dictation?.enabled ?? DEFAULT_DICTATION_CONFIG.enabled
+  );
+  const [dictationProvider, setDictationProvider] = useState<DictationProviderId>(
+    state.dictation?.provider ?? DEFAULT_DICTATION_CONFIG.provider
+  );
+  const [dictationLanguage, setDictationLanguage] = useState(
+    state.dictation?.language ?? DEFAULT_DICTATION_CONFIG.language
+  );
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -433,6 +446,11 @@ export default function SettingsModal({ onClose }: Props) {
           }
         : {}),
       ...(reasoningEffortEdited ? { reasoningEffort } : {}),
+      dictation: {
+        enabled: dictationEnabled,
+        provider: dictationProvider,
+        language: dictationLanguage.trim() || DEFAULT_DICTATION_CONFIG.language,
+      },
     };
     // A number typed for a provider that has its own window is saved on THAT
     // provider; the global window is only written when the provider has none.
@@ -547,6 +565,11 @@ export default function SettingsModal({ onClose }: Props) {
           ...(numCtxInput.kind === 'set' && !saveToProvider
             ? { requestedNumCtx: numCtxInput.value }
             : {}),
+          dictation: {
+            enabled: dictationEnabled,
+            provider: dictationProvider,
+            language: dictationLanguage.trim() || DEFAULT_DICTATION_CONFIG.language,
+          },
         },
       });
 
@@ -689,6 +712,10 @@ export default function SettingsModal({ onClose }: Props) {
       citeSources,
     }),
     prompt: promptSummary(promptTimestamps),
+    dictation: dictationSummary({
+      enabled: dictationEnabled,
+      provider: dictationProvider,
+    }),
   };
 
   if (!isMounted) return null;
@@ -966,6 +993,63 @@ export default function SettingsModal({ onClose }: Props) {
                   are always recorded, so turning this back on shows dates for past messages too.
                 </span>
               </div>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection id="dictation" title="Dictation" summary={summaries.dictation}>
+            <div className="settings-row">
+              <span className="settings-label">Voice input</span>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-12">
+                  <input
+                    id="dictation-enabled-toggle"
+                    type="checkbox"
+                    checked={dictationEnabled}
+                    onChange={(e) => setDictationEnabled(e.target.checked)}
+                  />
+                  <label htmlFor="dictation-enabled-toggle" className="font-14 text-primary">
+                    {dictationEnabled ? 'Show mic button in the composer' : 'Off'}
+                  </label>
+                </div>
+                <span className="font-12 text-secondary">
+                  Dictate prompts with your microphone. The default engine uses your browser's
+                  on-device speech recognition — audio never leaves your computer, and no cloud
+                  fallback is used. Requires Chrome/Edge 139+, Firefox 160+, or Opera 123+ on
+                  desktop, and localhost or HTTPS.
+                </span>
+              </div>
+            </div>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="dictation-provider-select">
+                Dictation engine
+              </label>
+              <select
+                id="dictation-provider-select"
+                value={dictationProvider}
+                onChange={(e) => setDictationProvider(e.target.value as DictationProviderId)}
+              >
+                {DICTATION_PROVIDER_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {id === 'web-speech-local'
+                      ? 'On-device Web Speech (local only)'
+                      : id === 'none'
+                        ? 'Disabled'
+                        : id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="settings-row">
+              <label className="settings-label" htmlFor="dictation-language-input">
+                Language
+              </label>
+              <input
+                id="dictation-language-input"
+                type="text"
+                value={dictationLanguage}
+                onChange={(e) => setDictationLanguage(e.target.value)}
+                placeholder="en-US"
+              />
             </div>
           </SettingsSection>
 

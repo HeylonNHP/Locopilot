@@ -51,11 +51,11 @@
     position: relative;
   }
 
-  // ── Attach button (inside textarea, bottom-left) ─────────────
-  &-attach-btn {
+  // ── Attach + dictation buttons (inside textarea, bottom-left) ─
+  &-attach-btn,
+  &-dictation-btn {
     position: absolute;
     bottom: 8px;
-    left: 10px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -80,6 +80,19 @@
     &:disabled {
       opacity: 0.35;
       cursor: not-allowed;
+    }
+  }
+
+  &-attach-btn {
+    left: 10px;
+  }
+
+  &-dictation-btn {
+    left: 42px;
+
+    &-active {
+      color: var(--color-text-warning);
+      background: rgba(255, 184, 0, 0.15);
     }
   }
 
@@ -270,7 +283,7 @@
   // ── Textarea — borderless inside the unified pill ────────────
   &-textarea {
     width: 100%;
-    padding: 12px 16px 12px 42px; // left indent makes room for the attach button
+    padding: 12px 16px 12px 74px; // left indent makes room for the attach and dictation buttons
     border-radius: 20px;
     border: none;
     background: transparent;
@@ -337,5 +350,16 @@
   background: rgba(120, 120, 120, 0.08);
   border: 1px solid rgba(120, 120, 120, 0.2);
   color: var(--text-secondary);
+  margin-top: 6px;
+}
+
+.chat-input-dictation-status {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(var(--rgb-accent), 0.1);
+  border: 1px solid rgba(var(--rgb-accent), 0.3);
+  color: var(--text-primary);
   margin-top: 6px;
 }
