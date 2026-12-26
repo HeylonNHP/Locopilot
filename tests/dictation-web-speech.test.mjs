@@ -11,16 +11,16 @@
 import { describe, expect, test } from '@jest/globals';
 
 import {
-  createWebSpeechLocalProvider,
-  supportsOnDeviceSpeech,
-} from '../src/services/dictation/webSpeechLocalProvider.ts';
-import { createDictationProvider } from '../src/services/dictation/registry.ts';
-import {
   DEFAULT_DICTATION_CONFIG,
   isDictationConfig,
   isDictationProviderId,
   resolveDictationConfig,
 } from '../src/services/dictation/defaults.ts';
+import { createDictationProvider } from '../src/services/dictation/registry.ts';
+import {
+  createWebSpeechLocalProvider,
+  supportsOnDeviceSpeech,
+} from '../src/services/dictation/webSpeechLocalProvider.ts';
 
 /** Minimal fake SpeechRecognition implementing the on-device capability trio. */
 function makeFakeCtor({ available = 'available', install = true } = {}) {
@@ -62,7 +62,7 @@ function makeFakeCtor({ available = 'available', install = true } = {}) {
       if (list) this.listeners[type] = list.filter((f) => f !== fn);
     }
     emitError(error) {
-      for (const fn of [...(this.listeners.error ?? [])]) fn({ type: 'error', error, message: '' });
+      for (const fn of this.listeners.error ?? []) fn({ type: 'error', error, message: '' });
     }
     emitEnd() {
       this.onend?.({ type: 'end' });
@@ -187,6 +187,7 @@ describe('restart-on-end and terminal errors', () => {
     rec.emitEnd();
     flushTimers();
     expect(rec.startCalls).toBe(2);
+    rec.onstart();
     provider.stop();
     expect(rec.stopCalls).toBe(1);
     flushTimers();
@@ -229,6 +230,82 @@ describe('restart-on-end and terminal errors', () => {
     rec.emitEnd();
     expect(rec.startCalls).toBe(1);
     expect(statuses.some((s) => s.status === 'error')).toBe(true);
+  });
+});
+
+describe('sessions following one another', () => {
+  const said = (transcript) => [{ isFinal: true, 0: { transcript } }];
+
+  function listen() {
+    const Ctor = makeFakeCtor();
+    const finals = [];
+    const statuses = [];
+    const provider = createWebSpeechLocalProvider(
+      {
+        onFinal: (t) => finals.push(t),
+        onInterim: () => {},
+        onStatus: (i) => statuses.push(i.status),
+      },
+      { ctor: Ctor, setTimeout: (fn) => fn(), clearTimeout: () => {} }
+    );
+    provider.start('en-US');
+    return { Ctor, provider, finals, statuses, rec: Ctor.instances[0] };
+  }
+
+  test('keeps text spoken after an automatic restart', () => {
+    const { rec, finals } = listen();
+    rec.emitResult(said('first'));
+    rec.emitEnd();
+    rec.emitResult(said('second'));
+    expect(finals).toEqual(['first', 'second']);
+  });
+
+  test('gives up on silence even after something was said', () => {
+    const { rec, statuses } = listen();
+    rec.emitResult(said('first'));
+    for (let i = 0; i < 20; i++) rec.emitEnd();
+    // The first start, the restart after speech, then the five silent ones.
+    expect(rec.startCalls).toBe(7);
+    expect(statuses).toContain('error');
+  });
+
+  test('reports listening only once the browser has started', () => {
+    const { rec, statuses } = listen();
+    expect(statuses).toEqual(['processing']);
+    rec.onstart();
+    expect(statuses).toEqual(['processing', 'listening']);
+  });
+
+  test('stop before the browser has started aborts', () => {
+    const { rec, provider } = listen();
+    provider.stop();
+    expect(rec.abortCalls).toBe(1);
+    expect(rec.startCalls).toBe(1);
+  });
+
+  test('start straight after stop keeps the last phrase, then starts', () => {
+    const { Ctor, rec, provider, finals } = listen();
+    rec.onstart();
+    rec.stop = () => {}; // the browser ends the session later
+    provider.stop();
+    provider.start('en-US');
+    expect(Ctor.instances).toHaveLength(1);
+    rec.emitResult(said('last words'));
+    rec.emitEnd();
+    expect(finals).toEqual(['last words']);
+    expect(Ctor.instances).toHaveLength(2);
+    expect(Ctor.instances[1].startCalls).toBe(1);
+  });
+
+  test.each(['stop', 'abort', 'dispose'])('%s cancels a queued start', (method) => {
+    const { Ctor, rec, provider } = listen();
+    rec.onstart();
+    rec.stop = () => {};
+    provider.stop();
+    provider.start('en-US');
+    provider[method]();
+    rec.emitEnd();
+    expect(Ctor.instances).toHaveLength(1);
   });
 });
 

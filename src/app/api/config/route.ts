@@ -533,7 +533,8 @@ function validateConfig(
         error: `Unknown config keys (dictation): ${dictationUnknown.join(', ')}`,
       };
     }
-    const dictation: NonNullable<Config['dictation']> = { ...DEFAULT_DICTATION_CONFIG };
+    // Only the keys sent: the save merges them over the stored block.
+    const dictation: NonNullable<Config['dictation']> = {};
     if ('provider' in input.dictation) {
       if (!isDictationProviderId(input.dictation.provider)) {
         return {

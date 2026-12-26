@@ -1,3 +1,8 @@
+- 2026-12-26: dictation bug fixes
+  - No more lost speech or endless restarting after the browser restarts recognition; stop-then-start keeps the last phrase; "Listening" waits for the browser's `start` event.
+  - Turning dictation off or changing engine releases the mic and clears the status line; Esc works from anywhere in the composer; the download message is shown; dictated text no longer steals focus, and later phrases stay at the caret while focus is elsewhere; no empty gap when dictation is off.
+  - `PUT /api/config` with part of the `dictation` block keeps the other fields.
+  - Not changed: sending while mid-phrase still drops unfinished words.
 - 2026-12-26: clearer on-device dictation error when the browser has no speech model
   - `webSpeechLocalProvider.ts` now distinguishes `available()` returning `'unavailable'` from `'downloading'` and names the configured language plus concrete next steps (`en-US`, Chrome Live Caption + `chrome://components` SODA, Firefox 160+ / a local speech server, no cloud fallback). Observed on Chrome 159 Linux with no SODA component installed; see `CONFIRMATIONS.md` C-079 item 3.
 - 2026-12-26: on-device voice dictation via a swappable provider framework

@@ -81,10 +81,12 @@ describe('dictation config validation', () => {
   test('rejects unknown provider and unknown keys', async () => {
     const badProvider = await put({ dictation: { provider: 'cloud-leak' } });
     expect(badProvider.status).toBe(400);
-    expect((await badProvider.json()).error).toContain('dictation.provider');
+    const badProviderBody = await badProvider.json();
+    expect(badProviderBody.error).toContain('dictation.provider');
     const badKey = await put({ dictation: { apiKey: 'secret' } });
     expect(badKey.status).toBe(400);
-    expect((await badKey.json()).error).toContain('Unknown config keys (dictation)');
+    const badKeyBody = await badKey.json();
+    expect(badKeyBody.error).toContain('Unknown config keys (dictation)');
   });
 
   test('rejects non-boolean enabled and non-string language', async () => {
@@ -103,6 +105,17 @@ describe('dictation config validation', () => {
       enabled: true,
       provider: 'web-speech-local',
       language: 'en-GB',
+    });
+  });
+
+  test('a partial dictation block keeps the fields it omits', async () => {
+    await put({ dictation: { enabled: true, language: 'en-GB' } });
+    const res = await put({ dictation: { language: 'en-AU' } });
+    const body = await res.json();
+    expect(body.config.dictation).toEqual({
+      enabled: true,
+      provider: 'web-speech-local',
+      language: 'en-AU',
     });
   });
 });

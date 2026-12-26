@@ -283,7 +283,7 @@
   // ── Textarea — borderless inside the unified pill ────────────
   &-textarea {
     width: 100%;
-    padding: 12px 16px 12px 74px; // left indent makes room for the attach and dictation buttons
+    padding: 12px 16px 12px 42px; // left indent makes room for the attach button
     border-radius: 20px;
     border: none;
     background: transparent;
@@ -362,4 +362,9 @@
   border: 1px solid rgba(var(--rgb-accent), 0.3);
   color: var(--text-primary);
   margin-top: 6px;
+}
+
+// Room for the mic button, only when it is shown.
+.chat-input-textarea-wrap-dictation .chat-input-textarea {
+  padding-left: 74px;
 }

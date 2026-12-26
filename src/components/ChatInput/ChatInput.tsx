@@ -246,13 +246,17 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** Where the caret belongs once the next inserted text is in the textarea. */
+  const pendingCaretRef = useRef<number | null>(null);
 
   // Insert text at the caret with surrounding spaces, preserving the rest of
   // the draft and leaving the cursor right after the inserted text. Shared by
-  // drag-and-drop paths and dictated speech.
+  // drag-and-drop paths and dictated speech. `keepOutsideFocus` leaves the
+  // focus alone when the user is working somewhere outside the composer.
   const insertAtCaret = useCallback(
-    (text: string) => {
+    (text: string, { keepOutsideFocus = false } = {}) => {
       const textarea = textareaRef.current;
       if (!textarea || !text) return;
       const start = textarea.selectionStart ?? 0;
@@ -268,11 +272,17 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
         insert = `${insert} `;
       }
 
-      setInput(before + insert + after);
+      const next = before + insert + after;
+      const caret = start + insert.length;
+      // Unchanged text never re-renders, so there is nothing to wait for.
+      if (next === input) textarea.setSelectionRange(caret, caret);
+      else pendingCaretRef.current = caret;
+      setInput(next);
       requestAnimationFrame(() => {
-        textarea.focus();
-        const newCursor = start + insert.length;
-        textarea.setSelectionRange(newCursor, newCursor);
+        const focused = document.activeElement;
+        const isOutside =
+          focused !== null && focused !== document.body && !wrapRef.current?.contains(focused);
+        if (!keepOutsideFocus || !isOutside) textarea.focus();
       });
     },
     [input]
@@ -283,9 +293,12 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
     (dictationConfig?.enabled ?? false) && dictationConfig?.provider !== 'none' && !disabled;
   const dictation = useDictation({
     providerId: dictationConfig?.provider ?? 'web-speech-local',
+    enabled: dictationEnabled,
     language: dictationConfig?.language ?? 'en-US',
-    onFinal: insertAtCaret,
+    onFinal: (text) => insertAtCaret(text, { keepOutsideFocus: true }),
   });
+  const isRecording = dictation.status === 'listening' || dictation.status === 'processing';
+  const isDictating = isRecording || dictation.status === 'downloading';
 
   const inputHistory = useInputHistory();
 
@@ -384,6 +397,14 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
     textarea.style.height = nextHeightPx;
     textarea.style.overflowY = contentHeight > MAX_TEXTAREA_HEIGHT ? 'auto' : 'hidden';
   }, []);
+
+  // After React has written the value: any earlier and the write moves the caret.
+  useIsomorphicLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    textareaRef.current?.setSelectionRange(caret, caret);
+  }, [input]);
 
   useIsomorphicLayoutEffect(() => {
     resizeTextarea();
@@ -589,15 +610,6 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
       return;
     }
 
-    if (
-      e.key === 'Escape' &&
-      (dictation.status === 'listening' || dictation.status === 'processing')
-    ) {
-      e.preventDefault();
-      dictation.abort();
-      return;
-    }
-
     if (e.key === 'Escape' && inputHistory.isBrowsingHistory) {
       e.preventDefault();
       const draft = inputHistory.goForward(input);
@@ -614,6 +626,16 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
       e.preventDefault();
       handleSubmit();
     }
+  };
+
+  // On the whole composer, so Esc also works with focus on the mic button.
+  const handleDictationEscape = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape' || !(isDictating || dictation.isPreparing())) return;
+    // In the textarea, Escape closes open suggestions first.
+    if (e.target === textareaRef.current && showSuggestions && filtered.length > 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dictation.abort();
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLTextAreaElement>) => {
@@ -648,7 +670,7 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
   };
 
   return (
-    <div className="chat-input-wrap">
+    <div ref={wrapRef} className="chat-input-wrap" onKeyDownCapture={handleDictationEscape}>
       {/* Hidden native file picker */}
       <input
         ref={fileInputRef}
@@ -822,18 +844,17 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
             </div>
           )}
 
-        {(dictation.status === 'listening' ||
-          dictation.status === 'downloading' ||
-          dictation.status === 'error' ||
-          dictation.status === 'unsupported') && (
+        {dictationEnabled && (isDictating || dictation.message !== null) && (
           <div className="chat-input-dictation-status" role="status" aria-live="polite">
             {dictation.status === 'listening'
               ? `🎙 Listening…${dictation.interimText ? ` ${dictation.interimText}` : ' (Esc to cancel)'}`
-              : (dictation.error ?? 'Dictation unavailable.')}
+              : (dictation.message ?? 'Dictation unavailable.')}
           </div>
         )}
 
-        <div className="chat-input-textarea-wrap">
+        <div
+          className={`chat-input-textarea-wrap${dictationEnabled ? ' chat-input-textarea-wrap-dictation' : ''}`}
+        >
           <textarea
             ref={textareaRef}
             className="chat-input-textarea"
@@ -851,15 +872,11 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
           {dictationEnabled && (
             <button
               type="button"
-              className={`chat-input-dictation-btn${dictation.status === 'listening' ? ' chat-input-dictation-btn-active' : ''}`}
+              className={`chat-input-dictation-btn${isRecording ? ' chat-input-dictation-btn-active' : ''}`}
               onClick={dictation.toggle}
               disabled={disabled}
-              title={
-                dictation.status === 'listening' ? 'Stop dictation' : 'Dictate with microphone'
-              }
-              aria-label={
-                dictation.status === 'listening' ? 'Stop dictation' : 'Dictate with microphone'
-              }
+              title={isRecording ? 'Stop dictation' : 'Dictate with microphone'}
+              aria-label={isRecording ? 'Stop dictation' : 'Dictate with microphone'}
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"

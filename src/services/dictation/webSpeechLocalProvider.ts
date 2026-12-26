@@ -98,6 +98,14 @@ export function createWebSpeechLocalProvider(
   let consecutiveEmptyRestarts = 0;
   let committedIndex = 0;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A session was asked to start and has not ended yet. */
+  let active = false;
+  /** The browser has confirmed (with `start`) that the session is running. */
+  let started = false;
+  /** `stop()` was called and the session's last results may still be coming. */
+  let stopping = false;
+  /** Language to start with once the stopping session has ended. */
+  let queuedLang: string | null = null;
 
   const report = (info: DictationStatusInfo) => handlers.onStatus(info);
 
@@ -110,6 +118,7 @@ export function createWebSpeechLocalProvider(
 
   const detach = () => {
     if (!recognition) return;
+    recognition.onstart = null;
     recognition.onresult = null;
     recognition.removeEventListener('error', onError);
     recognition.onend = null;
@@ -137,7 +146,14 @@ export function createWebSpeechLocalProvider(
     handlers.onInterim(interimChunk);
   };
 
+  const onStart = () => {
+    started = true;
+    if (shouldListen && !stopping) report({ status: 'listening' });
+  };
+
   const onError = (event: SpeechRecognitionErrorEvent) => {
+    // An error from a session being replaced must not cancel the queued one.
+    if (stopping && queuedLang !== null) return;
     const code = event.error;
     lastError = code;
     if (!RETRYABLE_ERRORS.has(code)) {
@@ -149,6 +165,18 @@ export function createWebSpeechLocalProvider(
   const onEnd = () => {
     handlers.onInterim('');
     clearRestartTimer();
+    // Result indexes start again at 0 in the next session.
+    const hadFinal = committedIndex > 0;
+    committedIndex = 0;
+    active = false;
+    started = false;
+    stopping = false;
+    if (queuedLang !== null && !disposed) {
+      const lang = queuedLang;
+      queuedLang = null;
+      beginSession(lang);
+      return;
+    }
     if (lastError !== null && !RETRYABLE_ERRORS.has(lastError)) {
       // Terminal error already reported in `onError`. Do not overwrite it.
       return;
@@ -158,7 +186,6 @@ export function createWebSpeechLocalProvider(
       if (lastError === null) report({ status: 'ready' });
       return;
     }
-    const hadFinal = committedIndex > 0;
     consecutiveEmptyRestarts = hadFinal ? 0 : consecutiveEmptyRestarts + 1;
     if (consecutiveEmptyRestarts > MAX_EMPTY_RESTARTS) {
       shouldListen = false;
@@ -173,8 +200,10 @@ export function createWebSpeechLocalProvider(
       restartTimer = null;
       if (!shouldListen || disposed || !recognition) return;
       try {
+        active = true;
         recognition.start();
       } catch {
+        active = false;
         shouldListen = false;
         report({ status: 'error', message: 'Dictation could not restart.' });
       }
@@ -192,10 +221,32 @@ export function createWebSpeechLocalProvider(
     rec.maxAlternatives = 1;
     // Set before start(); never assign false — that would permit cloud routing.
     rec.processLocally = true;
+    rec.onstart = onStart;
     rec.onresult = onResult;
     rec.addEventListener('error', onError);
     rec.onend = onEnd;
     return rec;
+  };
+
+  /** Replace any earlier session with a new one; `shouldListen` is already set. */
+  const beginSession = (lang: string): void => {
+    const ctor = resolveCtor();
+    if (!supportsOnDeviceSpeech(ctor)) return;
+    detach();
+    lastError = null;
+    consecutiveEmptyRestarts = 0;
+    committedIndex = 0;
+    started = false;
+    stopping = false;
+    try {
+      recognition = createRecognition(ctor, lang);
+      active = true;
+      recognition.start();
+    } catch {
+      active = false;
+      shouldListen = false;
+      report({ status: 'error', message: 'Dictation could not start.' });
+    }
   };
 
   return {
@@ -275,30 +326,35 @@ export function createWebSpeechLocalProvider(
         return;
       }
       clearRestartTimer();
-      detach();
       shouldListen = true;
-      lastError = null;
-      consecutiveEmptyRestarts = 0;
-      committedIndex = 0;
-      try {
-        recognition = createRecognition(ctor, lang);
-        recognition.start();
-        report({ status: 'listening' });
-      } catch {
-        shouldListen = false;
-        report({ status: 'error', message: 'Dictation could not start.' });
+      // Not 'listening' until the browser says so: a permission prompt may be open.
+      report({ status: 'processing', message: 'Starting the microphone…' });
+      if (stopping) {
+        // Replacing the old session now would lose its last words.
+        queuedLang = lang;
+        return;
       }
+      beginSession(lang);
     },
 
     stop(): void {
       // Set the flag BEFORE stop() so `onend` doesn't immediately restart.
       shouldListen = false;
+      queuedLang = null;
       clearRestartTimer();
+      if (active && !started && !stopping) {
+        // Nothing has been heard yet, so there is nothing to finalise.
+        recognition?.abort();
+        return;
+      }
+      stopping = active;
       recognition?.stop();
     },
 
     abort(): void {
       shouldListen = false;
+      queuedLang = null;
+      stopping = false;
       clearRestartTimer();
       recognition?.abort();
       handlers.onInterim('');
@@ -307,6 +363,7 @@ export function createWebSpeechLocalProvider(
     dispose(): void {
       disposed = true;
       shouldListen = false;
+      queuedLang = null;
       clearRestartTimer();
       recognition?.abort();
       detach();
