@@ -14,7 +14,7 @@
  */
 
 /** Identifier stored in `config.json` under `dictation.provider`. */
-export type DictationProviderId = 'web-speech-local' | 'none';
+export type DictationProviderId = 'web-speech-local' | 'browser-whisper' | 'none';
 
 /** Settings for the dictation feature, persisted in the `dictation` config block. */
 export interface DictationConfig {
@@ -27,6 +27,16 @@ export interface DictationConfig {
   language?: string;
   /** Master switch. Off by default until the user opts in via Settings. */
   enabled?: boolean;
+  /** Names and terms the Whisper engine should expect. */
+  vocabulary?: string;
+  /** Minutes without dictation before Whisper frees the GPU; 0 keeps it loaded. */
+  unloadMinutes?: number;
+}
+
+/** The settings an engine reads while it runs. */
+export interface DictationSettings {
+  vocabulary: string;
+  unloadMinutes: number;
 }
 
 /** The lifecycle state of a dictation provider, shown to the user in plain English. */
@@ -37,6 +47,8 @@ export type DictationStatus =
   | 'ready'
   | 'listening'
   | 'processing'
+  /** Recording has stopped and the text is still to come. */
+  | 'transcribing'
   | 'error';
 
 export interface DictationStatusInfo {
@@ -61,6 +73,8 @@ export interface DictationHandlers {
  */
 export interface DictationProvider {
   readonly id: DictationProviderId;
+  /** True when text can still arrive after `stop()`, so sending must wait. */
+  readonly finalisesAfterStop?: boolean;
   /**
    * Check capability and install anything required (e.g. an on-device language
    * pack). Must be called from a user gesture when it may start a download.
@@ -79,4 +93,7 @@ export interface DictationProvider {
 }
 
 /** Factory used by the registry. Receives the handlers once at construction. */
-export type DictationProviderFactory = (handlers: DictationHandlers) => DictationProvider;
+export type DictationProviderFactory = (
+  handlers: DictationHandlers,
+  getSettings: () => DictationSettings
+) => DictationProvider;

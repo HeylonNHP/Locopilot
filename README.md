@@ -49,6 +49,19 @@ LOCOPILOT_HOST=::1         # loopback only (IPv6)
 Leaving `LOCOPILOT_HOST` unset (or empty) keeps the unrestricted default. IPv6
 addresses must be unbracketed.
 
+### Voice dictation with Whisper (optional)
+
+For more accurate dictation on a computer with a WebGPU graphics card (tested in
+Chrome on Linux with an NVIDIA card), run this once, then pick **Whisper** in
+Settings > Dictation:
+
+```bash
+npm run speech:setup
+```
+
+It downloads about 0.56 GB into `models/`. Speech is transcribed in the browser;
+nothing is sent to a speech service.
+
 ## What it does
 
 | Feature                    | What you get                                                                                                 |

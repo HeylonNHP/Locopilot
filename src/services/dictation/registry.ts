@@ -7,22 +7,33 @@
  * factory here. Nothing in `ChatInput` or `useDictation` needs to change.
  */
 
-import type { DictationHandlers, DictationProvider, DictationProviderId } from '@/types/dictation';
+import type {
+  DictationHandlers,
+  DictationProvider,
+  DictationProviderFactory,
+  DictationProviderId,
+  DictationSettings,
+} from '@/types/dictation';
 
+import { createBrowserWhisperProvider } from './browserWhisperProvider';
+import { DEFAULT_DICTATION_CONFIG } from './defaults';
 import { createWebSpeechLocalProvider } from './webSpeechLocalProvider';
 
-const FACTORIES: Record<DictationProviderId, (handlers: DictationHandlers) => DictationProvider> = {
+const FACTORIES: Record<DictationProviderId, DictationProviderFactory> = {
   'web-speech-local': (handlers) => createWebSpeechLocalProvider(handlers),
+  'browser-whisper': (handlers, getSettings) =>
+    createBrowserWhisperProvider(handlers, { getSettings }),
   none: () => createNoopProvider(),
 };
 
 /** Create a provider by id. Unknown ids fall back to `none` (no dictation). */
 export function createDictationProvider(
   id: DictationProviderId,
-  handlers: DictationHandlers
+  handlers: DictationHandlers,
+  getSettings: () => DictationSettings = () => DEFAULT_DICTATION_CONFIG
 ): DictationProvider {
   const factory = FACTORIES[id] ?? FACTORIES.none;
-  return factory(handlers);
+  return factory(handlers, getSettings);
 }
 
 function createNoopProvider(): DictationProvider {

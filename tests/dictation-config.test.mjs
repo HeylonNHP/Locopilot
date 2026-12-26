@@ -64,6 +64,8 @@ describe('dictation config validation', () => {
       enabled: true,
       provider: 'web-speech-local',
       language: 'en-AU',
+      vocabulary: expect.any(String),
+      unloadMinutes: expect.any(Number),
     });
     const getRes = await GET();
     const getBody = await getRes.json();
@@ -89,6 +91,22 @@ describe('dictation config validation', () => {
     expect(badKeyBody.error).toContain('Unknown config keys (dictation)');
   });
 
+  test('saves the Whisper settings and refuses bad ones', async () => {
+    const good = await put({
+      dictation: { provider: 'browser-whisper', vocabulary: ' Ollama. ', unloadMinutes: 0 },
+    });
+    expect(good.status).toBe(200);
+    for (const dictation of [
+      { vocabulary: 'x'.repeat(1001) },
+      { vocabulary: 1 },
+      { unloadMinutes: -1 },
+      { unloadMinutes: 1.5 },
+    ]) {
+      const response = await put({ dictation });
+      expect(response.status).toBe(400);
+    }
+  });
+
   test('rejects non-boolean enabled and non-string language', async () => {
     const badEnabled = await put({ dictation: { enabled: 'yes' } });
     expect(badEnabled.status).toBe(400);
@@ -105,6 +123,8 @@ describe('dictation config validation', () => {
       enabled: true,
       provider: 'web-speech-local',
       language: 'en-GB',
+      vocabulary: expect.any(String),
+      unloadMinutes: expect.any(Number),
     });
   });
 
@@ -116,6 +136,8 @@ describe('dictation config validation', () => {
       enabled: true,
       provider: 'web-speech-local',
       language: 'en-AU',
+      vocabulary: expect.any(String),
+      unloadMinutes: expect.any(Number),
     });
   });
 });

@@ -20,6 +20,9 @@ import {
   DEFAULT_DICTATION_CONFIG,
   DICTATION_PROVIDER_IDS,
   isDictationProviderId,
+  isDictationUnloadMinutes,
+  MAX_DICTATION_UNLOAD_MINUTES,
+  MAX_DICTATION_VOCABULARY_CHARS,
 } from '@/services/dictation/defaults';
 import { purgeExpiredLogs } from '@/services/logFiles';
 import { isLogRetentionDays, MAX_LOG_RETENTION_DAYS } from '@/services/logRetention';
@@ -95,7 +98,13 @@ const KNOWN_RETRY_KEYS: Set<string> = new Set([
   'retryableStatuses',
 ]);
 
-const KNOWN_DICTATION_KEYS: Set<string> = new Set(['provider', 'language', 'enabled']);
+const KNOWN_DICTATION_KEYS: Set<string> = new Set([
+  'provider',
+  'language',
+  'enabled',
+  'vocabulary',
+  'unloadMinutes',
+]);
 
 const DEFAULT_RETRY_CONFIG: NonNullable<Config['retry']> = DEFAULT_ADAPTER_RETRY;
 
@@ -558,6 +567,25 @@ function validateConfig(
         };
       }
       dictation.language = input.dictation.language.trim();
+    }
+    if ('vocabulary' in input.dictation) {
+      const { vocabulary } = input.dictation;
+      if (typeof vocabulary !== 'string' || vocabulary.length > MAX_DICTATION_VOCABULARY_CHARS) {
+        return {
+          ok: false,
+          error: `Invalid config: 'dictation.vocabulary' must be a string of at most ${MAX_DICTATION_VOCABULARY_CHARS} characters`,
+        };
+      }
+      dictation.vocabulary = vocabulary.trim();
+    }
+    if ('unloadMinutes' in input.dictation) {
+      if (!isDictationUnloadMinutes(input.dictation.unloadMinutes)) {
+        return {
+          ok: false,
+          error: `Invalid config: 'dictation.unloadMinutes' must be a whole number from 0 to ${MAX_DICTATION_UNLOAD_MINUTES}`,
+        };
+      }
+      dictation.unloadMinutes = input.dictation.unloadMinutes;
     }
     out.dictation = dictation;
   }

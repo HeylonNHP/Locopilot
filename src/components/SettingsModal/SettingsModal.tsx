@@ -29,7 +29,13 @@ import {
 import { buildMidTurnSwitch, requestMidTurnModelSwitch } from '@/app/lib/switchModelClient';
 import { timeoutPartsToMs } from '@/app/lib/timeoutParts';
 import { DEFAULT_OLLAMA_CHAT_TIMEOUT_MS, DEFAULT_WEB_SEARCH_REQUEST_TIMEOUT_MS } from '@/constants';
-import { DEFAULT_DICTATION_CONFIG, DICTATION_PROVIDER_IDS } from '@/services/dictation/defaults';
+import {
+  DEFAULT_DICTATION_CONFIG,
+  DICTATION_PROVIDER_IDS,
+  isDictationUnloadMinutes,
+  MAX_DICTATION_UNLOAD_MINUTES,
+  MAX_DICTATION_VOCABULARY_CHARS,
+} from '@/services/dictation/defaults';
 import { MAX_LOG_RETENTION_DAYS, parseLogRetentionInput } from '@/services/logRetention';
 import { displayedEffort, reasoningEffortOptions } from '@/services/reasoningLevels';
 import {
@@ -58,6 +64,12 @@ import './SettingsModal.scss';
  * choices need two values.
  */
 const INHERIT_COMPACTION_VALUE = '__inherit__';
+
+const DICTATION_PROVIDER_LABELS: Record<DictationProviderId, string> = {
+  'web-speech-local': 'On-device Web Speech (local only)',
+  'browser-whisper': 'Whisper large-v3-turbo on your GPU (local only)',
+  none: 'Disabled',
+};
 
 interface Props {
   onClose: () => void;
@@ -156,6 +168,12 @@ export default function SettingsModal({ onClose }: Props) {
   );
   const [dictationLanguage, setDictationLanguage] = useState(
     state.dictation?.language ?? DEFAULT_DICTATION_CONFIG.language
+  );
+  const [dictationVocabulary, setDictationVocabulary] = useState(
+    state.dictation?.vocabulary ?? DEFAULT_DICTATION_CONFIG.vocabulary
+  );
+  const [dictationUnloadMinutes, setDictationUnloadMinutes] = useState(
+    String(state.dictation?.unloadMinutes ?? DEFAULT_DICTATION_CONFIG.unloadMinutes)
   );
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -407,6 +425,15 @@ export default function SettingsModal({ onClose }: Props) {
     // edited, say, the chat timeout, sending the unchanged numCtx
     // back would be a no-op write that could still overwrite a value
     // another tab had just persisted.)
+    const parsedUnloadMinutes = Number(dictationUnloadMinutes.trim() || Number.NaN);
+    if (!isDictationUnloadMinutes(parsedUnloadMinutes)) {
+      setSaveError(
+        `Dictation: minutes before freeing GPU memory must be a whole number from 0 to ${MAX_DICTATION_UNLOAD_MINUTES}.`
+      );
+      revealSettingsField('dictation', 'dictation-unload-input');
+      return;
+    }
+
     const clientConfig: Record<string, unknown> = {
       yolo,
       promptTimestamps,
@@ -450,6 +477,8 @@ export default function SettingsModal({ onClose }: Props) {
         enabled: dictationEnabled,
         provider: dictationProvider,
         language: dictationLanguage.trim() || DEFAULT_DICTATION_CONFIG.language,
+        vocabulary: dictationVocabulary.trim(),
+        unloadMinutes: parsedUnloadMinutes,
       },
     };
     // A number typed for a provider that has its own window is saved on THAT
@@ -569,6 +598,8 @@ export default function SettingsModal({ onClose }: Props) {
             enabled: dictationEnabled,
             provider: dictationProvider,
             language: dictationLanguage.trim() || DEFAULT_DICTATION_CONFIG.language,
+            vocabulary: dictationVocabulary.trim(),
+            unloadMinutes: parsedUnloadMinutes,
           },
         },
       });
@@ -1012,10 +1043,11 @@ export default function SettingsModal({ onClose }: Props) {
                   </label>
                 </div>
                 <span className="font-12 text-secondary">
-                  Dictate prompts with your microphone. The default engine uses your browser's
-                  on-device speech recognition — audio never leaves your computer, and no cloud
-                  fallback is used. Requires Chrome/Edge 139+, Firefox 160+, or Opera 123+ on
-                  desktop, and localhost or HTTPS.
+                  Dictate prompts with your microphone. Audio never leaves your computer with either
+                  engine, and no cloud fallback is used. Both need localhost or HTTPS. Web Speech
+                  needs a recent Chrome, Edge, Firefox or Opera with its speech component. Whisper
+                  is more accurate and needs a graphics card with WebGPU, plus &quot;npm run
+                  speech:setup&quot; once.
                 </span>
               </div>
             </div>
@@ -1030,11 +1062,7 @@ export default function SettingsModal({ onClose }: Props) {
               >
                 {DICTATION_PROVIDER_IDS.map((id) => (
                   <option key={id} value={id}>
-                    {id === 'web-speech-local'
-                      ? 'On-device Web Speech (local only)'
-                      : id === 'none'
-                        ? 'Disabled'
-                        : id}
+                    {DICTATION_PROVIDER_LABELS[id]}
                   </option>
                 ))}
               </select>
@@ -1051,6 +1079,35 @@ export default function SettingsModal({ onClose }: Props) {
                 placeholder="en-US"
               />
             </div>
+            {dictationProvider === 'browser-whisper' && (
+              <>
+                <div className="settings-row">
+                  <label className="settings-label" htmlFor="dictation-vocabulary-input">
+                    Words to expect
+                  </label>
+                  <textarea
+                    id="dictation-vocabulary-input"
+                    rows={3}
+                    maxLength={MAX_DICTATION_VOCABULARY_CHARS}
+                    value={dictationVocabulary}
+                    onChange={(e) => setDictationVocabulary(e.target.value)}
+                  />
+                </div>
+                <div className="settings-row">
+                  <label className="settings-label" htmlFor="dictation-unload-input">
+                    Free GPU memory after (minutes, 0 = never)
+                  </label>
+                  <input
+                    id="dictation-unload-input"
+                    type="number"
+                    min={0}
+                    max={MAX_DICTATION_UNLOAD_MINUTES}
+                    value={dictationUnloadMinutes}
+                    onChange={(e) => setDictationUnloadMinutes(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
           </SettingsSection>
 
           <SettingsSection id="advanced" title="Advanced" summary={ADVANCED_SUMMARY}>

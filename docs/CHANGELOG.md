@@ -1,3 +1,7 @@
+- 2026-12-26: Whisper dictation in the browser (`browser-whisper` engine)
+  - Whisper large-v3-turbo (q4f16) on the GPU through Transformers.js, in a Web Worker, with Silero voice detection cutting the audio at pauses. Run `npm run speech:setup` once (about 0.56 GB, kept in `models/speech/`, served by `/api/speech-assets/`), then choose it in Settings > Dictation. No audio or model request leaves the machine at run time.
+  - New settings `dictation.vocabulary` (words to expect) and `dictation.unloadMinutes` (default 10, 0 keeps the model loaded).
+  - With this engine, Enter while recording stops the recording and waits for the text instead of sending; press Enter again to send.
 - 2026-12-26: dictation bug fixes
   - No more lost speech or endless restarting after the browser restarts recognition; stop-then-start keeps the last phrase; "Listening" waits for the browser's `start` event.
   - Turning dictation off or changing engine releases the mic and clears the status line; Esc works from anywhere in the composer; the download message is shown; dictated text no longer steals focus, and later phrases stay at the caret while focus is elsewhere; no empty gap when dictation is off.

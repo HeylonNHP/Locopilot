@@ -10,6 +10,7 @@ import { useInputHistory } from '@/app/hooks/useInputHistory';
 import { type SendHandler } from '@/app/hooks/useSendHandler';
 import { useChat } from '@/app/lib/chatStore';
 import { randomId } from '@/app/lib/randomId';
+import { DEFAULT_DICTATION_CONFIG } from '@/services/dictation/defaults';
 import { SLASH_COMMANDS } from '@/services/slashCommands';
 
 import './ChatInput.scss';
@@ -295,10 +296,15 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
     providerId: dictationConfig?.provider ?? 'web-speech-local',
     enabled: dictationEnabled,
     language: dictationConfig?.language ?? 'en-US',
+    settings: {
+      vocabulary: dictationConfig?.vocabulary ?? DEFAULT_DICTATION_CONFIG.vocabulary,
+      unloadMinutes: dictationConfig?.unloadMinutes ?? DEFAULT_DICTATION_CONFIG.unloadMinutes,
+    },
     onFinal: (text) => insertAtCaret(text, { keepOutsideFocus: true }),
   });
   const isRecording = dictation.status === 'listening' || dictation.status === 'processing';
-  const isDictating = isRecording || dictation.status === 'downloading';
+  const isDictating =
+    isRecording || dictation.status === 'downloading' || dictation.status === 'transcribing';
 
   const inputHistory = useInputHistory();
 
@@ -474,7 +480,9 @@ export default function ChatInput({ onSend, disabled, visionState, provider }: P
 
   const handleSubmit = () => {
     const text = input.trim();
-    if ((!text && attachments.length === 0) || disabled) return;
+    // Dictated text still on its way would be lost when the composer unmounts.
+    if (disabled || dictation.holdSend()) return;
+    if (!text && attachments.length === 0) return;
 
     // Clear optimistically, then restore if the send handler reports that
     // nothing was consumed (an unknown slash command, for example).

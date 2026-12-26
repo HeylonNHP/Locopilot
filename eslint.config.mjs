@@ -13,6 +13,8 @@ export default tseslint.config(
   {
     ignores: [
       '.next/',
+      // Downloaded speech model and built runtime files (npm run speech:setup).
+      'models/',
       'dist/',
       '**/dist/',
       'node_modules/',

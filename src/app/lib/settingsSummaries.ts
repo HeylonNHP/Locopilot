@@ -47,6 +47,7 @@ export function promptSummary(promptTimestamps: boolean): string {
 
 export function dictationSummary(args: { enabled: boolean; provider: string }): string {
   if (!args.enabled || args.provider === 'none') return 'off';
+  if (args.provider === 'browser-whisper') return 'Whisper in the browser';
   return args.provider === 'web-speech-local' ? 'on-device Web Speech' : args.provider;
 }
 

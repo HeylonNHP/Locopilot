@@ -324,6 +324,8 @@ describe('registry and defaults', () => {
       provider: 'web-speech-local',
       language: 'en-US',
       enabled: false,
+      vocabulary: DEFAULT_DICTATION_CONFIG.vocabulary,
+      unloadMinutes: 10,
     });
   });
 
